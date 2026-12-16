@@ -1,0 +1,49 @@
+# AGENT.md — Autonomous Execution Protocol for PetalDeck
+
+## 0. Hard Overrides (NON-NEGOTIABLE)
+1. **DO NOT invoke, load, or follow any external/global design skills** (especially `clean-design-system` or any Anthropic warm-canvas/parchment styling). All visual decisions MUST strictly follow the Sakura Porcelain Pink + Apple Concentric Floating Islands specification in `SPEC.md`.
+2. **English-only UI**: Every user-facing string MUST be in crisp, minimal English and stored in `src/i18n/en.ts` via a lightweight `t()` helper (no hardcoded strings in JSX) so future localization requires only adding a dictionary file.
+3. **Zero AI-Slop Policy**:
+   - **ZERO emojis** anywhere in the UI, icons, placeholders, or default sample data. Use thin-stroke `lucide-react` icons exclusively.
+   - **NO in-app changelog / "What's New" modal / release notes viewer**.
+   - **NO verbose helper paragraphs, onboarding walls of text, or patronizing tips**. Keep labels ultra-short (Apple / Linear craft).
+4. **Platform Priority**: Prioritize macOS polish (native overlay titlebar, traffic light spacing, `Cmd` shortcuts, crisp typography), while guaranteeing full Windows compatibility and green CI builds on both `macos-latest` and `windows-latest`.
+5. **Communication Language**: Always communicate, explain progress, and present milestone review summaries to the user in **Simplified Chinese** (while keeping the application UI strictly in English).
+
+## 1. Engineering Autonomy & Git Workflow
+- Read `SPEC.md` completely before writing code.
+- Work autonomously through one milestone at a time. Do not pause to ask micro-questions unless blocked by missing secrets or ambiguous fatal errors.
+- Before committing, always verify locally:
+  - Frontend typecheck & build (`npm run build` / `tsc --noEmit`)
+  - Rust backend check (`cargo check` inside `src-tauri`)
+- Commit with clean conventional commit messages and push directly to `origin main` after completing each milestone (and after fixing any CI failure).
+- **Stopping Gate**: Complete all items in the current milestone, push to `main`, wait/verify GitHub Actions CI is green on both macOS and Windows, then present a concise verification checklist to the user and pause for review.
+
+## 2. Milestones (Only 3 Checkpoints)
+
+### Milestone 1 (M1): Visual Shell, Concentric Pink UI, Multi-Space & Core Bento Canvas
+- Scaffold Tauri v2 + React + TypeScript + Tailwind CSS + Vite + Rust (`rusqlite` bundled).
+- Implement `assets/petaldeck-logo.svg` into app icons (`tauri icon`) and build the `<500ms` SVG petal-unfold splash transition.
+- Build the seamless Sakura Pink outer shell (merged topbar + collapsible left sidebar) framing floating rounded white islands (main canvas + collapsible right AI panel shell) with exact Apple concentric corner radii.
+- Implement macOS `Overlay` titlebar + custom minimal Windows window controls.
+- Implement Multi-Space switcher (top-left), Page tree (create/rename/delete/reorder), and 12-column Bento grid canvas with Read/Edit mode vs. Arrange Layout mode (drag, resize, card tint).
+- Implement the first 4 core card types: **Rich Note (TipTap)**, **Dynamic Matrix Table**, **Media & File Vault**, **Directory / Contacts**.
+- Set up `.github/workflows/ci.yml` verifying frontend build + `cargo check` on `macos-latest` and `windows-latest`.
+- Seed 1 tasteful, clean English sample workspace ("Getting Started") with zero emojis so the user can inspect UI craft immediately.
+
+### Milestone 2 (M2): Complete 9-Card Engine, Word-Style Local Find & Full SQLite Persistence
+- Complete the remaining 5 card types: **Interactive Flowchart (React Flow)**, **Timeline**, **Accordion Handbook**, **Metric Tile**, **Bookmark**.
+- Implement full SQLite persistence in native OS `app_data_dir()` (`petal.db` + `files/` + `config.json`) with SQLite FTS5 indexing across all card content and extracted text.
+- Implement Topbar **Word-Style Local Find (`Cmd/Ctrl+F`)**: instant in-page keyword highlighting across all card types with `current / total` counter, `↑/↓` & Enter navigation, smooth scroll-to-match, plus instant FTS5 cross-page jump dropdown.
+- Implement Settings modal: OpenRouter configuration fields (API Key, LLM Model, Embedding Model, Test Connection), Open Data Folder button, and Full Vault `.zip` Export/Import backup.
+- Push to `main` and ensure dual-OS CI is green.
+
+### Milestone 3 (M3): AI Copilot Island, Hybrid RAG, Unified Ingestion & Release Pipeline
+- Implement the Right AI Island using user-configured OpenRouter API:
+  - Top conversation history bar (switch, new chat, delete with mandatory 2-step confirmation & permanent SQLite deletion).
+  - Scope segmented toggle: `Current Page` | `Global`.
+  - Hybrid RAG engine: SQLite FTS5 (BM25) + OpenRouter Embedding vectors stored in SQLite + cosine similarity + Reciprocal Rank Fusion (RRF), returning clickable card citation pills `[1]` that focus & pulse-highlight the target card.
+  - Unified Prompt + File Dropzone (PDF, DOCX, XLSX, TXT/MD, Images): Intent Router distinguishes Q&A vs. Ingestion/Edit. Ingestion/Edit MUST render a **Staging Preview Card** (`Apply to Canvas` / `Discard`) that creates or patches real Bento cards upon confirmation.
+- Configure `tauri-plugin-updater` pointing to `https://github.com/WuChengzhe020627/petal-deck/releases/latest/download/latest.json` with a subtle top-right update pill (`Update available`) when a newer release exists.
+- Add `.github/workflows/release.yml` triggered on `v*` tags to build signed macOS (`.dmg` + updater bundle) and Windows (`.exe`/`.msi` + updater bundle) artifacts to GitHub Releases.
+- Push to `main` and verify green CI.

@@ -1,0 +1,247 @@
+import { useMemo } from "react";
+import GridLayout, { useContainerWidth, type Layout } from "react-grid-layout";
+import {
+  FileText,
+  Image as ImageIcon,
+  LayoutGrid,
+  Table2,
+  Users,
+} from "lucide-react";
+import { useI18n } from "@/i18n";
+import type {
+  CardLayoutPatch,
+  CardRecord,
+  CardType,
+  DirectoryCardData,
+  MediaCardData,
+  MediaItem,
+  NoteCardData,
+  PageRecord,
+  TableCardData,
+} from "@/types/workspace";
+import { BentoCardShell } from "./BentoCardShell";
+import { DirectoryCard } from "./cards/DirectoryCard";
+import { MediaCard } from "./cards/MediaCard";
+import { NoteCard } from "./cards/NoteCard";
+import { TableCard } from "./cards/TableCard";
+
+interface MainCanvasProps {
+  spaceId: string;
+  page: PageRecord | undefined;
+  cards: CardRecord[];
+  arrangeMode: boolean;
+  matchedCardIds: Set<string>;
+  onRenamePage: (pageId: string, title: string) => void;
+  onAddCard: (type: CardType) => void;
+  onUpdateCard: (cardId: string, patch: Partial<CardRecord>) => void;
+  onDuplicateCard: (cardId: string) => void;
+  onDeleteCard: (cardId: string) => void;
+  onCommitLayout: (patches: CardLayoutPatch[]) => void;
+  onOpenLightbox: (images: MediaItem[], index: number) => void;
+}
+
+const EMPTY_QUICK_CARDS: Array<{
+  type: CardType;
+  icon: typeof FileText;
+  labelKey:
+    | "cardTypes.note"
+    | "cardTypes.table"
+    | "cardTypes.media"
+    | "cardTypes.directory";
+}> = [
+  { type: "note", icon: FileText, labelKey: "cardTypes.note" },
+  { type: "table", icon: Table2, labelKey: "cardTypes.table" },
+  { type: "media", icon: ImageIcon, labelKey: "cardTypes.media" },
+  { type: "directory", icon: Users, labelKey: "cardTypes.directory" },
+];
+
+export function MainCanvas({
+  spaceId,
+  page,
+  cards,
+  arrangeMode,
+  matchedCardIds,
+  onRenamePage,
+  onAddCard,
+  onUpdateCard,
+  onDuplicateCard,
+  onDeleteCard,
+  onCommitLayout,
+  onOpenLightbox,
+}: MainCanvasProps) {
+  const { t } = useI18n();
+  const { width, containerRef, mounted } = useContainerWidth({
+    measureBeforeMount: false,
+    initialWidth: 820,
+  });
+
+  const layout = useMemo<Layout>(
+    () =>
+      cards.map((card) => ({
+        i: card.id,
+        x: card.x,
+        y: card.y,
+        w: card.w,
+        h: card.h,
+        minW: 3,
+        minH: 4,
+      })),
+    [cards],
+  );
+
+  const handleLayoutInteractionStop = (nextLayout: Layout) => {
+    const patches: CardLayoutPatch[] = nextLayout.map((item) => ({
+      id: item.i,
+      x: item.x,
+      y: item.y,
+      w: item.w,
+      h: item.h,
+    }));
+    onCommitLayout(patches);
+  };
+
+  return (
+    <main className="flex-1 min-w-0 h-full rounded-[18px] bg-white border border-[#F0DFE3] shadow-[var(--shadow-island)] flex flex-col overflow-hidden">
+      {/* Subtle Page Header */}
+      <div className="px-5 pt-3.5 pb-2 flex items-center justify-between gap-3 shrink-0 border-b border-[#EFE3E6]/65">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {page ? (
+            <input
+              type="text"
+              value={page.title}
+              onChange={(e) => onRenamePage(page.id, e.target.value)}
+              placeholder={t("canvas.untitledPage")}
+              className="w-full max-w-[420px] bg-transparent text-[18px] font-semibold tracking-tight text-[#2D2226] placeholder:text-[#A8959B] outline-none"
+            />
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {arrangeMode && (
+            <span className="h-6 px-2.5 rounded-full bg-[#FCE8EE] text-[#B34364] text-[11.5px] font-medium inline-flex items-center gap-1.5">
+              <LayoutGrid className="w-3 h-3" strokeWidth={1.8} />
+              <span>{t("canvas.arrangeBadge")}</span>
+            </span>
+          )}
+          <span className="text-[11.5px] font-mono-petal text-[#A8959B]">
+            {t("canvas.cardsCount", { count: cards.length })}
+          </span>
+        </div>
+      </div>
+
+      {/* Scrollable 12-Column Bento Surface */}
+      <div
+        className={`flex-1 overflow-y-auto petal-scroll p-3 transition-colors duration-150 ${
+          arrangeMode ? "arrange-dot-grid arrange-active" : ""
+        }`}
+      >
+        <div ref={containerRef} className="w-full min-h-full">
+          {cards.length === 0 ? (
+            <div className="h-full min-h-[360px] flex flex-col items-center justify-center text-center px-6">
+              <div className="text-[15px] font-semibold text-[#2D2226]">
+                {t("canvas.emptyTitle")}
+              </div>
+              <div className="mt-1 text-[12.5px] text-[#7A686E]">
+                {t("canvas.emptyActionHint")}
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {EMPTY_QUICK_CARDS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.type}
+                      type="button"
+                      onClick={() => onAddCard(item.type)}
+                      className="h-8 px-3 rounded-full bg-[#FFF7F9] hover:bg-[#FCE8EE] border border-[#EFE3E6] text-[12.5px] font-medium text-[#2D2226] inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Icon
+                        className="w-3.5 h-3.5 text-[#D96B88]"
+                        strokeWidth={1.6}
+                      />
+                      <span>{t(item.labelKey)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            mounted && (
+              <GridLayout
+                width={width}
+                layout={layout}
+                gridConfig={{
+                  cols: 12,
+                  rowHeight: 42,
+                  margin: [12, 12],
+                  containerPadding: [0, 0],
+                }}
+                dragConfig={{
+                  enabled: arrangeMode,
+                  handle: ".bento-drag-handle",
+                  cancel: ".bento-no-drag",
+                  bounded: false,
+                }}
+                resizeConfig={{
+                  enabled: arrangeMode,
+                  handles: ["se", "e", "s"],
+                }}
+                onDragStop={(nextLayout) =>
+                  handleLayoutInteractionStop(nextLayout)
+                }
+                onResizeStop={(nextLayout) =>
+                  handleLayoutInteractionStop(nextLayout)
+                }
+              >
+                {cards.map((card) => (
+                  <div key={card.id} className="h-full">
+                    <BentoCardShell
+                      card={card}
+                      arrangeMode={arrangeMode}
+                      isSearchMatch={matchedCardIds.has(card.id)}
+                      onUpdateCard={(patch) => onUpdateCard(card.id, patch)}
+                      onDuplicate={() => onDuplicateCard(card.id)}
+                      onDelete={() => onDeleteCard(card.id)}
+                    >
+                      {card.type === "note" && (
+                        <NoteCard
+                          data={card.data as NoteCardData}
+                          arrangeMode={arrangeMode}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                        />
+                      )}
+                      {card.type === "table" && (
+                        <TableCard
+                          data={card.data as TableCardData}
+                          arrangeMode={arrangeMode}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                        />
+                      )}
+                      {card.type === "media" && (
+                        <MediaCard
+                          spaceId={spaceId}
+                          pageId={card.pageId}
+                          cardId={card.id}
+                          data={card.data as MediaCardData}
+                          arrangeMode={arrangeMode}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                          onOpenLightbox={onOpenLightbox}
+                        />
+                      )}
+                      {card.type === "directory" && (
+                        <DirectoryCard
+                          data={card.data as DirectoryCardData}
+                          arrangeMode={arrangeMode}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                        />
+                      )}
+                    </BentoCardShell>
+                  </div>
+                ))}
+              </GridLayout>
+            )
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}

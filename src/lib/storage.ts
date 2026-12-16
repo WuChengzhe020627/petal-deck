@@ -1,0 +1,327 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { isTauriRuntime } from "./platform";
+import type {
+  AppConfig,
+  AssetRecord,
+  CardLayoutPatch,
+  CardRecord,
+  MediaItem,
+  PageRecord,
+  SpaceRecord,
+  WorkspaceSnapshot,
+} from "@/types/workspace";
+
+const LS_WORKSPACE_KEY = "petaldeck.workspace.v1";
+
+export const DEFAULT_APP_CONFIG: AppConfig = {
+  openrouterApiKey: "",
+  llmModel: "google/gemini-2.5-flash",
+  embeddingModel: "openai/text-embedding-3-small",
+  locale: "en",
+  sidebarWidth: 236,
+  aiPanelWidth: 360,
+  sidebarCollapsed: false,
+  aiPanelCollapsed: false,
+};
+
+function readLocalSnapshot(): WorkspaceSnapshot {
+  if (typeof window === "undefined") {
+    return {
+      spaces: [],
+      pages: [],
+      cards: [],
+      assets: [],
+      config: DEFAULT_APP_CONFIG,
+      dataDir: "Browser Storage",
+    };
+  }
+  try {
+    const raw = window.localStorage.getItem(LS_WORKSPACE_KEY);
+    if (!raw) {
+      return {
+        spaces: [],
+        pages: [],
+        cards: [],
+        assets: [],
+        config: DEFAULT_APP_CONFIG,
+        dataDir: "Browser Storage",
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<WorkspaceSnapshot>;
+    return {
+      spaces: parsed.spaces ?? [],
+      pages: parsed.pages ?? [],
+      cards: parsed.cards ?? [],
+      assets: parsed.assets ?? [],
+      config: { ...DEFAULT_APP_CONFIG, ...(parsed.config ?? {}) },
+      dataDir: parsed.dataDir ?? "Browser Storage",
+    };
+  } catch {
+    return {
+      spaces: [],
+      pages: [],
+      cards: [],
+      assets: [],
+      config: DEFAULT_APP_CONFIG,
+      dataDir: "Browser Storage",
+    };
+  }
+}
+
+function writeLocalSnapshot(snapshot: WorkspaceSnapshot): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LS_WORKSPACE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota errors in browser fallback
+  }
+}
+
+export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<WorkspaceSnapshot>("load_workspace");
+  }
+  return readLocalSnapshot();
+}
+
+export async function seedWorkspace(
+  spaces: SpaceRecord[],
+  pages: PageRecord[],
+  cards: CardRecord[],
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("seed_workspace", { spaces, pages, cards });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  const spaceMap = new Map(snap.spaces.map((s) => [s.id, s]));
+  const pageMap = new Map(snap.pages.map((p) => [p.id, p]));
+  const cardMap = new Map(snap.cards.map((c) => [c.id, c]));
+  spaces.forEach((s) => spaceMap.set(s.id, s));
+  pages.forEach((p) => pageMap.set(p.id, p));
+  cards.forEach((c) => cardMap.set(c.id, c));
+  writeLocalSnapshot({
+    ...snap,
+    spaces: Array.from(spaceMap.values()),
+    pages: Array.from(pageMap.values()),
+    cards: Array.from(cardMap.values()),
+  });
+}
+
+export async function upsertSpace(space: SpaceRecord): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("upsert_space", { space });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  const next = snap.spaces.filter((s) => s.id !== space.id);
+  next.push(space);
+  next.sort((a, b) => a.orderIndex - b.orderIndex);
+  writeLocalSnapshot({ ...snap, spaces: next });
+}
+
+export async function deleteSpace(spaceId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("delete_space", { spaceId });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  const pageIds = new Set(
+    snap.pages.filter((p) => p.spaceId === spaceId).map((p) => p.id),
+  );
+  writeLocalSnapshot({
+    ...snap,
+    spaces: snap.spaces.filter((s) => s.id !== spaceId),
+    pages: snap.pages.filter((p) => p.spaceId !== spaceId),
+    cards: snap.cards.filter((c) => !pageIds.has(c.pageId)),
+    assets: snap.assets.filter((a) => a.spaceId !== spaceId),
+  });
+}
+
+export async function upsertPage(page: PageRecord): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("upsert_page", { page });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  const next = snap.pages.filter((p) => p.id !== page.id);
+  next.push(page);
+  next.sort((a, b) => a.orderIndex - b.orderIndex);
+  writeLocalSnapshot({ ...snap, pages: next });
+}
+
+export async function reorderPages(
+  spaceId: string,
+  orderedPageIds: string[],
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("reorder_pages", { spaceId, orderedPageIds });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  const orderMap = new Map(orderedPageIds.map((id, idx) => [id, idx]));
+  const pages = snap.pages.map((p) =>
+    p.spaceId === spaceId && orderMap.has(p.id)
+      ? { ...p, orderIndex: orderMap.get(p.id) ?? p.orderIndex }
+      : p,
+  );
+  pages.sort((a, b) => a.orderIndex - b.orderIndex);
+  writeLocalSnapshot({ ...snap, pages });
+}
+
+export async function deletePage(pageId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("delete_page", { pageId });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  writeLocalSnapshot({
+    ...snap,
+    pages: snap.pages.filter((p) => p.id !== pageId),
+    cards: snap.cards.filter((c) => c.pageId !== pageId),
+    assets: snap.assets.filter((a) => a.pageId !== pageId),
+  });
+}
+
+export async function upsertCard(card: CardRecord): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("upsert_card", { card });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  const next = snap.cards.filter((c) => c.id !== card.id);
+  next.push(card);
+  writeLocalSnapshot({ ...snap, cards: next });
+}
+
+export async function updateCardsLayout(
+  patches: CardLayoutPatch[],
+): Promise<void> {
+  if (patches.length === 0) return;
+  if (isTauriRuntime()) {
+    await invoke("update_cards_layout", { patches });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  const patchMap = new Map(patches.map((p) => [p.id, p]));
+  const cards = snap.cards.map((c) => {
+    const patch = patchMap.get(c.id);
+    return patch ? { ...c, ...patch } : c;
+  });
+  writeLocalSnapshot({ ...snap, cards });
+}
+
+export async function deleteCard(cardId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("delete_card", { cardId });
+    return;
+  }
+  const snap = readLocalSnapshot();
+  writeLocalSnapshot({
+    ...snap,
+    cards: snap.cards.filter((c) => c.id !== cardId),
+    assets: snap.assets.filter((a) => a.cardId !== cardId),
+  });
+}
+
+export async function storeMediaFile(params: {
+  spaceId: string;
+  pageId: string;
+  cardId: string;
+  file: File;
+}): Promise<MediaItem> {
+  const { spaceId, pageId, cardId, file } = params;
+  const base64Data = await readFileAsBase64(file);
+  const extractedText = file.type.startsWith("text/") ||
+    /\.(md|txt|csv|tsv|json)$/i.test(file.name)
+    ? await file.text()
+    : "";
+
+  if (isTauriRuntime()) {
+    const record = await invoke<AssetRecord>("store_asset", {
+      input: {
+        spaceId,
+        pageId,
+        cardId,
+        originalName: file.name,
+        mimeType: file.type || "application/octet-stream",
+        base64Data,
+        extractedText,
+      },
+    });
+    return {
+      id: record.id,
+      assetId: record.id,
+      name: record.originalName,
+      mimeType: record.mimeType,
+      sizeBytes: record.sizeBytes,
+      relPath: record.relPath,
+      absPath: record.absPath,
+      createdAt: record.createdAt,
+    };
+  }
+
+  const dataUrl = `data:${file.type || "application/octet-stream"};base64,${base64Data}`;
+  return {
+    id: crypto.randomUUID(),
+    name: file.name,
+    mimeType: file.type || "application/octet-stream",
+    sizeBytes: file.size,
+    previewUrl: dataUrl,
+    createdAt: Date.now(),
+  };
+}
+
+export async function deleteStoredAsset(assetId?: string): Promise<void> {
+  if (!assetId) return;
+  if (isTauriRuntime()) {
+    await invoke("delete_asset", { assetId });
+  }
+}
+
+export async function saveConfig(config: AppConfig): Promise<AppConfig> {
+  if (isTauriRuntime()) {
+    return invoke<AppConfig>("save_config", { config });
+  }
+  const snap = readLocalSnapshot();
+  writeLocalSnapshot({ ...snap, config });
+  return config;
+}
+
+export async function openDataFolder(dataDir: string): Promise<void> {
+  if (isTauriRuntime() && dataDir) {
+    await openPath(dataDir);
+  }
+}
+
+export async function openVaultFile(item: MediaItem): Promise<void> {
+  if (isTauriRuntime() && item.absPath) {
+    await openPath(item.absPath);
+    return;
+  }
+  if (item.previewUrl) {
+    window.open(item.previewUrl, "_blank", "noopener,noreferrer");
+  }
+}
+
+export function resolveMediaSrc(item: MediaItem): string {
+  if (item.previewUrl) return item.previewUrl;
+  if (isTauriRuntime() && item.absPath) {
+    return convertFileSrc(item.absPath);
+  }
+  return "";
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = result.indexOf(",");
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("File read error"));
+    reader.readAsDataURL(file);
+  });
+}

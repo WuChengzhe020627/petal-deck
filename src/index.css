@@ -1,0 +1,363 @@
+@import "tailwindcss";
+@import "react-grid-layout/css/styles.css";
+
+:root {
+  --shell-bg: #FBF1F3;
+  --shell-hover: rgba(255, 255, 255, 0.55);
+  --shell-active: #FFFFFF;
+  --island-bg: #FFFFFF;
+  --island-border: #F0DFE3;
+  --card-bg: #FFFFFF;
+  --card-border: #EFE3E6;
+  --card-tint-rose: #FFF7F9;
+  --card-tint-cream: #FFFBF5;
+  --card-tint-lilac: #F8F6FC;
+  --card-tint-sage: #F5FAF7;
+  --accent: #D96B88;
+  --accent-hover: #C75876;
+  --accent-soft: #FCE8EE;
+  --ink-primary: #2D2226;
+  --ink-secondary: #7A686E;
+  --ink-muted: #A8959B;
+  --danger: #D1435B;
+
+  --shadow-island: 0 2px 12px rgba(130, 60, 80, 0.04);
+  --shadow-active-pill: 0 2px 8px rgba(180, 90, 115, 0.08);
+  --shadow-popover: 0 12px 32px rgba(110, 45, 65, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--shell-bg);
+  color: var(--ink-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.font-mono-petal {
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Subtle custom scrollbars matching Sakura Porcelain shell */
+.petal-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 149, 155, 0.35) transparent;
+}
+
+.petal-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.petal-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.petal-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(168, 149, 155, 0.32);
+  border-radius: 9999px;
+}
+
+.petal-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(217, 107, 136, 0.45);
+}
+
+/* Arrange mode dot-grid canvas background */
+.arrange-dot-grid {
+  background-image: radial-gradient(rgba(217, 107, 136, 0.24) 1.25px, transparent 1.25px);
+  background-size: 18px 18px;
+}
+
+/* Search highlight mark inside cards */
+.petal-search-match {
+  background-color: var(--accent-soft);
+  color: var(--ink-primary);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* React-Grid-Layout Sakura Porcelain overrides */
+.react-grid-layout {
+  position: relative;
+  transition: height 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.react-grid-item {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.react-grid-item.cssTransforms {
+  transition-property: transform, width, height;
+}
+
+.react-grid-item.resizing,
+.react-grid-item.react-draggable-dragging {
+  z-index: 30;
+  transition: none;
+}
+
+.react-grid-item.react-grid-placeholder {
+  background: rgba(217, 107, 136, 0.11) !important;
+  border: 1.5px dashed rgba(217, 107, 136, 0.55) !important;
+  border-radius: 12px !important;
+  opacity: 1 !important;
+  z-index: 2;
+}
+
+.react-grid-item > .react-resizable-handle {
+  background: none !important;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.arrange-active .react-grid-item:hover > .react-resizable-handle,
+.arrange-active .react-grid-item.resizing > .react-resizable-handle {
+  opacity: 1;
+}
+
+.react-grid-item > .react-resizable-handle::after {
+  border-color: var(--accent) !important;
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-se {
+  right: 4px;
+  bottom: 4px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-se::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  border-bottom-right-radius: 3px;
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-e {
+  right: 1px;
+  top: 25%;
+  height: 50%;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-e::after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 22px;
+  border-radius: 9999px;
+  background: rgba(217, 107, 136, 0.55);
+  border: none;
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-s {
+  bottom: 1px;
+  left: 25%;
+  width: 50%;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-s::after {
+  content: "";
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 3px;
+  width: 22px;
+  border-radius: 9999px;
+  background: rgba(217, 107, 136, 0.55);
+  border: none;
+}
+
+/* TipTap ProseMirror Rich Note styling */
+.petal-prosemirror {
+  outline: none;
+  color: var(--ink-primary);
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.petal-prosemirror > *:first-child {
+  margin-top: 0;
+}
+
+.petal-prosemirror > *:last-child {
+  margin-bottom: 0;
+}
+
+.petal-prosemirror h1 {
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin: 0.65rem 0 0.35rem;
+  color: var(--ink-primary);
+}
+
+.petal-prosemirror h2 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0.6rem 0 0.3rem;
+  color: var(--ink-primary);
+}
+
+.petal-prosemirror h3 {
+  font-size: 0.94rem;
+  font-weight: 600;
+  margin: 0.5rem 0 0.25rem;
+  color: var(--ink-primary);
+}
+
+.petal-prosemirror p {
+  margin: 0.35rem 0;
+}
+
+.petal-prosemirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--ink-muted);
+  pointer-events: none;
+  height: 0;
+}
+
+.petal-prosemirror ul:not([data-type="taskList"]) {
+  list-style: disc;
+  padding-left: 1.2rem;
+  margin: 0.35rem 0;
+}
+
+.petal-prosemirror ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+  margin: 0.35rem 0;
+}
+
+.petal-prosemirror li p {
+  margin: 0.12rem 0;
+}
+
+.petal-prosemirror ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.4rem 0;
+}
+
+.petal-prosemirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.2rem 0;
+}
+
+.petal-prosemirror ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 3px;
+  cursor: pointer;
+}
+
+.petal-prosemirror ul[data-type="taskList"] li > label input[type="checkbox"] {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid #D9BFC6;
+  background-color: #FFFFFF;
+  cursor: pointer;
+  position: relative;
+  transition: all 140ms ease;
+}
+
+.petal-prosemirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.petal-prosemirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1.5px;
+  width: 4px;
+  height: 7px;
+  border: solid #FFFFFF;
+  border-width: 0 1.7px 1.7px 0;
+  transform: rotate(42deg);
+}
+
+.petal-prosemirror ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.petal-prosemirror ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+}
+
+.petal-prosemirror blockquote {
+  border-left: 2.5px solid var(--accent);
+  padding-left: 0.85rem;
+  margin: 0.45rem 0;
+  color: var(--ink-secondary);
+}
+
+.petal-prosemirror code {
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.84em;
+  background-color: var(--accent-soft);
+  color: #9D3957;
+  padding: 0.1rem 0.35rem;
+  border-radius: 5px;
+}
+
+.petal-prosemirror pre {
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  background-color: #FAF3F5;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  margin: 0.5rem 0;
+  overflow-x: auto;
+}
+
+.petal-prosemirror pre code {
+  background: none;
+  color: var(--ink-primary);
+  padding: 0;
+  font-size: inherit;
+}
+
+.petal-prosemirror .petal-callout {
+  background-color: var(--accent-soft);
+  border: 1px solid #F6D0DC;
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+  margin: 0.5rem 0;
+}
