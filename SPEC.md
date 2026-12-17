@@ -15,7 +15,7 @@
 - **No emojis anywhere in the UI.** Use 1.5px stroke `lucide-react` icons only.
 - **No permanent "Edit" buttons cluttering cards.** Cards stay completely calm and read-only in Default Read mode; editing controls, inline inputs, drag handles, color tint, and delete appear cleanly in **Edit** mode.
 - **No visual seam between Topbar and Left Sidebar.** They form a single continuous diagonal Sakura Porcelain frame (`#FDF4F6 -> #FAECF0 -> #F6E2E8`) wrapping translucent frosted white content islands with `1px` top glass highlight.
-- **Zero native OS popups/tooltips/selects.** All tooltips, dropdowns, select menus, and dialogs use custom concentric rounded components; internal dividers never touch outer card borders; scrollbars remain invisible until hovered with zero directional arrow buttons.
+- **Zero native OS popups/tooltips/selects/right-click menus.** All tooltips, dropdowns, select menus, dialogs, and context menus use custom concentric rounded components (`PetalContextMenu` renders text-only actions on editable fields and text selections, disabling browser context menus on non-interactive chrome); internal dividers never touch outer card borders; scrollbars remain invisible until active scrolling or pointer proximity to the scrollbar edge, with zero directional arrow buttons.
 - **No in-app changelog, tour popups, or wordy empty-state essays.**
 
 ### 2.2 Color Palette
@@ -54,7 +54,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 ### 2.4 Window Chrome & Layout Shell
 - **Topbar (`44px` height, integrated seamlessly into Sakura frame, draggable region)**:
   - Left: Space for macOS traffic lights (`76px` left inset on macOS) + Sidebar collapse button (`Cmd+[`).
-  - Right: Subtle Update pill (only shown when update available) + spring-expanding translucent pill Local Find bar (`Cmd/Ctrl+F`, free & local) + **Edit** mode toggle (`Edit` / `Done`) + `+ Card` trigger + Lumen AI Panel collapse button (`Cmd+]`) + Windows min/max/close controls (Windows only).
+  - Right: Subtle Update pill (only shown when update available) + spring-expanding translucent pill Local Find bar (`Search for...`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
 - **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with smooth spring animation)**:
   - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents).
   - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
@@ -68,7 +68,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 
 ### 2.5 Typography & Splash Micro-Animation
 - **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif`; Monospace: `"SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace` with `tabular-nums`.
-- **Splash Animation**: Plays once per cold application launch only (never re-triggered by in-app navigation). Renders 3 independently articulated GPU-composited rounded petals centered on the Sakura gradient; each petal individually unfurls with Apple spring curves, fans outward along its own trajectory into a delicate Bento silhouette, and dissolves seamlessly (`~1.1s` at 60/120fps) into the live workspace islands.
+- **Splash Animation**: Plays once per cold application launch only (never re-triggered by in-app navigation). Uses hardware-composited pure CSS `@keyframes` (`transform` and `opacity` only, deferred briefly after workspace mount with zero `backdrop-filter` or `box-shadow` repaint contention) so 3 rounded petals articulate along smooth curves into a Bento grid silhouette and dissolve seamlessly (`~1.2s` at 60/120fps) into the live workspace islands.
 
 ---
 
@@ -151,7 +151,7 @@ Data rules:
 - Above the chat input: Bouncy spring segmented pill toggle **`Current Page`** | **`Global`**, plus an inline Chat Model selector pill showing the active model's custom display name.
 - **Settings Modal (`Lumen Settings` + compact `System` footer)**:
   - `OpenRouter API Key` (password-masked input with show/hide toggle)
-  - `Chat Models` (add/remove multiple OpenRouter models with custom display names, live `Fetch` from OpenRouter `/api/v1/models` with pinned search bar, 2-step delete confirmation)
+  - `Chat Model(s)` (click row to activate with spring pill indicator; hover right-aligned Edit pencil & Trash delete buttons; add multiple OpenRouter models via live `/api/v1/models` search, 2-step delete confirmation)
   - `Embedding Model` (single-select with live OpenRouter `/api/v1/embeddings/models` search + inline re-index warning when changing models)
   - Bottom `System` row: `Language` (`English`), `Close Action` (Windows `Ask` / `Minimize` / `Quit`), and collapsible `Local Data Folder` revealing folder path, `Open Folder`, and local config notice.
   - M2/M3 additions: `Test Connection`, `Re-index Knowledge Base`, and Vault `.zip` Export/Import inside the expanded storage drawer.
@@ -160,6 +160,7 @@ Data rules:
 1. Query runs locally against SQLite **FTS5** (BM25 keyword ranking) AND embeds the query via OpenRouter Embedding API to compute cosine similarity against stored chunk embeddings in SQLite (filtered by `page_id` when Scope = `Current Page`, or unrestricted when Scope = `Global`).
 2. Merge results via **Reciprocal Rank Fusion (RRF)**; fall back gracefully to pure FTS5 if no embedding model/index is configured yet.
 3. Inject top chunks with `[card_id]` metadata into the LLM prompt. Render clickable inline citation chips `[1]` in the assistant response; clicking navigates to the target page/card and triggers a 1.5s rose glow pulse on that card.
+4. **Empty-State Dissolve & Typewriter Streaming**: In a fresh empty conversation, render the backgroundless `LumenMark` bulb icon centrally; gently fade it away once the first prompt is submitted, and stream assistant answers with crisp typewriter pacing.
 
 ### 6.4 Unified Chat + File Dropzone (Intent Router + Staging Preview)
 - The chat input accepts both text prompts AND dragged/attached files (PDF, DOCX, XLSX, TXT, PNG/JPG).

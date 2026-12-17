@@ -56,6 +56,30 @@ export function MorphingModelPicker({
     return () => window.removeEventListener("click", onOutsideClick);
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const ensureVisible = () => {
+      const box = containerRef.current;
+      const scrollParent = box?.closest(".petal-scroll");
+      if (!box || !(scrollParent instanceof HTMLElement)) return;
+      const boxRect = box.getBoundingClientRect();
+      const parentRect = scrollParent.getBoundingClientRect();
+      const overflow = boxRect.bottom + 24 - parentRect.bottom;
+      if (overflow > 0) {
+        scrollParent.scrollBy({
+          top: overflow,
+          behavior: prefersReduced ? "auto" : "smooth",
+        });
+      }
+    };
+    const t1 = window.setTimeout(ensureVisible, 90);
+    const t2 = window.setTimeout(ensureVisible, 260);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [open, prefersReduced]);
+
   const handleFetch = async () => {
     setFetching(true);
     try {
@@ -201,7 +225,7 @@ export function MorphingModelPicker({
                 <div className="petal-divider mx-3" />
 
                 {/* Scrollable Model Options */}
-                <div className="max-h-48 petal-scroll p-1.5 space-y-0.5">
+                <div className="max-h-[152px] petal-scroll p-1.5 space-y-0.5">
                   {showCustomAdd && (
                     <button
                       type="button"

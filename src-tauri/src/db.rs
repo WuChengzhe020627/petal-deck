@@ -106,10 +106,14 @@ pub struct AppConfig {
     pub ai_panel_width: i32,
     #[serde(default)]
     pub sidebar_collapsed: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub ai_panel_collapsed: bool,
     #[serde(default = "default_close_behavior")]
     pub close_behavior: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_llm_model() -> String {
@@ -179,7 +183,7 @@ impl Default for AppConfig {
             sidebar_width: default_sidebar_width(),
             ai_panel_width: default_ai_panel_width(),
             sidebar_collapsed: false,
-            ai_panel_collapsed: false,
+            ai_panel_collapsed: true,
             close_behavior: default_close_behavior(),
         }
     }

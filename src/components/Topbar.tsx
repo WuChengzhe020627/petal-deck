@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Check,
   Copy,
   FileText,
   Image as ImageIcon,
+  Lightbulb,
   Minus,
   PanelLeft,
-  PanelRight,
   Pencil,
   Plus,
   Search,
@@ -202,156 +202,200 @@ export function Topbar({
 
       {/* Right: Spring Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {/* Expanding Translucent Search Pill */}
-        <motion.div
-          ref={searchContainerRef}
-          animate={{ width: searchExpanded ? 228 : 138 }}
-          transition={
-            prefersReduced
-              ? { duration: 0 }
-              : { type: "spring", stiffness: 420, damping: 32 }
-          }
-          onClick={() => searchInputRef.current?.focus()}
-          className="relative flex items-center h-[28px] rounded-full bg-[rgba(255,255,255,0.75)] hover:bg-white/95 focus-within:bg-white border border-[#E9DCE2] focus-within:border-[#C2436B] transition-colors duration-150 px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_1px_3px_rgba(130,60,80,0.03)] cursor-text"
-        >
-          <Search
-            className="w-3.5 h-3.5 text-[#9A8A92] shrink-0 mr-1.5"
-            strokeWidth={1.6}
-          />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={t("topbar.findPlaceholder")}
-            className="w-full min-w-0 bg-transparent text-[12px] text-[#272127] placeholder:text-[#9A8A92] outline-none"
-          />
-          {searchQuery.trim() !== "" && (
-            <div className="flex items-center gap-1 ml-1 shrink-0">
-              <span className="text-[10.5px] font-mono-petal text-[#A83258] bg-[#FEF1F5] px-1.5 py-0.2 rounded-full">
-                {matchCount}
-              </span>
-              <PetalTooltip label={t("topbar.clearFind")}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSearchChange("");
-                  }}
-                  aria-label={t("topbar.clearFind")}
-                  className="w-4 h-4 rounded-full flex items-center justify-center text-[#9A8A92] hover:text-[#272127] hover:bg-[#FBECF0]"
-                >
-                  <X className="w-3 h-3" strokeWidth={1.75} />
-                </button>
-              </PetalTooltip>
-            </div>
-          )}
-        </motion.div>
-
-        {/* Edit / Done Pill */}
-        <button
-          type="button"
-          onClick={onToggleEditMode}
-          className={`h-7 px-3 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 transition-all duration-150 ${
-            editMode
-              ? "bg-[#C2436B] text-white shadow-[0_2px_8px_rgba(194,67,107,0.28)] hover:bg-[#AD355B]"
-              : "bg-white/82 text-[#272127] border border-[#E9DCE2] hover:bg-white"
-          }`}
-        >
-          {editMode ? (
-            <Check className="w-3.5 h-3.5" strokeWidth={2} />
-          ) : (
-            <Pencil className="w-3 h-3 text-[#716770]" strokeWidth={1.7} />
-          )}
-          <span>{editMode ? t("topbar.done") : t("topbar.edit")}</span>
-        </button>
-
-        {/* + Card Popover (Primary CTA in Read mode) */}
-        <div ref={menuRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setAddMenuOpen((prev) => !prev)}
-            className={`h-7 px-3 rounded-full text-[12.5px] font-medium flex items-center gap-1 transition-all duration-150 ${
-              !editMode
-                ? "bg-[#C2436B] hover:bg-[#AD355B] text-white shadow-[0_2px_8px_rgba(194,67,107,0.26)]"
-                : addMenuOpen
-                  ? "bg-white border border-[#C2436B] text-[#272127]"
-                  : "bg-white/82 hover:bg-white text-[#272127] border border-[#E9DCE2]"
-            }`}
+        <LayoutGroup id="topbar-controls">
+          {/* Expanding Translucent Search Pill */}
+          <motion.div
+            ref={searchContainerRef}
+            layout="position"
+            animate={{ width: searchExpanded ? 228 : 138 }}
+            transition={
+              prefersReduced
+                ? { duration: 0 }
+                : {
+                    layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                    width: { type: "spring", stiffness: 440, damping: 32 },
+                  }
+            }
+            onClick={() => searchInputRef.current?.focus()}
+            className="relative flex items-center h-[28px] rounded-full bg-[rgba(255,255,255,0.75)] hover:bg-white/95 focus-within:bg-white border border-[#E9DCE2] focus-within:border-[#C2436B] transition-colors duration-150 px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_1px_3px_rgba(130,60,80,0.03)] cursor-text"
           >
-            <Plus
-              className={`w-3.5 h-3.5 ${!editMode ? "text-white" : "text-[#C2436B]"}`}
-              strokeWidth={2}
+            <Search
+              className="w-3.5 h-3.5 text-[#9A8A92] shrink-0 mr-1.5"
+              strokeWidth={1.6}
             />
-            <span>{t("topbar.addCard")}</span>
-          </button>
-
-          <AnimatePresence>
-            {addMenuOpen && (
-              <motion.div
-                initial={
-                  prefersReduced
-                    ? { opacity: 0 }
-                    : { opacity: 0, scale: 0.92, y: -4 }
-                }
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={
-                  prefersReduced
-                    ? { opacity: 0 }
-                    : { opacity: 0, scale: 0.94, y: -4 }
-                }
-                transition={{ type: "spring", stiffness: 460, damping: 32 }}
-                style={{ transformOrigin: "top right" }}
-                className="absolute right-0 mt-1.5 w-60 rounded-[14px] bg-white/96 backdrop-blur-xl border border-[#EBE0E4] shadow-[var(--shadow-popover)] p-1.5 z-40"
-              >
-                {CARD_MENU_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.type}
-                      type="button"
-                      onClick={() => {
-                        onAddCard(item.type);
-                        setAddMenuOpen(false);
-                      }}
-                      className="w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[9px] hover:bg-[#FEF1F5] transition-colors duration-120"
-                    >
-                      <div className="w-7 h-7 rounded-[8px] bg-[#FEF1F5] text-[#C2436B] flex items-center justify-center shrink-0 mt-0.5">
-                        <Icon className="w-3.5 h-3.5" strokeWidth={1.6} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[12.5px] font-medium text-[#272127]">
-                          {t(item.labelKey)}
-                        </div>
-                        <div className="text-[11px] text-[#716770] truncate">
-                          {t(item.descKey)}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </motion.div>
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={t("topbar.findPlaceholder")}
+              className="w-full min-w-0 bg-transparent text-[12px] text-[#272127] placeholder:text-[#9A8A92] outline-none"
+            />
+            {searchQuery.trim() !== "" && (
+              <div className="flex items-center gap-1 ml-1 shrink-0">
+                <span className="text-[10.5px] font-mono-petal text-[#A83258] bg-[#FEF1F5] px-1.5 py-0.2 rounded-full">
+                  {matchCount}
+                </span>
+                <PetalTooltip label={t("topbar.clearFind")}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSearchChange("");
+                    }}
+                    aria-label={t("topbar.clearFind")}
+                    className="w-4 h-4 rounded-full flex items-center justify-center text-[#9A8A92] hover:text-[#272127] hover:bg-[#FBECF0]"
+                  >
+                    <X className="w-3 h-3" strokeWidth={1.75} />
+                  </button>
+                </PetalTooltip>
+              </div>
             )}
-          </AnimatePresence>
-        </div>
+          </motion.div>
 
-        {/* Lumen Toggle */}
-        <PetalTooltip label={t("topbar.toggleLumen")} shortcut={`${modKey}+]`}>
-          <button
+          {/* Edit / Done Pill */}
+          <motion.button
+            layout
             type="button"
-            onClick={onToggleAiPanel}
-            aria-label={t("topbar.toggleLumen")}
-            className={`h-7 w-7 rounded-full flex items-center justify-center transition-all duration-150 ${
-              aiPanelCollapsed
-                ? "text-[#716770] hover:bg-white/70 hover:text-[#272127]"
-                : "bg-white/88 text-[#272127] shadow-[0_1px_4px_rgba(160,75,102,0.08)]"
+            onClick={onToggleEditMode}
+            transition={
+              prefersReduced
+                ? { duration: 0 }
+                : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+            }
+            className={`h-7 px-3 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 border transition-colors duration-150 ${
+              editMode
+                ? "bg-[#C2436B] text-white border-transparent shadow-[0_2px_8px_rgba(194,67,107,0.26)] hover:bg-[#AD355B]"
+                : "bg-white/82 text-[#272127] border-[#E9DCE2] hover:bg-white"
             }`}
           >
-            <PanelRight className="w-4 h-4" strokeWidth={1.6} />
-          </button>
-        </PetalTooltip>
+            <motion.span
+              layout="position"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              {editMode ? (
+                <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+              ) : (
+                <Pencil
+                  className="w-3 h-3 text-[#716770] shrink-0"
+                  strokeWidth={1.7}
+                />
+              )}
+              <span>{editMode ? t("topbar.done") : t("topbar.edit")}</span>
+            </motion.span>
+          </motion.button>
+
+          {/* + Card Popover (Calm & Light across both modes) */}
+          <motion.div
+            ref={menuRef}
+            layout="position"
+            transition={
+              prefersReduced
+                ? { duration: 0 }
+                : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+            }
+            className="relative"
+          >
+            <button
+              type="button"
+              onClick={() => setAddMenuOpen((prev) => !prev)}
+              className={`h-7 px-3 rounded-full text-[12.5px] font-medium flex items-center gap-1 border transition-colors duration-150 whitespace-nowrap ${
+                addMenuOpen
+                  ? "bg-white border-[#C2436B] text-[#272127]"
+                  : "bg-white/82 hover:bg-white text-[#272127] border-[#E9DCE2]"
+              }`}
+            >
+              <Plus
+                className={`w-3.5 h-3.5 ${
+                  addMenuOpen ? "text-[#C2436B]" : "text-[#716770]"
+                }`}
+                strokeWidth={1.9}
+              />
+              <span>{t("topbar.addCard")}</span>
+            </button>
+
+            <AnimatePresence>
+              {addMenuOpen && (
+                <motion.div
+                  initial={
+                    prefersReduced
+                      ? { opacity: 0 }
+                      : { opacity: 0, scale: 0.92, y: -4 }
+                  }
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={
+                    prefersReduced
+                      ? { opacity: 0 }
+                      : { opacity: 0, scale: 0.94, y: -4 }
+                  }
+                  transition={{ type: "spring", stiffness: 460, damping: 32 }}
+                  style={{ transformOrigin: "top right" }}
+                  className="absolute right-0 mt-1.5 w-60 rounded-[14px] bg-white/96 backdrop-blur-xl border border-[#EBE0E4] shadow-[var(--shadow-popover)] p-1.5 z-40"
+                >
+                  {CARD_MENU_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.type}
+                        type="button"
+                        onClick={() => {
+                          onAddCard(item.type);
+                          setAddMenuOpen(false);
+                        }}
+                        className="w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[9px] hover:bg-[#FEF1F5] transition-colors duration-120"
+                      >
+                        <div className="w-7 h-7 rounded-[8px] bg-[#FEF1F5] text-[#C2436B] flex items-center justify-center shrink-0 mt-0.5">
+                          <Icon className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-medium text-[#272127]">
+                            {t(item.labelKey)}
+                          </div>
+                          <div className="text-[11px] text-[#716770] truncate">
+                            {t(item.descKey)}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+
+          {/* Labeled Lumen Toggle Pill */}
+          <motion.div
+            layout="position"
+            transition={
+              prefersReduced
+                ? { duration: 0 }
+                : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+            }
+          >
+            <PetalTooltip label={t("topbar.toggleLumen")} shortcut={`${modKey}+]`}>
+              <button
+                type="button"
+                onClick={onToggleAiPanel}
+                aria-label={t("topbar.toggleLumen")}
+                className={`h-7 px-3 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 border transition-colors duration-150 whitespace-nowrap ${
+                  aiPanelCollapsed
+                    ? "bg-white/82 hover:bg-white text-[#272127] border-[#E9DCE2]"
+                    : "bg-[#C2436B] hover:bg-[#AD355B] text-white border-transparent shadow-[0_2px_8px_rgba(194,67,107,0.24)]"
+                }`}
+              >
+                <Lightbulb
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    aiPanelCollapsed ? "text-[#716770]" : "text-white"
+                  }`}
+                  strokeWidth={1.7}
+                />
+                <span>{t("lumen.title")}</span>
+              </button>
+            </PetalTooltip>
+          </motion.div>
+        </LayoutGroup>
 
         {/* Windows Custom Window Controls */}
         {hostPlatform === "windows" && (

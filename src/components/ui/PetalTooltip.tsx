@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
@@ -17,11 +17,13 @@ export function PetalTooltip({
 }: PetalTooltipProps) {
   const prefersReduced = useReducedMotion();
   const anchorRef = useRef<HTMLSpanElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
-  const [coords, setCoords] = useState<{ left: number; top: number }>({
+  const [pos, setPos] = useState<{ left: number; top: number; ready: boolean }>({
     left: 0,
     top: 0,
+    ready: false,
   });
 
   useEffect(() => {
@@ -30,19 +32,44 @@ export function PetalTooltip({
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+
+    const updatePosition = () => {
+      const anchorEl = anchorRef.current;
+      const tipEl = tooltipRef.current;
+      if (!anchorEl || !tipEl) return;
+
+      const anchorRect = anchorEl.getBoundingClientRect();
+      const tipRect = tipEl.getBoundingClientRect();
+      const margin = 10;
+
+      const desiredLeft =
+        anchorRect.left + anchorRect.width / 2 - tipRect.width / 2;
+      const maxLeft = Math.max(margin, window.innerWidth - tipRect.width - margin);
+      const left = Math.max(margin, Math.min(maxLeft, desiredLeft));
+
+      const desiredTop =
+        side === "bottom"
+          ? anchorRect.bottom + 7
+          : anchorRect.top - tipRect.height - 7;
+      const maxTop = Math.max(margin, window.innerHeight - tipRect.height - margin);
+      const top = Math.max(margin, Math.min(maxTop, desiredTop));
+
+      setPos({ left, top, ready: true });
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [open, label, shortcut, side]);
+
   const show = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
-      const el = anchorRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const safeMargin = 112;
-      const centerX = Math.min(
-        window.innerWidth - safeMargin,
-        Math.max(safeMargin, rect.left + rect.width / 2),
-      );
-      const top = side === "bottom" ? rect.bottom + 7 : rect.top - 7;
-      setCoords({ left: centerX, top });
       setOpen(true);
     }, 300);
   };
@@ -50,6 +77,7 @@ export function PetalTooltip({
   const hide = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     setOpen(false);
+    setPos((prev) => (prev.ready ? { ...prev, ready: false } : prev));
   };
 
   return (
@@ -70,6 +98,7 @@ export function PetalTooltip({
           <AnimatePresence>
             {open && label && (
               <motion.div
+                ref={tooltipRef}
                 initial={
                   prefersReduced
                     ? { opacity: 0 }
@@ -79,17 +108,18 @@ export function PetalTooltip({
                         y: side === "bottom" ? -3 : 3,
                       }
                 }
-                animate={{ opacity: 1, scale: 1, y: 0 }}
+                animate={
+                  pos.ready
+                    ? { opacity: 1, scale: 1, y: 0 }
+                    : { opacity: 0, scale: 0.96, y: 0 }
+                }
                 exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
                 transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                 style={{
                   position: "fixed",
-                  left: coords.left,
-                  top: coords.top,
-                  transform:
-                    side === "bottom"
-                      ? "translateX(-50%)"
-                      : "translate(-50%, -100%)",
+                  left: pos.left,
+                  top: pos.top,
+                  visibility: pos.ready ? "visible" : "hidden",
                   zIndex: 9999,
                 }}
                 className="pointer-events-none px-2.5 py-1 rounded-[8px] bg-white/95 backdrop-blur-md border border-[#F0DFE3] shadow-[0_8px_22px_rgba(110,45,65,0.12)] flex items-center gap-1.5 whitespace-nowrap"

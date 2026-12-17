@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { motion, useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "framer-motion";
 import { CloseBehaviorModal } from "@/components/CloseBehaviorModal";
 import { LumenPanel } from "@/components/LumenPanel";
 import { MainCanvas } from "@/components/MainCanvas";
@@ -9,6 +9,8 @@ import { Sidebar } from "@/components/Sidebar";
 import { SplashOverlay } from "@/components/SplashOverlay";
 import { Topbar } from "@/components/Topbar";
 import { LightboxModal } from "@/components/cards/LightboxModal";
+import { PetalContextMenu } from "@/components/ui/PetalContextMenu";
+import { usePetalScrollbars } from "@/hooks/usePetalScrollbars";
 import {
   buildCardsFromTemplate,
   createDefaultCardPayload,
@@ -79,6 +81,7 @@ function getCardSearchText(card: CardRecord): string {
 export function App() {
   const hostPlatform = useMemo(() => detectHostPlatform(), []);
   const prefersReduced = useReducedMotion();
+  usePetalScrollbars();
 
   const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
   const [pages, setPages] = useState<PageRecord[]>([]);
@@ -86,6 +89,7 @@ export function App() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
+  const [splashRevealing, setSplashRevealing] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
 
   const [activeSpaceId, setActiveSpaceId] = useState<string>("");
@@ -131,7 +135,7 @@ export function App() {
       setSpaces(loadedSpaces);
       setPages(loadedPages);
       setCards(loadedCards);
-      setConfig(snap.config);
+      setConfig({ ...snap.config, aiPanelCollapsed: true });
       setDataDir(snap.dataDir);
       setActiveSpaceId(firstSpaceId);
       setActivePageId(firstPageId);
@@ -459,7 +463,12 @@ export function App() {
     void updateCardsLayout(patches);
   };
 
+  const handleSplashRevealStart = useCallback(() => {
+    setSplashRevealing(true);
+  }, []);
+
   const handleSplashComplete = useCallback(() => {
+    setSplashRevealing(true);
     setSplashDone(true);
   }, []);
 
@@ -492,7 +501,11 @@ export function App() {
             : ""
         }`}
       >
-        <SplashOverlay ready={ready} onComplete={handleSplashComplete} />
+        <SplashOverlay
+          ready={ready}
+          onRevealStart={handleSplashRevealStart}
+          onComplete={handleSplashComplete}
+        />
 
         <Topbar
           hostPlatform={hostPlatform}
@@ -520,18 +533,12 @@ export function App() {
           onMaximizedChange={setIsMaximized}
         />
 
-        <motion.div
-          initial={prefersReduced ? false : { opacity: 0, scale: 0.985 }}
-          animate={
-            ready
-              ? {
-                  opacity: splashDone || prefersReduced ? 1 : 0.98,
-                  scale: 1,
-                }
-              : { opacity: 0, scale: 0.985 }
-          }
-          transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-          className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden"
+        <div
+          className={`flex-1 min-h-0 flex px-2 pb-2 overflow-hidden transition-opacity duration-300 ease-out ${
+            ready && (splashRevealing || splashDone || prefersReduced)
+              ? "opacity-100"
+              : "opacity-0"
+          }`}
         >
           {ready && (
             <>
@@ -606,7 +613,7 @@ export function App() {
               />
             </>
           )}
-        </motion.div>
+        </div>
 
         <SettingsModal
           open={settingsOpen}
@@ -632,6 +639,8 @@ export function App() {
             setLightboxState((prev) => ({ ...prev, index }))
           }
         />
+
+        <PetalContextMenu />
       </div>
     </I18nProvider>
   );

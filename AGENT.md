@@ -9,7 +9,7 @@
    - **NO verbose helper paragraphs, onboarding walls of text, or patronizing tips**. Keep labels ultra-short (Apple / Linear craft).
 4. **Platform Priority**: Prioritize macOS polish (native overlay titlebar, traffic light spacing, `Cmd` shortcuts, Dock reopen), while guaranteeing full Windows compatibility (system tray minimize/quit choice) and green CI builds on both `macos-latest` and `windows-latest`.
 5. **Communication Language**: Always communicate, explain progress, and present milestone review summaries to the user in **Simplified Chinese** (while keeping the application UI strictly in English).
-6. **Zero Native OS Popups / Concentric Rounded UI Everywhere**: NEVER use native HTML `title="..."` tooltips, native `<select>`, or native `<datalist>` dropdowns. Every tooltip, dropdown, select menu, popover, context menu, and modal MUST be custom-crafted with Apple concentric rounded corners (`8px`/`12px`/`18px`), Sakura Porcelain palette tokens, inset non-touching dividers, and fluid spring transitions.
+6. **Zero Native OS Popups / Concentric Rounded UI Everywhere**: NEVER use native HTML `title="..."` tooltips, native `<select>`, native `<datalist>` dropdowns, or native browser right-click context menus. Every tooltip, dropdown, select menu, popover, context menu, and dialog MUST be custom-crafted with Apple concentric rounded corners (`8px`/`12px`/`18px`), Sakura Porcelain palette tokens, inset non-touching dividers, and fluid spring transitions. Custom context menus stay clean and text-only for editable controls (`Cut`, `Copy`, `Paste`, `Select All` with disabled muted `Paste` on empty clipboard) and text selection (`Copy`); right-click is cleanly suppressed on non-interactive chrome (such as sidebar/topbar).
 
 ## 1. Engineering Autonomy & Git Workflow
 - Read `SPEC.md` completely before writing code.
@@ -24,8 +24,8 @@
 
 ### Milestone 1 (M1): Visual Shell, Concentric Pink UI, Multi-Space & Core Bento Canvas
 - Scaffold Tauri v2 + React + TypeScript + Tailwind CSS + Vite + Rust (`rusqlite` bundled).
-- Implement `assets/petaldeck-logo.svg` into app icons (`tauri icon`) and build the cold-launch-only, individually articulated 3-petal bloom splash transition (`~1.1s`, 60/120fps priority).
-- Build the seamless Sakura Pink gradient shell (merged topbar + resizable, collapsible left sidebar) framing translucent frosted white islands (main canvas + collapsible right Lumen AI panel) with exact Apple concentric corner radii.
+- Implement `assets/petaldeck-logo.svg` into app icons (`tauri icon`) and build the cold-launch-only, GPU-composited pure CSS 3-petal bloom splash transition (`~1.2s`, decoupled from initial TipTap/grid mount, 60/120fps priority).
+- Build the seamless Sakura Pink gradient shell (merged topbar + resizable, collapsible left sidebar) framing translucent frosted white islands (main canvas + collapsible right Lumen AI island collapsed by default on launch via labeled topbar `Lumen` pill) with exact Apple concentric corner radii and scroll/edge-only arrowless scrollbars.
 - Implement macOS `Overlay` titlebar + custom minimal Windows window controls + system tray background lifecycle (Windows minimize/quit confirmation + remember choice; macOS hide-to-Dock & Reopen).
 - Implement Multi-Space switcher (top-left), iconless Page list (create/rename/delete/reorder), and 12-column Bento grid canvas with calm Read mode vs. full Edit mode (free 2D drag without vertical forced compaction, resize, card tint).
 - Implement the first 4 core card types: **Rich Note (TipTap)**, **Dynamic Matrix Table**, **Media & File Vault**, **Directory / Contacts**.
@@ -42,6 +42,7 @@
 ### Milestone 3 (M3): AI Copilot Island, Hybrid RAG, Unified Ingestion & Release Pipeline
 - Implement the Right AI Island using user-configured OpenRouter API:
   - Top conversation history bar (switch, new chat, delete with mandatory 2-step confirmation & permanent SQLite deletion).
+  - **Lumen Conversation UX**: Display the backgroundless `LumenMark` wisdom-bulb logo only in a fresh empty conversation; gently dissolve it out once the first message is sent. Assistant replies stream smoothly with real-time typewriter pacing.
   - Scope segmented toggle: `Current Page` | `Global`.
   - Hybrid RAG engine: SQLite FTS5 (BM25) + OpenRouter Embedding vectors stored in SQLite + cosine similarity + Reciprocal Rank Fusion (RRF), returning clickable card citation pills `[1]` that focus & pulse-highlight the target card.
   - Unified Prompt + File Dropzone (PDF, DOCX, XLSX, TXT/MD, Images): Intent Router distinguishes Q&A vs. Ingestion/Edit. Ingestion/Edit MUST render a **Staging Preview Card** (`Apply to Canvas` / `Discard`) that creates or patches real Bento cards upon confirmation.

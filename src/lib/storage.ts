@@ -43,7 +43,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   sidebarWidth: 236,
   aiPanelWidth: 360,
   sidebarCollapsed: false,
-  aiPanelCollapsed: false,
+  aiPanelCollapsed: true,
   closeBehavior: detectHostPlatform() === "macos" ? "minimize" : "ask",
 };
 

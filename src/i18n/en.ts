@@ -169,8 +169,10 @@ export const en = {
     apiKeyPlaceholder: "sk-or-v1-...",
     showKey: "Show key",
     hideKey: "Hide key",
-    chatModelsLabel: "Chat Models",
+    chatModelsLabel: "Chat Model(s)",
     addChatModel: "Add chat model",
+    renameModel: "Rename model",
+    saveName: "Save name",
     displayNamePlaceholder: "Display name",
     activeBadge: "Active",
     setActive: "Use as default",
@@ -205,6 +207,12 @@ export const en = {
     rememberChoice: "Remember my choice",
     minimizeToTray: "Minimize to Tray",
     quitApp: "Quit",
+  },
+  contextMenu: {
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    selectAll: "Select All",
   },
 } as const;
 

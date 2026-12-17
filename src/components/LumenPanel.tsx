@@ -7,7 +7,6 @@ import {
   Paperclip,
   Plus,
   SlidersHorizontal,
-  Sparkles,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import type { SavedChatModel } from "@/types/workspace";
@@ -158,7 +157,7 @@ export function LumenPanel({
 
         {/* Center Minimal Shell Body */}
         <div className="flex-1 flex flex-col items-center justify-center px-6 text-center select-none">
-          <LumenMark className="w-16 h-16 mb-3" />
+          <LumenMark className="w-14 h-14 mb-2.5" />
           <div className="text-[14px] font-semibold text-[#2D2226] tracking-tight">
             {t("lumen.shellTitle")}
           </div>
@@ -258,12 +257,8 @@ export function LumenPanel({
                     <button
                       type="button"
                       onClick={() => setModelPickerOpen((prev) => !prev)}
-                      className="h-6 px-2 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-[#7A686E] hover:text-[#2D2226] transition-colors max-w-[190px]"
+                      className="h-6 px-2.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-[#7A686E] hover:text-[#2D2226] transition-colors max-w-[190px]"
                     >
-                      <Sparkles
-                        className="w-3 h-3 text-[#C2436B] shrink-0"
-                        strokeWidth={1.7}
-                      />
                       <span className="truncate">
                         {activeModel?.displayName ?? t("lumen.noModels")}
                       </span>
