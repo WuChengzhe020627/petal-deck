@@ -13,18 +13,19 @@
 
 ### 2.1 Strict Anti-Clutter Aesthetics
 - **No emojis anywhere in the UI.** Use 1.5px stroke `lucide-react` icons only.
-- **No permanent "Edit" buttons cluttering cards.** Cards stay clean in read state; subtle floating controls (drag handle, color tint, delete) appear smoothly on card hover or in Arrange mode.
-- **No visual seam between Topbar and Left Sidebar.** They form a single continuous Sakura Pink frame wrapping the floating white content islands.
+- **No permanent "Edit" buttons cluttering cards.** Cards stay completely calm and read-only in Default Read mode; editing controls, inline inputs, drag handles, color tint, and delete appear cleanly in **Edit** mode.
+- **No visual seam between Topbar and Left Sidebar.** They form a single continuous diagonal Sakura Porcelain frame (`#FDF4F6 -> #FAECF0 -> #F6E2E8`) wrapping translucent frosted white content islands with `1px` top glass highlight.
+- **Zero native OS popups/tooltips/selects.** All tooltips, dropdowns, select menus, and dialogs use custom concentric rounded components; internal dividers never touch outer card borders; scrollbars remain invisible until hovered with zero directional arrow buttons.
 - **No in-app changelog, tour popups, or wordy empty-state essays.**
 
 ### 2.2 Color Palette
 | Token | Hex / Value | Usage |
 |---|---|---|
-| `--shell-bg` | `#FBF1F3` | Continuous seamless frame (Left Sidebar + Topbar + outer padding) |
+| `--shell-bg` | `linear-gradient(135deg, #FDF4F6, #FAECF0, #F6E2E8)` | Continuous seamless Sakura frame (Left Sidebar + Topbar + outer padding) |
 | `--shell-hover` | `rgba(255, 255, 255, 0.55)` | Sidebar item hover state |
 | `--shell-active` | `#FFFFFF` | Active sidebar pill (with subtle rose shadow `0 2px 8px rgba(180, 90, 115, 0.08)`) |
-| `--island-bg` | `#FFFFFF` | Main Canvas island & Right AI island background |
-| `--island-border` | `#F0DFE3` | Crisp 1px hairline border around floating islands |
+| `--island-bg` | `rgba(255, 255, 255, 0.94)` | Frosted Main Canvas island & Right Lumen AI island background |
+| `--island-border` | `rgba(236, 213, 220, 0.85)` | Crisp 1px hairline border around floating islands |
 | `--card-bg` | `#FFFFFF` | Default Bento card surface |
 | `--card-border` | `#EFE3E6` | Subtle 1px card border |
 | `--card-tint-rose` | `#FFF7F9` | Optional card background tint: Blush |
@@ -50,21 +51,23 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - **Pills (active sidebar item, topbar search, segmented toggles, update pill)**: `border-radius: 9999px`.
 
 ### 2.4 Window Chrome & Layout Shell
-- **Topbar (`44px` height, integrated seamlessly into `#FBF1F3`, draggable region)**:
+- **Topbar (`44px` height, integrated seamlessly into Sakura frame, draggable region)**:
   - Left: Space for macOS traffic lights (`76px` left inset on macOS) + Sidebar collapse button (`Cmd+[`).
-  - Center: Translucent pill Local Find bar (`rgba(255,255,255,0.72)`, `Cmd/Ctrl+F`) — free, local, zero AI.
-  - Right: Subtle Update pill (only shown when update available) + Arrange Layout toggle (`Layout` / `Done`) + `+ Card` trigger + AI Panel collapse button (`Cmd+]`) + Windows min/max/close controls (Windows only).
-- **Left Sidebar (`236px` default, collapsible with smooth spring animation)**:
-  - Top: **Space Switcher** pill (switch between unlimited independent Spaces/Workspaces, e.g., create/rename/delete spaces, choose icon & subtle accent).
-  - Middle: Page list for the active space (create, rename inline, reorder via drag, delete with confirmation).
-  - Bottom: Minimal `Settings` gear button.
+  - Right: Subtle Update pill (only shown when update available) + spring-expanding translucent pill Local Find bar (`Cmd/Ctrl+F`, free & local) + **Edit** mode toggle (`Edit` / `Done`) + `+ Card` trigger + Lumen AI Panel collapse button (`Cmd+]`) + Windows min/max/close controls (Windows only).
+- **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with smooth spring animation)**:
+  - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents).
+  - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
+  - Bottom: Inset hairline divider + minimal `Settings` gear button.
 - **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page.
-- **Right AI Island (`360px` default, resizable `300px-540px`, collapsible with spring animation)**:
-  - Fully enclosed rounded white island matching the main canvas height.
+- **Right Lumen AI Island (`360px` default, resizable `300px-540px`, collapsible with unified animation)**:
+  - Fully enclosed rounded frosted white island matching the main canvas height, featuring the luminous lightbulb mark (`Lumen`).
+- **Desktop Background & Tray Lifecycle**:
+  - Windows close asks whether to Minimize to System Tray or Quit (with optional "Remember my choice").
+  - macOS hides cleanly to Dock / Tray and restores on Dock icon click (`RunEvent::Reopen`).
 
 ### 2.5 Typography & Splash Micro-Animation
-- **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif`; Monospace: `"SF Mono", "JetBrains Mono", ui-monospace, monospace` for metrics/code/tags.
-- **Splash Animation**: On cold launch, render `petaldeck-logo.svg` centered on `#FBF1F3`; animate the 3 translucent petals unfolding gently with a spring curve and fading out within `450ms` directly into the loaded islands. No blocking loader.
+- **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif`; Monospace: `"SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace` with `tabular-nums`.
+- **Splash Animation**: On cold launch, render independent GPU-composited SVG petal layers centered on the diagonal Sakura gradient; animate the 3 translucent petals blooming outward with Apple spring physics into a luminous Bento grid silhouette and dissolving smoothly (`~750-850ms` at 60/120fps) as the floating islands glide into view.
 
 ---
 
@@ -108,9 +111,8 @@ Data rules:
 ## 4. Modular Bento Canvas & 9 Atomic Card Types
 
 ### 4.1 Interaction Modes
-- **Default Mode (Read & Direct Edit)**: Click text/cells to edit inline cleanly. Text selection and copy work normally without accidentally dragging cards.
-- **Arrange Mode (Toggle in topbar)**: Subtle rose dot-grid appears on canvas; cards reveal clean drag handles and corner resize handles. Changes auto-save debounced to SQLite.
-- **Card Header Hover Bar**: Change card tint (`White`, `Blush`, `Cream`, `Mist`, `Sage`), toggle card title visibility, duplicate, or delete card.
+- **Default Mode (Calm Read Mode)**: Zero clutter, clean text selection and copy, interactive checkboxes, lightbox previews, and one-click directory copy without accidental edits or card drags.
+- **Edit Mode (`Edit` / `Done` in topbar)**: Subtle rose dot-grid appears on canvas; cards reveal clean drag handles, free 2D placement (`noCompactor`, no forced vertical snapping), corner/edge resize handles, card tint/title/duplicate/delete controls, and inline content editing across all card types. Changes auto-save debounced to SQLite.
 - **Page Templates**: When creating a new page, offer clean starter layouts (`Blank`, `Architecture Board`, `Comparison Sheet`, `Research Wall`).
 
 ### 4.2 The 9 Built-in Card Types
@@ -136,22 +138,22 @@ Data rules:
 
 ---
 
-## 6. Right AI Island — OpenRouter Hybrid RAG & Unified Ingestion
+## 6. Right Lumen AI Island — OpenRouter Hybrid RAG & Unified Ingestion
 
 ### 6.1 Header & History Management
-- Top bar inside the AI island shows:
+- Top bar inside the Lumen island shows:
   - **History Dropdown / Strip**: Lists saved local chat sessions with title & timestamp.
   - **`+ New Chat`** icon button.
   - **Permanent Delete with 2-Step Confirmation**: Hovering a history session reveals a trash icon. Clicking opens a clean confirmation dialog (`Delete this conversation permanently? This cannot be undone.`). Confirming executes a hard `DELETE` from `chat_sessions` and `chat_messages` in SQLite.
 
-### 6.2 Scope Control & OpenRouter Settings
-- Above the chat input: Segmented pill toggle **`Current Page`** | **`Global`**.
-- **Settings Modal (OpenRouter)**:
-  - `API Key` (password-masked input with show/hide toggle)
-  - `Chat Model` (editable combobox with sensible presets e.g. `google/gemini-2.5-flash`, `anthropic/claude-sonnet-4`, `openai/gpt-4o-mini`, plus free-text custom OpenRouter model ID)
-  - `Embedding Model` (editable combobox e.g. `openai/text-embedding-3-small`, `qwen/qwen3-embedding-8b`, plus custom ID)
-  - `Test Connection` button returning crisp latency/status feedback
-  - `Re-index Knowledge Base` button (generates/updates embeddings for changed cards & files)
+### 6.2 Scope Control, Multi-Model Switcher & Lumen Settings
+- Above the chat input: Bouncy spring segmented pill toggle **`Current Page`** | **`Global`**, plus an inline Chat Model selector pill showing the active model's custom display name.
+- **Settings Modal (`Lumen Settings` + compact `System` footer)**:
+  - `OpenRouter API Key` (password-masked input with show/hide toggle)
+  - `Chat Models` (add/remove multiple OpenRouter models with custom display names, live `Fetch` from OpenRouter `/api/v1/models` with pinned search bar, 2-step delete confirmation)
+  - `Embedding Model` (single-select with live OpenRouter `/api/v1/embeddings/models` search + inline re-index warning when changing models)
+  - Bottom `System` row: `Language` (`English`), `Close Action` (Windows `Ask` / `Minimize` / `Quit`), and collapsible `Local Data Folder` revealing folder path, `Open Folder`, and local config notice.
+  - M2/M3 additions: `Test Connection`, `Re-index Knowledge Base`, and Vault `.zip` Export/Import inside the expanded storage drawer.
 
 ### 6.3 Hybrid RAG Retrieval
 1. Query runs locally against SQLite **FTS5** (BM25 keyword ranking) AND embeds the query via OpenRouter Embedding API to compute cosine similarity against stored chunk embeddings in SQLite (filtered by `page_id` when Scope = `Current Page`, or unrestricted when Scope = `Global`).

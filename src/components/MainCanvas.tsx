@@ -1,9 +1,13 @@
 import { useMemo } from "react";
-import GridLayout, { useContainerWidth, type Layout } from "react-grid-layout";
+import GridLayout, {
+  noCompactor,
+  useContainerWidth,
+  type Layout,
+} from "react-grid-layout";
 import {
   FileText,
   Image as ImageIcon,
-  LayoutGrid,
+  Pencil,
   Table2,
   Users,
 } from "lucide-react";
@@ -29,7 +33,7 @@ interface MainCanvasProps {
   spaceId: string;
   page: PageRecord | undefined;
   cards: CardRecord[];
-  arrangeMode: boolean;
+  editMode: boolean;
   matchedCardIds: Set<string>;
   onRenamePage: (pageId: string, title: string) => void;
   onAddCard: (type: CardType) => void;
@@ -59,7 +63,7 @@ export function MainCanvas({
   spaceId,
   page,
   cards,
-  arrangeMode,
+  editMode,
   matchedCardIds,
   onRenamePage,
   onAddCard,
@@ -73,6 +77,7 @@ export function MainCanvas({
   const { width, containerRef, mounted } = useContainerWidth({
     measureBeforeMount: false,
     initialWidth: 820,
+    debounceTimeout: 0,
   });
 
   const layout = useMemo<Layout>(
@@ -101,38 +106,42 @@ export function MainCanvas({
   };
 
   return (
-    <main className="flex-1 min-w-0 h-full rounded-[18px] bg-white border border-[#F0DFE3] shadow-[var(--shadow-island)] flex flex-col overflow-hidden">
-      {/* Subtle Page Header */}
-      <div className="px-5 pt-3.5 pb-2 flex items-center justify-between gap-3 shrink-0 border-b border-[#EFE3E6]/65">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          {page ? (
-            <input
-              type="text"
-              value={page.title}
-              onChange={(e) => onRenamePage(page.id, e.target.value)}
-              placeholder={t("canvas.untitledPage")}
-              className="w-full max-w-[420px] bg-transparent text-[18px] font-semibold tracking-tight text-[#2D2226] placeholder:text-[#A8959B] outline-none"
-            />
-          ) : null}
-        </div>
+    <main className="flex-1 min-w-0 h-full rounded-[18px] petal-island flex flex-col overflow-hidden">
+      {/* Subtle Page Header + Inset Non-Touching Divider */}
+      <div className="shrink-0">
+        <div className="px-5 pt-3.5 pb-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {page ? (
+              editMode ? (
+                <input
+                  type="text"
+                  value={page.title}
+                  onChange={(e) => onRenamePage(page.id, e.target.value)}
+                  placeholder={t("canvas.untitledPage")}
+                  className="w-full max-w-[420px] bg-transparent text-[18px] font-semibold tracking-tight text-[#2D2226] placeholder:text-[#A8959B] outline-none"
+                />
+              ) : (
+                <h1 className="text-[18px] font-semibold tracking-tight text-[#2D2226] truncate m-0">
+                  {page.title || t("canvas.untitledPage")}
+                </h1>
+              )
+            ) : null}
+          </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {arrangeMode && (
-            <span className="h-6 px-2.5 rounded-full bg-[#FCE8EE] text-[#B34364] text-[11.5px] font-medium inline-flex items-center gap-1.5">
-              <LayoutGrid className="w-3 h-3" strokeWidth={1.8} />
-              <span>{t("canvas.arrangeBadge")}</span>
+          {editMode && (
+            <span className="h-6 px-2.5 rounded-full bg-[#FCE8EE] text-[#B34364] text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0">
+              <Pencil className="w-3 h-3" strokeWidth={1.8} />
+              <span>{t("canvas.editBadge")}</span>
             </span>
           )}
-          <span className="text-[11.5px] font-mono-petal text-[#A8959B]">
-            {t("canvas.cardsCount", { count: cards.length })}
-          </span>
         </div>
+        <div className="petal-divider mx-5" />
       </div>
 
-      {/* Scrollable 12-Column Bento Surface */}
+      {/* Scrollable 12-Column Free-Placement Bento Surface */}
       <div
-        className={`flex-1 overflow-y-auto petal-scroll p-3 transition-colors duration-150 ${
-          arrangeMode ? "arrange-dot-grid arrange-active" : ""
+        className={`flex-1 petal-scroll p-3 transition-colors duration-150 ${
+          editMode ? "arrange-dot-grid arrange-active" : ""
         }`}
       >
         <div ref={containerRef} className="w-full min-h-full">
@@ -169,20 +178,21 @@ export function MainCanvas({
               <GridLayout
                 width={width}
                 layout={layout}
+                compactor={noCompactor}
                 gridConfig={{
                   cols: 12,
-                  rowHeight: 42,
+                  rowHeight: 44,
                   margin: [12, 12],
                   containerPadding: [0, 0],
                 }}
                 dragConfig={{
-                  enabled: arrangeMode,
+                  enabled: editMode,
                   handle: ".bento-drag-handle",
                   cancel: ".bento-no-drag",
                   bounded: false,
                 }}
                 resizeConfig={{
-                  enabled: arrangeMode,
+                  enabled: editMode,
                   handles: ["se", "e", "s"],
                 }}
                 onDragStop={(nextLayout) =>
@@ -196,7 +206,7 @@ export function MainCanvas({
                   <div key={card.id} className="h-full">
                     <BentoCardShell
                       card={card}
-                      arrangeMode={arrangeMode}
+                      editMode={editMode}
                       isSearchMatch={matchedCardIds.has(card.id)}
                       onUpdateCard={(patch) => onUpdateCard(card.id, patch)}
                       onDuplicate={() => onDuplicateCard(card.id)}
@@ -205,14 +215,14 @@ export function MainCanvas({
                       {card.type === "note" && (
                         <NoteCard
                           data={card.data as NoteCardData}
-                          arrangeMode={arrangeMode}
+                          editMode={editMode}
                           onChange={(data) => onUpdateCard(card.id, { data })}
                         />
                       )}
                       {card.type === "table" && (
                         <TableCard
                           data={card.data as TableCardData}
-                          arrangeMode={arrangeMode}
+                          editMode={editMode}
                           onChange={(data) => onUpdateCard(card.id, { data })}
                         />
                       )}
@@ -222,7 +232,7 @@ export function MainCanvas({
                           pageId={card.pageId}
                           cardId={card.id}
                           data={card.data as MediaCardData}
-                          arrangeMode={arrangeMode}
+                          editMode={editMode}
                           onChange={(data) => onUpdateCard(card.id, { data })}
                           onOpenLightbox={onOpenLightbox}
                         />
@@ -230,7 +240,7 @@ export function MainCanvas({
                       {card.type === "directory" && (
                         <DirectoryCard
                           data={card.data as DirectoryCardData}
-                          arrangeMode={arrangeMode}
+                          editMode={editMode}
                           onChange={(data) => onUpdateCard(card.id, { data })}
                         />
                       )}

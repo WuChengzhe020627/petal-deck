@@ -17,11 +17,12 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import type { NoteCardData } from "@/types/workspace";
+import { PetalTooltip } from "../ui/PetalTooltip";
 import { CalloutExtension } from "./tiptapCallout";
 
 interface NoteCardProps {
   data: NoteCardData;
-  arrangeMode: boolean;
+  editMode: boolean;
   onChange: (next: NoteCardData) => void;
 }
 
@@ -92,7 +93,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   },
 ];
 
-export function NoteCard({ data, arrangeMode, onChange }: NoteCardProps) {
+export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const { t } = useI18n();
   const [focused, setFocused] = useState(false);
   const [slashState, setSlashState] = useState<{
@@ -137,7 +138,7 @@ export function NoteCard({ data, arrangeMode, onChange }: NoteCardProps) {
   }, [slashIndex]);
 
   const editor = useEditor({
-    editable: !arrangeMode,
+    editable: editMode,
     immediatelyRender: false,
     extensions: [
       StarterKit.configure({
@@ -213,8 +214,12 @@ export function NoteCard({ data, arrangeMode, onChange }: NoteCardProps) {
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!arrangeMode);
-  }, [editor, arrangeMode]);
+    editor.setEditable(editMode);
+    if (!editMode) {
+      setFocused(false);
+      setSlashState((prev) => ({ ...prev, open: false }));
+    }
+  }, [editor, editMode]);
 
   function detectSlashTrigger(ed: NonNullable<typeof editor>) {
     const { selection } = ed.state;
@@ -223,7 +228,12 @@ export function NoteCard({ data, arrangeMode, onChange }: NoteCardProps) {
       return;
     }
     const $from = selection.$from;
-    const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
+    const textBefore = $from.parent.textBetween(
+      0,
+      $from.parentOffset,
+      undefined,
+      "\ufffc",
+    );
     const match = /(?:^|\s)\/([a-z0-9-]*)$/i.exec(textBefore);
     if (match) {
       const query = match[1] ?? "";
@@ -252,110 +262,120 @@ export function NoteCard({ data, arrangeMode, onChange }: NoteCardProps) {
 
   return (
     <div className="relative h-full flex flex-col">
-      {/* Subtle formatting bar shown only while focused */}
-      {focused && !arrangeMode && (
+      {/* Subtle formatting bar shown only while focused in Edit mode */}
+      {editMode && focused && (
         <div className="mb-2 flex items-center gap-0.5 px-1.5 py-1 rounded-[8px] bg-[#FFF7F9] border border-[#F0DFE3] w-fit shrink-0">
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              editor.chain().focus().toggleBold().run();
-            }}
-            title={t("noteCard.toolbarBold")}
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-              editor.isActive("bold")
-                ? "bg-[#D96B88] text-white"
-                : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
-            }`}
-          >
-            <Bold className="w-3.5 h-3.5" strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              editor.chain().focus().toggleItalic().run();
-            }}
-            title={t("noteCard.toolbarItalic")}
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-              editor.isActive("italic")
-                ? "bg-[#D96B88] text-white"
-                : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
-            }`}
-          >
-            <Italic className="w-3.5 h-3.5" strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              editor.chain().focus().toggleCode().run();
-            }}
-            title={t("noteCard.toolbarCode")}
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-              editor.isActive("code")
-                ? "bg-[#D96B88] text-white"
-                : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
-            }`}
-          >
-            <Code className="w-3.5 h-3.5" strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              editor.chain().focus().toggleBulletList().run();
-            }}
-            title={t("noteCard.toolbarList")}
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-              editor.isActive("bulletList")
-                ? "bg-[#D96B88] text-white"
-                : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
-            }`}
-          >
-            <List className="w-3.5 h-3.5" strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              editor.chain().focus().toggleTaskList().run();
-            }}
-            title={t("noteCard.toolbarTask")}
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-              editor.isActive("taskList")
-                ? "bg-[#D96B88] text-white"
-                : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
-            }`}
-          >
-            <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              editor.chain().focus().toggleCallout().run();
-            }}
-            title={t("noteCard.toolbarCallout")}
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-              editor.isActive("callout")
-                ? "bg-[#D96B88] text-white"
-                : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
-            }`}
-          >
-            <MessageSquareQuote className="w-3.5 h-3.5" strokeWidth={1.8} />
-          </button>
+          <PetalTooltip label={t("noteCard.toolbarBold")}>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                editor.chain().focus().toggleBold().run();
+              }}
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
+                editor.isActive("bold")
+                  ? "bg-[#D96B88] text-white"
+                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+              }`}
+            >
+              <Bold className="w-3.5 h-3.5" strokeWidth={1.8} />
+            </button>
+          </PetalTooltip>
+          <PetalTooltip label={t("noteCard.toolbarItalic")}>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                editor.chain().focus().toggleItalic().run();
+              }}
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
+                editor.isActive("italic")
+                  ? "bg-[#D96B88] text-white"
+                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+              }`}
+            >
+              <Italic className="w-3.5 h-3.5" strokeWidth={1.8} />
+            </button>
+          </PetalTooltip>
+          <PetalTooltip label={t("noteCard.toolbarCode")}>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                editor.chain().focus().toggleCode().run();
+              }}
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
+                editor.isActive("code")
+                  ? "bg-[#D96B88] text-white"
+                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+              }`}
+            >
+              <Code className="w-3.5 h-3.5" strokeWidth={1.8} />
+            </button>
+          </PetalTooltip>
+          <PetalTooltip label={t("noteCard.toolbarList")}>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                editor.chain().focus().toggleBulletList().run();
+              }}
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
+                editor.isActive("bulletList")
+                  ? "bg-[#D96B88] text-white"
+                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+              }`}
+            >
+              <List className="w-3.5 h-3.5" strokeWidth={1.8} />
+            </button>
+          </PetalTooltip>
+          <PetalTooltip label={t("noteCard.toolbarTask")}>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                editor.chain().focus().toggleTaskList().run();
+              }}
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
+                editor.isActive("taskList")
+                  ? "bg-[#D96B88] text-white"
+                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.8} />
+            </button>
+          </PetalTooltip>
+          <PetalTooltip label={t("noteCard.toolbarCallout")}>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                editor.chain().focus().toggleCallout().run();
+              }}
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
+                editor.isActive("callout")
+                  ? "bg-[#D96B88] text-white"
+                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+              }`}
+            >
+              <MessageSquareQuote className="w-3.5 h-3.5" strokeWidth={1.8} />
+            </button>
+          </PetalTooltip>
         </div>
       )}
 
       {/* Editor Body */}
-      <div className="flex-1 overflow-y-auto petal-scroll pr-1">
+      <div
+        className={`flex-1 petal-scroll pr-1 ${
+          !editMode ? "select-text cursor-default" : ""
+        }`}
+      >
         <EditorContent editor={editor} />
       </div>
 
       {/* Slash Command Menu */}
-      {slashState.open && filteredSlash.length > 0 && (
-        <div className="absolute left-0 bottom-1 w-52 rounded-[12px] bg-white border border-[#F0DFE3] shadow-[var(--shadow-popover)] p-1 z-30">
+      {editMode && slashState.open && filteredSlash.length > 0 && (
+        <div className="absolute left-0 bottom-1 w-52 rounded-[12px] bg-white/96 backdrop-blur-xl border border-[#F0DFE3] shadow-[var(--shadow-popover)] p-1 z-30">
           {filteredSlash.map((cmd, idx) => {
             const Icon = cmd.icon;
             const active = idx === slashIndex;

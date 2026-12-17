@@ -7,8 +7,9 @@
    - **ZERO emojis** anywhere in the UI, icons, placeholders, or default sample data. Use thin-stroke `lucide-react` icons exclusively.
    - **NO in-app changelog / "What's New" modal / release notes viewer**.
    - **NO verbose helper paragraphs, onboarding walls of text, or patronizing tips**. Keep labels ultra-short (Apple / Linear craft).
-4. **Platform Priority**: Prioritize macOS polish (native overlay titlebar, traffic light spacing, `Cmd` shortcuts, crisp typography), while guaranteeing full Windows compatibility and green CI builds on both `macos-latest` and `windows-latest`.
+4. **Platform Priority**: Prioritize macOS polish (native overlay titlebar, traffic light spacing, `Cmd` shortcuts, Dock reopen), while guaranteeing full Windows compatibility (system tray minimize/quit choice) and green CI builds on both `macos-latest` and `windows-latest`.
 5. **Communication Language**: Always communicate, explain progress, and present milestone review summaries to the user in **Simplified Chinese** (while keeping the application UI strictly in English).
+6. **Zero Native OS Popups / Concentric Rounded UI Everywhere**: NEVER use native HTML `title="..."` tooltips, native `<select>`, or native `<datalist>` dropdowns. Every tooltip, dropdown, select menu, popover, context menu, and modal MUST be custom-crafted with Apple concentric rounded corners (`8px`/`12px`/`18px`), Sakura Porcelain palette tokens, inset non-touching dividers, and fluid spring transitions.
 
 ## 1. Engineering Autonomy & Git Workflow
 - Read `SPEC.md` completely before writing code.
@@ -23,13 +24,13 @@
 
 ### Milestone 1 (M1): Visual Shell, Concentric Pink UI, Multi-Space & Core Bento Canvas
 - Scaffold Tauri v2 + React + TypeScript + Tailwind CSS + Vite + Rust (`rusqlite` bundled).
-- Implement `assets/petaldeck-logo.svg` into app icons (`tauri icon`) and build the `<500ms` SVG petal-unfold splash transition.
-- Build the seamless Sakura Pink outer shell (merged topbar + collapsible left sidebar) framing floating rounded white islands (main canvas + collapsible right AI panel shell) with exact Apple concentric corner radii.
-- Implement macOS `Overlay` titlebar + custom minimal Windows window controls.
-- Implement Multi-Space switcher (top-left), Page tree (create/rename/delete/reorder), and 12-column Bento grid canvas with Read/Edit mode vs. Arrange Layout mode (drag, resize, card tint).
+- Implement `assets/petaldeck-logo.svg` into app icons (`tauri icon`) and build the fluid GPU-composited SVG petal-unfold splash transition (`~750-850ms`, 60/120fps priority).
+- Build the seamless Sakura Pink gradient shell (merged topbar + resizable, collapsible left sidebar) framing translucent frosted white islands (main canvas + collapsible right Lumen AI panel) with exact Apple concentric corner radii.
+- Implement macOS `Overlay` titlebar + custom minimal Windows window controls + system tray background lifecycle (Windows minimize/quit confirmation + remember choice; macOS hide-to-Dock & Reopen).
+- Implement Multi-Space switcher (top-left), iconless Page list (create/rename/delete/reorder), and 12-column Bento grid canvas with calm Read mode vs. full Edit mode (free 2D drag without vertical forced compaction, resize, card tint).
 - Implement the first 4 core card types: **Rich Note (TipTap)**, **Dynamic Matrix Table**, **Media & File Vault**, **Directory / Contacts**.
 - Set up `.github/workflows/ci.yml` verifying frontend build + `cargo check` on `macos-latest` and `windows-latest`.
-- Seed 1 tasteful, clean English sample workspace ("Getting Started") with zero emojis so the user can inspect UI craft immediately.
+- Seed 1 clean English sample workspace ("Getting Started") for initial inspection (removable before final production release).
 
 ### Milestone 2 (M2): Complete 9-Card Engine, Word-Style Local Find & Full SQLite Persistence
 - Complete the remaining 5 card types: **Interactive Flowchart (React Flow)**, **Timeline**, **Accordion Handbook**, **Metric Tile**, **Bookmark**.

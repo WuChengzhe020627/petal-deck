@@ -79,11 +79,23 @@ pub struct AssetRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SavedChatModel {
+    pub id: String,
+    pub display_name: String,
+    pub model_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     #[serde(default)]
     pub openrouter_api_key: String,
     #[serde(default = "default_llm_model")]
     pub llm_model: String,
+    #[serde(default = "default_chat_models")]
+    pub chat_models: Vec<SavedChatModel>,
+    #[serde(default = "default_active_chat_model_id")]
+    pub active_chat_model_id: String,
     #[serde(default = "default_embedding_model")]
     pub embedding_model: String,
     #[serde(default = "default_locale")]
@@ -96,10 +108,36 @@ pub struct AppConfig {
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub ai_panel_collapsed: bool,
+    #[serde(default = "default_close_behavior")]
+    pub close_behavior: String,
 }
 
 fn default_llm_model() -> String {
     "google/gemini-2.5-flash".to_string()
+}
+
+fn default_chat_models() -> Vec<SavedChatModel> {
+    vec![
+        SavedChatModel {
+            id: "preset-gemini-flash".to_string(),
+            display_name: "Gemini 2.5 Flash".to_string(),
+            model_id: "google/gemini-2.5-flash".to_string(),
+        },
+        SavedChatModel {
+            id: "preset-claude-sonnet".to_string(),
+            display_name: "Claude Sonnet 4".to_string(),
+            model_id: "anthropic/claude-sonnet-4".to_string(),
+        },
+        SavedChatModel {
+            id: "preset-gpt-4o-mini".to_string(),
+            display_name: "GPT-4o Mini".to_string(),
+            model_id: "openai/gpt-4o-mini".to_string(),
+        },
+    ]
+}
+
+fn default_active_chat_model_id() -> String {
+    "preset-gemini-flash".to_string()
 }
 
 fn default_embedding_model() -> String {
@@ -118,17 +156,31 @@ fn default_ai_panel_width() -> i32 {
     360
 }
 
+fn default_close_behavior() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        "minimize".to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "ask".to_string()
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             openrouter_api_key: String::new(),
             llm_model: default_llm_model(),
+            chat_models: default_chat_models(),
+            active_chat_model_id: default_active_chat_model_id(),
             embedding_model: default_embedding_model(),
             locale: default_locale(),
             sidebar_width: default_sidebar_width(),
             ai_panel_width: default_ai_panel_width(),
             sidebar_collapsed: false,
             ai_panel_collapsed: false,
+            close_behavior: default_close_behavior(),
         }
     }
 }
@@ -961,5 +1013,24 @@ mod tests {
         assert!(after.cards.is_empty());
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_config_deserializes_with_defaults() {
+        let legacy_json = r#"{
+            "openrouterApiKey": "sk-test",
+            "llmModel": "google/gemini-2.5-flash",
+            "embeddingModel": "openai/text-embedding-3-small",
+            "locale": "en",
+            "sidebarWidth": 240,
+            "aiPanelWidth": 360,
+            "sidebarCollapsed": false,
+            "aiPanelCollapsed": false
+        }"#;
+        let cfg: AppConfig = serde_json::from_str(legacy_json).expect("parse legacy config");
+        assert_eq!(cfg.openrouter_api_key, "sk-test");
+        assert_eq!(cfg.chat_models.len(), 3);
+        assert_eq!(cfg.active_chat_model_id, "preset-gemini-flash");
+        assert!(!cfg.close_behavior.is_empty());
     }
 }

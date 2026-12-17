@@ -6,6 +6,20 @@ export type PageTemplateId = "blank" | "architecture" | "comparison" | "research
 
 export type SpaceAccent = "rose" | "plum" | "amber" | "sage";
 
+export type CloseBehavior = "ask" | "minimize" | "quit";
+
+export interface SavedChatModel {
+  id: string;
+  displayName: string;
+  modelId: string;
+}
+
+export interface OpenRouterModelOption {
+  id: string;
+  name: string;
+  contextLength?: number;
+}
+
 export interface SpaceRecord {
   id: string;
   name: string;
@@ -131,12 +145,15 @@ export interface AssetRecord {
 export interface AppConfig {
   openrouterApiKey: string;
   llmModel: string;
+  chatModels: SavedChatModel[];
+  activeChatModelId: string;
   embeddingModel: string;
   locale: string;
   sidebarWidth: number;
   aiPanelWidth: number;
   sidebarCollapsed: boolean;
   aiPanelCollapsed: boolean;
+  closeBehavior: CloseBehavior;
 }
 
 export interface WorkspaceSnapshot {

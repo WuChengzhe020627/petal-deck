@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AiPanelShell } from "@/components/AiPanelShell";
+import { listen } from "@tauri-apps/api/event";
+import { motion, useReducedMotion } from "framer-motion";
+import { CloseBehaviorModal } from "@/components/CloseBehaviorModal";
+import { LumenPanel } from "@/components/LumenPanel";
 import { MainCanvas } from "@/components/MainCanvas";
 import { SettingsModal } from "@/components/SettingsModal";
 import { Sidebar } from "@/components/Sidebar";
@@ -12,13 +15,15 @@ import {
   createSampleWorkspaceSeed,
 } from "@/data/seed";
 import { I18nProvider } from "@/i18n";
-import { detectHostPlatform } from "@/lib/platform";
+import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import {
   DEFAULT_APP_CONFIG,
   deleteCard,
   deletePage,
   deleteSpace,
+  hideToTray,
   loadWorkspace,
+  quitApp,
   reorderPages,
   saveConfig,
   seedWorkspace,
@@ -60,7 +65,12 @@ function getCardSearchText(card: CardRecord): string {
   } else if (card.type === "directory") {
     const dir = card.data as DirectoryCardData;
     dir.entries.forEach((entry) => {
-      parts.push(entry.label, entry.primary, entry.secondary ?? "", entry.tag ?? "");
+      parts.push(
+        entry.label,
+        entry.primary,
+        entry.secondary ?? "",
+        entry.tag ?? "",
+      );
     });
   }
   return parts.join(" ").toLowerCase();
@@ -68,6 +78,7 @@ function getCardSearchText(card: CardRecord): string {
 
 export function App() {
   const hostPlatform = useMemo(() => detectHostPlatform(), []);
+  const prefersReduced = useReducedMotion();
 
   const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
   const [pages, setPages] = useState<PageRecord[]>([]);
@@ -75,12 +86,15 @@ export function App() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
 
   const [activeSpaceId, setActiveSpaceId] = useState<string>("");
   const [activePageId, setActivePageId] = useState<string>("");
-  const [arrangeMode, setArrangeMode] = useState(false);
+  const [editMode, setEditMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
 
   const [lightboxState, setLightboxState] = useState<{
     items: MediaItem[];
@@ -130,13 +144,27 @@ export function App() {
     };
   }, []);
 
+  // Listen for close confirmation requests from Tauri backend
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    void listen("petal:close-requested", () => {
+      setCloseModalOpen(true);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   const persistConfigDebounced = useCallback((nextConfig: AppConfig) => {
     if (configSaveTimer.current !== null) {
       window.clearTimeout(configSaveTimer.current);
     }
     configSaveTimer.current = window.setTimeout(() => {
       void saveConfig(nextConfig);
-    }, 250);
+    }, 220);
   }, []);
 
   const updateConfig = useCallback(
@@ -189,8 +217,7 @@ export function App() {
   );
 
   const pageCards = useMemo(
-    () =>
-      activePage ? cards.filter((c) => c.pageId === activePage.id) : [],
+    () => (activePage ? cards.filter((c) => c.pageId === activePage.id) : []),
     [cards, activePage],
   );
 
@@ -288,12 +315,7 @@ export function App() {
       id: crypto.randomUUID(),
       spaceId: activeSpaceId,
       title,
-      icon:
-        templateId === "architecture"
-          ? "layers"
-          : templateId === "research"
-            ? "book-open"
-            : "file-text",
+      icon: "file-text",
       orderIndex: spacePages.length,
       createdAt: now,
       updatedAt: now,
@@ -377,6 +399,7 @@ export function App() {
     };
 
     setCards((prev) => [...prev, card]);
+    setEditMode(true);
     await upsertCard(card);
   };
 
@@ -436,40 +459,42 @@ export function App() {
     void updateCardsLayout(patches);
   };
 
-  const handleRestoreSample = async () => {
-    const seed = createSampleWorkspaceSeed();
-    await seedWorkspace(seed.spaces, seed.pages, seed.cards);
+  const handleCloseMinimize = async (remember: boolean) => {
+    setCloseModalOpen(false);
+    if (remember) {
+      const next = { ...config, closeBehavior: "minimize" as const };
+      setConfig(next);
+      await saveConfig(next);
+    }
+    await hideToTray();
+  };
 
-    setSpaces((prev) => {
-      const map = new Map(prev.map((s) => [s.id, s]));
-      seed.spaces.forEach((s) => map.set(s.id, s));
-      return Array.from(map.values());
-    });
-    setPages((prev) => {
-      const map = new Map(prev.map((p) => [p.id, p]));
-      seed.pages.forEach((p) => map.set(p.id, p));
-      return Array.from(map.values());
-    });
-    setCards((prev) => {
-      const map = new Map(prev.map((c) => [c.id, c]));
-      seed.cards.forEach((c) => map.set(c.id, c));
-      return Array.from(map.values());
-    });
-
-    setActiveSpaceId(seed.spaces[0].id);
-    setActivePageId(seed.pages[0].id);
+  const handleCloseQuit = async (remember: boolean) => {
+    setCloseModalOpen(false);
+    if (remember) {
+      const next = { ...config, closeBehavior: "quit" as const };
+      setConfig(next);
+      await saveConfig(next);
+    }
+    await quitApp();
   };
 
   return (
     <I18nProvider locale={config.locale}>
-      <div className="relative h-screen w-screen flex flex-col overflow-hidden bg-[#FBF1F3]">
-        <SplashOverlay />
+      <div
+        className={`relative h-screen w-screen flex flex-col overflow-hidden petal-shell-bg ${
+          hostPlatform === "windows" && !isMaximized
+            ? "border border-[#E7CFD7]"
+            : ""
+        }`}
+      >
+        <SplashOverlay ready={ready} onComplete={() => setSplashDone(true)} />
 
         <Topbar
           hostPlatform={hostPlatform}
           sidebarCollapsed={config.sidebarCollapsed}
           aiPanelCollapsed={config.aiPanelCollapsed}
-          arrangeMode={arrangeMode}
+          editMode={editMode}
           searchQuery={searchQuery}
           matchCount={matchedCardIds.size}
           searchInputRef={searchInputRef}
@@ -485,20 +510,40 @@ export function App() {
               aiPanelCollapsed: !config.aiPanelCollapsed,
             })
           }
-          onToggleArrange={() => setArrangeMode((prev) => !prev)}
+          onToggleEditMode={() => setEditMode((prev) => !prev)}
           onSearchChange={setSearchQuery}
           onAddCard={(type) => void handleAddCard(type)}
+          onMaximizedChange={setIsMaximized}
         />
 
-        <div className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
+        <motion.div
+          initial={prefersReduced ? false : { opacity: 0, scale: 0.985 }}
+          animate={
+            ready
+              ? {
+                  opacity: splashDone || prefersReduced ? 1 : 0.98,
+                  scale: 1,
+                }
+              : { opacity: 0, scale: 0.985 }
+          }
+          transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+          className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden"
+        >
           {ready && (
             <>
               <Sidebar
                 collapsed={config.sidebarCollapsed}
+                width={config.sidebarWidth}
                 spaces={spaces}
                 activeSpaceId={activeSpaceId}
                 pages={spacePages}
                 activePageId={activePage?.id ?? ""}
+                onWidthChange={(sidebarWidth) =>
+                  setConfig((prev) => ({ ...prev, sidebarWidth }))
+                }
+                onWidthCommit={(sidebarWidth) =>
+                  updateConfig({ ...config, sidebarWidth })
+                }
                 onSelectSpace={handleSelectSpace}
                 onCreateSpace={(name, icon, accent) =>
                   void handleCreateSpace(name, icon, accent)
@@ -520,7 +565,7 @@ export function App() {
                 spaceId={activeSpaceId}
                 page={activePage}
                 cards={pageCards}
-                arrangeMode={arrangeMode}
+                editMode={editMode}
                 matchedCardIds={matchedCardIds}
                 onRenamePage={handleRenamePage}
                 onAddCard={(type) => void handleAddCard(type)}
@@ -533,28 +578,46 @@ export function App() {
                 }
               />
 
-              <AiPanelShell
+              <LumenPanel
                 collapsed={config.aiPanelCollapsed}
                 width={config.aiPanelWidth}
+                chatModels={config.chatModels}
+                activeChatModelId={config.activeChatModelId}
+                hasApiKey={Boolean(config.openrouterApiKey.trim())}
                 onWidthChange={(aiPanelWidth) =>
                   setConfig((prev) => ({ ...prev, aiPanelWidth }))
                 }
                 onWidthCommit={(aiPanelWidth) =>
                   updateConfig({ ...config, aiPanelWidth })
                 }
+                onSelectChatModel={(id) => {
+                  const chosen = config.chatModels.find((m) => m.id === id);
+                  updateConfig({
+                    ...config,
+                    activeChatModelId: id,
+                    llmModel: chosen?.modelId ?? config.llmModel,
+                  });
+                }}
                 onOpenSettings={() => setSettingsOpen(true)}
               />
             </>
           )}
-        </div>
+        </motion.div>
 
         <SettingsModal
           open={settingsOpen}
+          hostPlatform={hostPlatform}
           config={config}
           dataDir={dataDir}
           onClose={() => setSettingsOpen(false)}
           onUpdateConfig={updateConfig}
-          onRestoreSample={() => void handleRestoreSample()}
+        />
+
+        <CloseBehaviorModal
+          open={closeModalOpen}
+          onMinimize={(remember) => void handleCloseMinimize(remember)}
+          onQuit={(remember) => void handleCloseQuit(remember)}
+          onCancel={() => setCloseModalOpen(false)}
         />
 
         <LightboxModal

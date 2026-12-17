@@ -1,170 +1,153 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
-export function SplashOverlay({ onDone }: { onDone?: () => void }) {
+interface SplashOverlayProps {
+  ready: boolean;
+  onComplete?: () => void;
+}
+
+export function SplashOverlay({ ready, onComplete }: SplashOverlayProps) {
   const prefersReduced = useReducedMotion();
-  const [visible, setVisible] = useState(true);
+  const [phase, setPhase] = useState<"idle" | "bloom" | "expand" | "done">("idle");
 
   useEffect(() => {
-    const duration = prefersReduced ? 120 : 390;
-    const hideTimer = window.setTimeout(() => {
-      setVisible(false);
-    }, duration);
-    const doneTimer = window.setTimeout(() => {
-      onDone?.();
-    }, duration + 80);
+    if (!ready) return;
+    if (prefersReduced) {
+      setPhase("done");
+      onComplete?.();
+      return;
+    }
+
+    let raf1 = 0;
+    let raf2 = 0;
+    let expandTimer = 0;
+    let doneTimer = 0;
+
+    // Wait 2 animation frames so React + initial workspace paint settle before animating (60/120fps)
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setPhase("bloom");
+        expandTimer = window.setTimeout(() => {
+          setPhase("expand");
+        }, 300);
+        doneTimer = window.setTimeout(() => {
+          setPhase("done");
+          onComplete?.();
+        }, 680);
+      });
+    });
 
     return () => {
-      window.clearTimeout(hideTimer);
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(expandTimer);
       window.clearTimeout(doneTimer);
     };
-  }, [onDone, prefersReduced]);
+  }, [ready, prefersReduced, onComplete]);
+
+  if (phase === "done") return null;
+
+  const isExpanded = phase === "expand";
+  const isBloomed = phase === "bloom" || isExpanded;
 
   return (
     <AnimatePresence>
-      {visible && (
+      <motion.div
+        key="petal-splash-root"
+        initial={{ opacity: 1 }}
+        animate={{ opacity: isExpanded ? 0 : 1 }}
+        transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+        className="fixed inset-0 z-50 flex items-center justify-center petal-shell-bg pointer-events-none select-none overflow-hidden"
+        aria-hidden="true"
+      >
         <motion.div
-          key="petal-splash"
-          initial={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: prefersReduced ? 1 : 1.03 }}
-          transition={{ duration: prefersReduced ? 0.1 : 0.14, ease: "easeOut" }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#FBF1F3] pointer-events-none select-none"
-          aria-hidden="true"
+          initial={{ scale: 0.92, opacity: 0.85 }}
+          animate={{
+            scale: isExpanded ? 2.8 : isBloomed ? 1 : 0.92,
+            opacity: isExpanded ? 0 : 1,
+          }}
+          transition={
+            isExpanded
+              ? { duration: 0.42, ease: [0.22, 1, 0.36, 1] }
+              : { type: "spring", stiffness: 320, damping: 24 }
+          }
+          style={{ willChange: "transform, opacity" }}
+          className="relative w-32 h-32 flex items-center justify-center"
         >
-          <motion.svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 1024 1024"
-            className="w-28 h-28"
-            initial={prefersReduced ? { opacity: 1 } : { scale: 0.9, opacity: 0.7 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: "spring", stiffness: 360, damping: 24, duration: 0.28 }}
+          {/* Ambient soft halo */}
+          <div
+            className="absolute inset-0 rounded-[34px]"
+            style={{
+              background:
+                "linear-gradient(135deg, #FFF5F7 0%, #FCE4EB 50%, #F6CBD8 100%)",
+              border: "1px solid rgba(255, 255, 255, 0.88)",
+              boxShadow: "0 20px 50px rgba(158, 66, 93, 0.16)",
+            }}
+          />
+
+          {/* Petal Back (GPU-composited layer, zero heavy SVG filter repaints) */}
+          <motion.div
+            initial={{ rotate: 0, scale: 0.84, x: 0, y: 0 }}
+            animate={{
+              rotate: isExpanded ? 24 : isBloomed ? 14 : 0,
+              scale: isExpanded ? 1.15 : isBloomed ? 1 : 0.84,
+              x: isExpanded ? 18 : 2,
+              y: isExpanded ? -10 : -4,
+            }}
+            transition={{ type: "spring", stiffness: 300, damping: 22 }}
+            style={{
+              willChange: "transform",
+              background: "linear-gradient(135deg, #E889A4 0%, #D46080 100%)",
+              boxShadow: "0 10px 24px rgba(158, 66, 93, 0.14)",
+            }}
+            className="absolute w-14 h-[68px] rounded-[16px]"
+          />
+
+          {/* Petal Mid */}
+          <motion.div
+            initial={{ rotate: 0, scale: 0.88, x: 0, y: 0 }}
+            animate={{
+              rotate: isExpanded ? -20 : isBloomed ? -10 : 0,
+              scale: isExpanded ? 1.18 : isBloomed ? 1 : 0.88,
+              x: isExpanded ? -18 : -4,
+              y: isExpanded ? -6 : 1,
+            }}
+            transition={{ type: "spring", stiffness: 320, damping: 23, delay: 0.03 }}
+            style={{
+              willChange: "transform",
+              background:
+                "linear-gradient(135deg, rgba(247,178,196,0.94) 0%, rgba(233,139,165,0.9) 100%)",
+              border: "1px solid rgba(255, 255, 255, 0.55)",
+              boxShadow: "0 10px 24px rgba(158, 66, 93, 0.14)",
+            }}
+            className="absolute w-[60px] h-[72px] rounded-[16px]"
+          />
+
+          {/* Petal Front unfolding into Bento grid silhouette */}
+          <motion.div
+            initial={{ scale: 0.9, y: 6 }}
+            animate={{
+              scale: isExpanded ? 1.32 : 1,
+              y: isExpanded ? 0 : 2,
+            }}
+            transition={{ type: "spring", stiffness: 350, damping: 24, delay: 0.05 }}
+            style={{
+              willChange: "transform",
+              background:
+                "linear-gradient(135deg, rgba(255,255,255,0.98) 0%, rgba(255,247,249,0.96) 100%)",
+              border: "1px solid rgba(255, 255, 255, 0.95)",
+              boxShadow: "0 14px 32px rgba(140, 53, 80, 0.18)",
+            }}
+            className="relative z-10 w-[64px] h-[68px] rounded-[17px] p-2.5 flex flex-col justify-between gap-1.5"
           >
-            <defs>
-              <linearGradient id="splashBgGrad" x1="12%" y1="8%" x2="88%" y2="92%">
-                <stop offset="0%" stopColor="#FFF5F7" />
-                <stop offset="48%" stopColor="#FCE4EB" />
-                <stop offset="100%" stopColor="#F6CBD8" />
-              </linearGradient>
-              <linearGradient id="splashRimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
-                <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.25" />
-                <stop offset="100%" stopColor="#E38CA4" stopOpacity="0.35" />
-              </linearGradient>
-              <linearGradient id="splashPetalBack" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#E889A4" />
-                <stop offset="100%" stopColor="#D46080" />
-              </linearGradient>
-              <linearGradient id="splashPetalMid" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#F7B2C4" stopOpacity="0.92" />
-                <stop offset="100%" stopColor="#E98BA5" stopOpacity="0.88" />
-              </linearGradient>
-              <linearGradient id="splashPetalFront" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
-                <stop offset="100%" stopColor="#FFF7F9" stopOpacity="0.94" />
-              </linearGradient>
-            </defs>
-
-            <rect
-              x="64"
-              y="64"
-              width="896"
-              height="896"
-              rx="204"
-              ry="204"
-              fill="url(#splashBgGrad)"
-            />
-            <rect
-              x="68"
-              y="68"
-              width="888"
-              height="888"
-              rx="200"
-              ry="200"
-              fill="none"
-              stroke="url(#splashRimGrad)"
-              strokeWidth="6"
-            />
-
-            <motion.g
-              style={{ transformOrigin: "512px 512px" }}
-              initial={prefersReduced ? { rotate: 14 } : { rotate: 2, scale: 0.92, opacity: 0.5 }}
-              animate={{ rotate: 14, scale: 1, opacity: 1 }}
-              transition={{ type: "spring", stiffness: 320, damping: 22, delay: 0.03 }}
-            >
-              <rect
-                x="348"
-                y="236"
-                width="380"
-                height="460"
-                rx="88"
-                ry="88"
-                fill="url(#splashPetalBack)"
-              />
-            </motion.g>
-
-            <motion.g
-              style={{ transformOrigin: "512px 512px" }}
-              initial={prefersReduced ? { rotate: -10 } : { rotate: -1, scale: 0.94, opacity: 0.6 }}
-              animate={{ rotate: -10, scale: 1, opacity: 1 }}
-              transition={{ type: "spring", stiffness: 340, damping: 23, delay: 0.05 }}
-            >
-              <rect
-                x="276"
-                y="274"
-                width="396"
-                height="476"
-                rx="92"
-                ry="92"
-                fill="url(#splashPetalMid)"
-              />
-              <rect
-                x="279"
-                y="277"
-                width="390"
-                height="470"
-                rx="89"
-                ry="89"
-                fill="none"
-                stroke="#FFFFFF"
-                strokeOpacity="0.45"
-                strokeWidth="4"
-              />
-            </motion.g>
-
-            <motion.g
-              style={{ transformOrigin: "512px 530px" }}
-              initial={prefersReduced ? { scale: 1 } : { scale: 0.92, y: 14, opacity: 0.75 }}
-              animate={{ scale: 1, y: 0, opacity: 1 }}
-              transition={{ type: "spring", stiffness: 380, damping: 24, delay: 0.07 }}
-            >
-              <rect
-                x="304"
-                y="308"
-                width="416"
-                height="444"
-                rx="96"
-                ry="96"
-                fill="url(#splashPetalFront)"
-              />
-              <rect
-                x="307"
-                y="311"
-                width="410"
-                height="438"
-                rx="93"
-                ry="93"
-                fill="none"
-                stroke="#FFFFFF"
-                strokeOpacity="0.9"
-                strokeWidth="5"
-              />
-              <rect x="372" y="388" width="128" height="116" rx="34" ry="34" fill="#FCE4EB" />
-              <rect x="524" y="388" width="128" height="116" rx="34" ry="34" fill="#E37C98" />
-              <rect x="372" y="528" width="280" height="148" rx="36" ry="36" fill="#F8EBF0" />
-            </motion.g>
-          </motion.svg>
+            <div className="flex gap-1.5 flex-1">
+              <div className="flex-1 rounded-[6px] bg-[#FCE4EB]" />
+              <div className="flex-1 rounded-[6px] bg-[#E37C98]" />
+            </div>
+            <div className="h-[22px] rounded-[6px] bg-[#F8EBF0]" />
+          </motion.div>
         </motion.div>
-      )}
+      </motion.div>
     </AnimatePresence>
   );
 }

@@ -4,7 +4,11 @@ use db::{
     AppConfig, AssetRecord, CardLayoutPatch, CardRecord, DbState, PageRecord, SpaceRecord,
     StoreAssetInput, WorkspaceSnapshot,
 };
-use tauri::{Manager, State};
+use tauri::{
+    menu::{MenuBuilder, MenuItemBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, State, WindowEvent,
+};
 
 #[tauri::command]
 fn load_workspace(state: State<'_, DbState>) -> Result<WorkspaceSnapshot, String> {
@@ -88,6 +92,24 @@ fn get_data_dir(state: State<'_, DbState>) -> String {
     state.data_dir.to_string_lossy().to_string()
 }
 
+#[tauri::command]
+fn hide_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+fn reveal_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -102,6 +124,39 @@ pub fn run() {
             let db_state = DbState::initialize(data_dir)?;
             app.manage(db_state);
 
+            let open_item =
+                MenuItemBuilder::with_id("open", "Open PetalDeck").build(app)?;
+            let quit_item =
+                MenuItemBuilder::with_id("quit", "Quit PetalDeck").build(app)?;
+            let tray_menu = MenuBuilder::new(app)
+                .items(&[&open_item, &quit_item])
+                .build()?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .tooltip("PetalDeck")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => reveal_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        reveal_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder.build(app)?;
+
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "windows")]
                 {
@@ -111,6 +166,29 @@ pub fn run() {
             }
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
+                api.prevent_close();
+                let behavior = window
+                    .try_state::<DbState>()
+                    .and_then(|s| s.load_config().ok())
+                    .map(|c| c.close_behavior)
+                    .unwrap_or_else(|| "ask".to_string());
+
+                match behavior.as_str() {
+                    "quit" => window.app_handle().exit(0),
+                    "minimize" => {
+                        let _ = window.hide();
+                    }
+                    _ => {
+                        let _ = window.emit("petal:close-requested", ());
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             load_workspace,
@@ -127,7 +205,20 @@ pub fn run() {
             delete_asset,
             save_config,
             get_data_dir,
+            hide_to_tray,
+            quit_app,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running PetalDeck");
+        .build(tauri::generate_context!())
+        .expect("error while building PetalDeck")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                reveal_main_window(app_handle);
+            }
+            let _ = (&app_handle, &event);
+        });
 }

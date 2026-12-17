@@ -107,13 +107,13 @@ export function createSampleWorkspaceSeed(): {
       data: {
         html: [
           "<h2>Modular Bento Knowledge</h2>",
-          "<p>Every page arranges <strong>atomic cards</strong> on a 12-column grid inside concentric floating islands. Click anywhere to edit directly, or toggle <code>Arrange</code> in the topbar to drag and resize.</p>",
+          "<p>Organize <strong>atomic cards</strong> on a 12-column canvas inside concentric floating islands. Toggle <code>Edit</code> in the topbar to arrange cards or edit content.</p>",
           '<ul data-type="taskList">',
-          '<li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked></label><div><p>Sakura Porcelain shell with concentric floating islands</p></div></li>',
-          '<li data-type="taskItem" data-checked="false"><label><input type="checkbox"></label><div><p>Type <code>/</code> on a new line to insert headings, lists, or callouts</p></div></li>',
-          '<li data-type="taskItem" data-checked="false"><label><input type="checkbox"></label><div><p>Use <code>Arrange</code> mode to reorder cards or change surface tints</p></div></li>',
+          '<li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked></label><div><p>Sakura Porcelain shell with frosted floating islands</p></div></li>',
+          '<li data-type="taskItem" data-checked="false"><label><input type="checkbox"></label><div><p>Type <code>/</code> in Edit mode for headings, lists, or callouts</p></div></li>',
+          '<li data-type="taskItem" data-checked="false"><label><input type="checkbox"></label><div><p>Drag cards freely across the grid or change surface tints</p></div></li>',
           "</ul>",
-          '<div data-type="callout" class="petal-callout"><p><strong>Tip:</strong> All spaces, pages, and cards save locally inside your native app data directory.</p></div>',
+          '<div data-type="callout" class="petal-callout"><p><strong>Local-first:</strong> Spaces, pages, and assets persist inside your native app data directory.</p></div>',
         ].join(""),
       } satisfies NoteCardData,
       createdAt: now,
@@ -134,30 +134,30 @@ export function createSampleWorkspaceSeed(): {
         entries: [
           {
             id: "dir-1",
-            label: "Desktop Runtime",
-            primary: "Tauri v2 Overlay Shell",
-            secondary: "Native macOS traffic lights + Windows controls",
+            label: "Desktop",
+            primary: "Tauri v2 Shell",
+            secondary: "macOS Overlay + Windows Tray",
             tag: "RUST",
           },
           {
             id: "dir-2",
-            label: "Local Storage",
-            primary: "SQLite + FTS5 Engine",
-            secondary: "Zero external database dependencies",
+            label: "Storage",
+            primary: "SQLite + FTS5",
+            secondary: "Local zero-server vault",
             tag: "petal.db",
           },
           {
             id: "dir-3",
-            label: "Canvas Grid",
-            primary: "12-Column Bento Layout",
-            secondary: "Separate Read/Edit and Arrange modes",
+            label: "Canvas",
+            primary: "12-Column Bento",
+            secondary: "Calm Read & free Edit mode",
             tag: "12-COL",
           },
           {
             id: "dir-4",
-            label: "Concentric Radius",
-            primary: "18px Island / 12px Card / 8px Gap",
-            secondary: "R_outer = R_inner + gap alignment",
+            label: "Geometry",
+            primary: "18 / 12 / 8px",
+            secondary: "Concentric corner alignment",
             tag: "APPLE-R",
           },
         ],
@@ -174,14 +174,14 @@ export function createSampleWorkspaceSeed(): {
       x: 0,
       y: 8,
       w: 7,
-      h: 8,
+      h: 7,
       tint: "white",
       data: {
         columns: [
           { id: "col-module", label: "Module", kind: "text" },
           { id: "col-status", label: "Status", kind: "status" },
-          { id: "col-surface", label: "Surface", kind: "mono" },
-          { id: "col-notes", label: "Capability", kind: "text" },
+          { id: "col-surface", label: "Engine", kind: "mono" },
+          { id: "col-notes", label: "Role", kind: "text" },
         ],
         rows: [
           {
@@ -190,7 +190,7 @@ export function createSampleWorkspaceSeed(): {
               "col-module": "Rich Note",
               "col-status": "Active",
               "col-surface": "TipTap v3",
-              "col-notes": "Markdown, checklists, slash menu",
+              "col-notes": "Slash blocks",
             },
           },
           {
@@ -198,8 +198,8 @@ export function createSampleWorkspaceSeed(): {
             cells: {
               "col-module": "Matrix Table",
               "col-status": "Active",
-              "col-surface": "TSV / Grid",
-              "col-notes": "Inline cells, status chips, Excel paste",
+              "col-surface": "Grid / TSV",
+              "col-notes": "Excel paste",
             },
           },
           {
@@ -208,16 +208,16 @@ export function createSampleWorkspaceSeed(): {
               "col-module": "Media Vault",
               "col-status": "Ready",
               "col-surface": "Lightbox",
-              "col-notes": "Drag-drop images and local documents",
+              "col-notes": "Files & images",
             },
           },
           {
             id: "row-4",
             cells: {
-              "col-module": "Copilot RAG",
+              "col-module": "Lumen RAG",
               "col-status": "Planned",
               "col-surface": "OpenRouter",
-              "col-notes": "Hybrid FTS5 + vector retrieval (M3)",
+              "col-notes": "Hybrid search",
             },
           },
         ],
@@ -234,7 +234,7 @@ export function createSampleWorkspaceSeed(): {
       x: 7,
       y: 8,
       w: 5,
-      h: 8,
+      h: 7,
       tint: "cream",
       data: {
         items: [

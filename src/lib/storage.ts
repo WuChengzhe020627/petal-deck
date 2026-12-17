@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
-import { isTauriRuntime } from "./platform";
+import { detectHostPlatform, isTauriRuntime } from "./platform";
 import type {
   AppConfig,
   AssetRecord,
@@ -8,22 +8,64 @@ import type {
   CardRecord,
   MediaItem,
   PageRecord,
+  SavedChatModel,
   SpaceRecord,
   WorkspaceSnapshot,
 } from "@/types/workspace";
 
 const LS_WORKSPACE_KEY = "petaldeck.workspace.v1";
 
+export const DEFAULT_CHAT_MODELS: SavedChatModel[] = [
+  {
+    id: "preset-gemini-flash",
+    displayName: "Gemini 2.5 Flash",
+    modelId: "google/gemini-2.5-flash",
+  },
+  {
+    id: "preset-claude-sonnet",
+    displayName: "Claude Sonnet 4",
+    modelId: "anthropic/claude-sonnet-4",
+  },
+  {
+    id: "preset-gpt-4o-mini",
+    displayName: "GPT-4o Mini",
+    modelId: "openai/gpt-4o-mini",
+  },
+];
+
 export const DEFAULT_APP_CONFIG: AppConfig = {
   openrouterApiKey: "",
   llmModel: "google/gemini-2.5-flash",
+  chatModels: DEFAULT_CHAT_MODELS,
+  activeChatModelId: "preset-gemini-flash",
   embeddingModel: "openai/text-embedding-3-small",
   locale: "en",
   sidebarWidth: 236,
   aiPanelWidth: 360,
   sidebarCollapsed: false,
   aiPanelCollapsed: false,
+  closeBehavior: detectHostPlatform() === "macos" ? "minimize" : "ask",
 };
+
+function normalizeConfig(raw?: Partial<AppConfig>): AppConfig {
+  const merged = { ...DEFAULT_APP_CONFIG, ...(raw ?? {}) };
+  if (!Array.isArray(merged.chatModels) || merged.chatModels.length === 0) {
+    merged.chatModels = DEFAULT_CHAT_MODELS;
+  }
+  if (
+    !merged.activeChatModelId ||
+    !merged.chatModels.some((m) => m.id === merged.activeChatModelId)
+  ) {
+    merged.activeChatModelId = merged.chatModels[0]?.id ?? "";
+  }
+  const active = merged.chatModels.find(
+    (m) => m.id === merged.activeChatModelId,
+  );
+  if (active) {
+    merged.llmModel = active.modelId;
+  }
+  return merged;
+}
 
 function readLocalSnapshot(): WorkspaceSnapshot {
   if (typeof window === "undefined") {
@@ -54,7 +96,7 @@ function readLocalSnapshot(): WorkspaceSnapshot {
       pages: parsed.pages ?? [],
       cards: parsed.cards ?? [],
       assets: parsed.assets ?? [],
-      config: { ...DEFAULT_APP_CONFIG, ...(parsed.config ?? {}) },
+      config: normalizeConfig(parsed.config),
       dataDir: parsed.dataDir ?? "Browser Storage",
     };
   } catch {
@@ -80,7 +122,11 @@ function writeLocalSnapshot(snapshot: WorkspaceSnapshot): void {
 
 export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
   if (isTauriRuntime()) {
-    return invoke<WorkspaceSnapshot>("load_workspace");
+    const snap = await invoke<WorkspaceSnapshot>("load_workspace");
+    return {
+      ...snap,
+      config: normalizeConfig(snap.config),
+    };
   }
   return readLocalSnapshot();
 }
@@ -233,10 +279,11 @@ export async function storeMediaFile(params: {
 }): Promise<MediaItem> {
   const { spaceId, pageId, cardId, file } = params;
   const base64Data = await readFileAsBase64(file);
-  const extractedText = file.type.startsWith("text/") ||
+  const extractedText =
+    file.type.startsWith("text/") ||
     /\.(md|txt|csv|tsv|json)$/i.test(file.name)
-    ? await file.text()
-    : "";
+      ? await file.text()
+      : "";
 
   if (isTauriRuntime()) {
     const record = await invoke<AssetRecord>("store_asset", {
@@ -281,12 +328,13 @@ export async function deleteStoredAsset(assetId?: string): Promise<void> {
 }
 
 export async function saveConfig(config: AppConfig): Promise<AppConfig> {
+  const normalized = normalizeConfig(config);
   if (isTauriRuntime()) {
-    return invoke<AppConfig>("save_config", { config });
+    return invoke<AppConfig>("save_config", { config: normalized });
   }
   const snap = readLocalSnapshot();
-  writeLocalSnapshot({ ...snap, config });
-  return config;
+  writeLocalSnapshot({ ...snap, config: normalized });
+  return normalized;
 }
 
 export async function openDataFolder(dataDir: string): Promise<void> {
@@ -302,6 +350,18 @@ export async function openVaultFile(item: MediaItem): Promise<void> {
   }
   if (item.previewUrl) {
     window.open(item.previewUrl, "_blank", "noopener,noreferrer");
+  }
+}
+
+export async function hideToTray(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("hide_to_tray");
+  }
+}
+
+export async function quitApp(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("quit_app");
   }
 }
 
