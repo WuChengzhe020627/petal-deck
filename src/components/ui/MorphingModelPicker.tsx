@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import {
-  Check,
-  ChevronDown,
-  Plus,
-  RefreshCw,
-  Search,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, Plus, RefreshCw, Search } from "lucide-react";
 import { useI18n } from "@/i18n";
 import {
   CURATED_CHAT_MODELS,
@@ -16,7 +9,6 @@ import {
   fetchOpenRouterEmbeddingModels,
 } from "@/lib/openrouter";
 import type { OpenRouterModelOption } from "@/types/workspace";
-import { PetalTooltip } from "./PetalTooltip";
 
 interface MorphingModelPickerProps {
   mode: "chat" | "embedding";
@@ -102,175 +94,176 @@ export function MorphingModelPicker({
 
   return (
     <div ref={containerRef} className="w-full">
-      <motion.div
-        layout
-        transition={
-          prefersReduced
-            ? { duration: 0.08 }
-            : { type: "spring", stiffness: 420, damping: 32 }
-        }
-        style={{ borderRadius: open ? 14 : 10 }}
-        className={`w-full border overflow-hidden transition-colors ${
+      <div
+        className={`w-full rounded-[12px] border overflow-hidden transition-[border-color,box-shadow,background-color] duration-200 ${
           open
-            ? "bg-white border-[#D96B88] shadow-[0_10px_28px_rgba(110,45,65,0.1)]"
-            : "bg-[#FFFDFD] border-[#EFE3E6] hover:border-[#DEC5CE]"
+            ? "bg-white border-[#C2436B] shadow-[0_10px_28px_rgba(95,35,58,0.1)]"
+            : "bg-[#FFFDFD] border-[#EBE0E4] hover:border-[#D9C5CD]"
         }`}
       >
-        {/* Morphing Header / Collapsed Trigger */}
-        {!open ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setQuery("");
-              setOpen(true);
-            }}
-            className="w-full h-8 px-3 flex items-center justify-between gap-2 text-left"
-          >
-            <span className="flex items-center gap-1.5 min-w-0">
-              {mode === "chat" && (
-                <Plus className="w-3.5 h-3.5 text-[#D96B88] shrink-0" strokeWidth={1.9} />
-              )}
-              <span
-                className={`text-[12.5px] truncate ${
-                  mode === "embedding"
-                    ? "font-mono-petal text-[#2D2226]"
-                    : "font-medium text-[#7A686E]"
-                }`}
-              >
-                {triggerLabel}
-              </span>
+        {/* Anchored Top Header Row (Stays pinned; drawer opens downward below it) */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!open) setQuery("");
+            setOpen((prev) => !prev);
+          }}
+          className="w-full h-9 px-3 flex items-center justify-between gap-2 text-left"
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            {mode === "chat" && (
+              <Plus
+                className="w-3.5 h-3.5 text-[#C2436B] shrink-0"
+                strokeWidth={1.9}
+              />
+            )}
+            <span
+              className={`text-[12.5px] truncate ${
+                mode === "embedding"
+                  ? "font-mono-petal text-[#272127]"
+                  : "font-medium text-[#716770]"
+              }`}
+            >
+              {triggerLabel}
             </span>
+          </span>
+          <motion.span
+            animate={{ rotate: open ? 180 : 0 }}
+            transition={{ duration: prefersReduced ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="inline-flex shrink-0"
+          >
             <ChevronDown
-              className="w-3.5 h-3.5 text-[#A8959B] shrink-0"
+              className="w-3.5 h-3.5 text-[#9A8A92]"
               strokeWidth={1.7}
             />
-          </button>
-        ) : (
-          <div className="flex flex-col">
-            {/* Pinned Top Search + Fetch Row */}
-            <div className="px-2.5 py-2 flex items-center gap-1.5 bg-[#FFF9FA]">
-              <Search
-                className="w-3.5 h-3.5 text-[#A8959B] shrink-0"
-                strokeWidth={1.7}
-              />
-              <input
-                autoFocus
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("settings.searchModelsPlaceholder")}
-                className="flex-1 min-w-0 bg-transparent text-[12px] text-[#2D2226] placeholder:text-[#A8959B] outline-none"
-              />
-              {fetchStatus === "ok" && (
-                <span className="text-[10px] font-mono-petal text-[#7A686E] bg-[#FCE8EE] px-1.5 py-0.5 rounded-full shrink-0">
-                  {t("settings.fetchedCount", { count: catalog.length })}
-                </span>
-              )}
-              {fetchStatus === "fallback" && (
-                <span className="text-[10px] text-[#A8959B] shrink-0">
-                  {t("settings.fetchFailed")}
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={fetching}
-                onClick={() => void handleFetch()}
-                className="h-6 px-2 rounded-[7px] bg-white border border-[#EFE3E6] hover:border-[#D96B88] text-[11px] font-medium text-[#2D2226] inline-flex items-center gap-1 shrink-0 transition-colors"
-              >
-                <RefreshCw
-                  className={`w-3 h-3 text-[#D96B88] ${fetching ? "animate-spin" : ""}`}
-                  strokeWidth={1.7}
-                />
-                <span>
-                  {fetching
-                    ? t("settings.fetchingModels")
-                    : t("settings.fetchModels")}
-                </span>
-              </button>
-              <PetalTooltip label={t("settings.close")}>
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  className="w-6 h-6 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-[#7A686E]"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.7} />
-                </button>
-              </PetalTooltip>
-            </div>
+          </motion.span>
+        </button>
 
-            {/* Inset Horizontal Divider (Does NOT touch left/right edges) */}
-            <div className="petal-divider mx-3" />
+        {/* Smooth Downward Drawer */}
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{
+                duration: prefersReduced ? 0 : 0.24,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className="overflow-hidden"
+            >
+              <div>
+                <div className="petal-divider mx-3" />
 
-            {/* Scrollable Options */}
-            <AnimatePresence initial={false}>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="max-h-48 petal-scroll p-1.5 space-y-0.5"
-              >
-                {showCustomAdd && (
+                {/* Pinned Search + Fetch Row */}
+                <div className="px-3 py-2 flex items-center gap-1.5 bg-[#FFF9FA]">
+                  <Search
+                    className="w-3.5 h-3.5 text-[#9A8A92] shrink-0"
+                    strokeWidth={1.7}
+                  />
+                  <input
+                    autoFocus
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t("settings.searchModelsPlaceholder")}
+                    className="flex-1 min-w-0 bg-transparent text-[12px] text-[#272127] placeholder:text-[#9A8A92] outline-none"
+                  />
+                  {fetchStatus === "ok" && (
+                    <span className="text-[10px] font-mono-petal text-[#A83258] bg-[#FEF1F5] px-1.5 py-0.5 rounded-full shrink-0">
+                      {t("settings.fetchedCount", { count: catalog.length })}
+                    </span>
+                  )}
+                  {fetchStatus === "fallback" && (
+                    <span className="text-[10px] text-[#9A8A92] shrink-0">
+                      {t("settings.fetchFailed")}
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      onSelect({
-                        id: trimmedQuery,
-                        name: trimmedQuery.split("/").pop() ?? trimmedQuery,
-                      });
-                      setOpen(false);
-                    }}
-                    className="w-full text-left px-2.5 py-1.5 rounded-[8px] bg-[#FFF5F7] hover:bg-[#FCE8EE] text-[12px] font-medium text-[#B34364] transition-colors"
+                    disabled={fetching}
+                    onClick={() => void handleFetch()}
+                    className="h-6 px-2 rounded-[7px] bg-white border border-[#EBE0E4] hover:border-[#C2436B] text-[11px] font-medium text-[#272127] inline-flex items-center gap-1 shrink-0 transition-colors"
                   >
-                    {t("settings.useCustomId", { id: trimmedQuery })}
+                    <RefreshCw
+                      className={`w-3 h-3 text-[#C2436B] ${fetching ? "animate-spin" : ""}`}
+                      strokeWidth={1.7}
+                    />
+                    <span>
+                      {fetching
+                        ? t("settings.fetchingModels")
+                        : t("settings.fetchModels")}
+                    </span>
                   </button>
-                )}
+                </div>
 
-                {filtered.length === 0 && !showCustomAdd ? (
-                  <div className="py-4 text-center text-[11.5px] text-[#A8959B]">
-                    {t("settings.noModelResults")}
-                  </div>
-                ) : (
-                  filtered.map((opt) => {
-                    const isSelected =
-                      selectedId === opt.id || existingIds.includes(opt.id);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          onSelect(opt);
-                          setOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left transition-colors ${
-                          isSelected
-                            ? "bg-[#FCE8EE]/65 text-[#2D2226]"
-                            : "hover:bg-[#FBF1F3] text-[#2D2226]"
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-[12px] font-medium truncate">
-                            {opt.name}
+                <div className="petal-divider mx-3" />
+
+                {/* Scrollable Model Options */}
+                <div className="max-h-48 petal-scroll p-1.5 space-y-0.5">
+                  {showCustomAdd && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelect({
+                          id: trimmedQuery,
+                          name: trimmedQuery.split("/").pop() ?? trimmedQuery,
+                        });
+                        setOpen(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-[8px] bg-[#FEF1F5] hover:bg-[#FCE4EC] text-[12px] font-medium text-[#A83258] transition-colors"
+                    >
+                      {t("settings.useCustomId", { id: trimmedQuery })}
+                    </button>
+                  )}
+
+                  {filtered.length === 0 && !showCustomAdd ? (
+                    <div className="py-4 text-center text-[11.5px] text-[#9A8A92]">
+                      {t("settings.noModelResults")}
+                    </div>
+                  ) : (
+                    filtered.map((opt) => {
+                      const isSelected =
+                        selectedId === opt.id || existingIds.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            onSelect(opt);
+                            setOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left transition-colors ${
+                            isSelected
+                              ? "bg-[#FEF1F5] text-[#272127]"
+                              : "hover:bg-[#FFF7F9] text-[#272127]"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[12px] font-medium truncate">
+                              {opt.name}
+                            </div>
+                            <div className="font-mono-petal text-[10.5px] text-[#716770] truncate">
+                              {opt.id}
+                            </div>
                           </div>
-                          <div className="font-mono-petal text-[10.5px] text-[#7A686E] truncate">
-                            {opt.id}
-                          </div>
-                        </div>
-                        {isSelected && (
-                          <Check
-                            className="w-3.5 h-3.5 text-[#D96B88] shrink-0"
-                            strokeWidth={2}
-                          />
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        )}
-      </motion.div>
+                          {isSelected && (
+                            <Check
+                              className="w-3.5 h-3.5 text-[#C2436B] shrink-0"
+                              strokeWidth={2}
+                            />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

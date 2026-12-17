@@ -76,7 +76,7 @@ export function MainCanvas({
   const { t } = useI18n();
   const { width, containerRef, mounted } = useContainerWidth({
     measureBeforeMount: false,
-    initialWidth: 820,
+    initialWidth: 860,
     debounceTimeout: 0,
   });
 
@@ -106,10 +106,10 @@ export function MainCanvas({
   };
 
   return (
-    <main className="flex-1 min-w-0 h-full rounded-[18px] petal-island flex flex-col overflow-hidden">
-      {/* Subtle Page Header + Inset Non-Touching Divider */}
+    <main className="flex-1 min-w-0 h-full rounded-[20px] petal-island flex flex-col overflow-hidden">
+      {/* Editorial Page Header + Inset Non-Touching Divider */}
       <div className="shrink-0">
-        <div className="px-5 pt-3.5 pb-2.5 flex items-center justify-between gap-3">
+        <div className="px-6 pt-4 pb-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {page ? (
               editMode ? (
@@ -118,10 +118,10 @@ export function MainCanvas({
                   value={page.title}
                   onChange={(e) => onRenamePage(page.id, e.target.value)}
                   placeholder={t("canvas.untitledPage")}
-                  className="w-full max-w-[420px] bg-transparent text-[18px] font-semibold tracking-tight text-[#2D2226] placeholder:text-[#A8959B] outline-none"
+                  className="w-full max-w-[460px] bg-transparent text-[22px] font-semibold tracking-[-0.025em] text-[#272127] placeholder:text-[#9A8A92] outline-none"
                 />
               ) : (
-                <h1 className="text-[18px] font-semibold tracking-tight text-[#2D2226] truncate m-0">
+                <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[#272127] truncate m-0">
                   {page.title || t("canvas.untitledPage")}
                 </h1>
               )
@@ -129,28 +129,28 @@ export function MainCanvas({
           </div>
 
           {editMode && (
-            <span className="h-6 px-2.5 rounded-full bg-[#FCE8EE] text-[#B34364] text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0">
+            <span className="h-6 px-2.5 rounded-full bg-[#FEF1F5] border border-[#F3CCD9] text-[#A83258] text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0">
               <Pencil className="w-3 h-3" strokeWidth={1.8} />
               <span>{t("canvas.editBadge")}</span>
             </span>
           )}
         </div>
-        <div className="petal-divider mx-5" />
+        <div className="petal-divider mx-6" />
       </div>
 
       {/* Scrollable 12-Column Free-Placement Bento Surface */}
       <div
-        className={`flex-1 petal-scroll p-3 transition-colors duration-150 ${
+        className={`flex-1 petal-scroll px-6 py-4 transition-colors duration-150 ${
           editMode ? "arrange-dot-grid arrange-active" : ""
         }`}
       >
         <div ref={containerRef} className="w-full min-h-full">
           {cards.length === 0 ? (
             <div className="h-full min-h-[360px] flex flex-col items-center justify-center text-center px-6">
-              <div className="text-[15px] font-semibold text-[#2D2226]">
+              <div className="text-[15px] font-semibold text-[#272127]">
                 {t("canvas.emptyTitle")}
               </div>
-              <div className="mt-1 text-[12.5px] text-[#7A686E]">
+              <div className="mt-1 text-[12.5px] text-[#716770]">
                 {t("canvas.emptyActionHint")}
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -161,10 +161,10 @@ export function MainCanvas({
                       key={item.type}
                       type="button"
                       onClick={() => onAddCard(item.type)}
-                      className="h-8 px-3 rounded-full bg-[#FFF7F9] hover:bg-[#FCE8EE] border border-[#EFE3E6] text-[12.5px] font-medium text-[#2D2226] inline-flex items-center gap-1.5 transition-colors"
+                      className="h-8 px-3 rounded-full bg-[#FFF7F9] hover:bg-[#FEF1F5] border border-[#EBE0E4] text-[12.5px] font-medium text-[#272127] inline-flex items-center gap-1.5 transition-colors"
                     >
                       <Icon
-                        className="w-3.5 h-3.5 text-[#D96B88]"
+                        className="w-3.5 h-3.5 text-[#C2436B]"
                         strokeWidth={1.6}
                       />
                       <span>{t(item.labelKey)}</span>
@@ -182,7 +182,7 @@ export function MainCanvas({
                 gridConfig={{
                   cols: 12,
                   rowHeight: 44,
-                  margin: [12, 12],
+                  margin: [16, 16],
                   containerPadding: [0, 0],
                 }}
                 dragConfig={{

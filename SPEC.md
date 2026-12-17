@@ -21,33 +21,34 @@
 ### 2.2 Color Palette
 | Token | Hex / Value | Usage |
 |---|---|---|
-| `--shell-bg` | `linear-gradient(135deg, #FDF4F6, #FAECF0, #F6E2E8)` | Continuous seamless Sakura frame (Left Sidebar + Topbar + outer padding) |
-| `--shell-hover` | `rgba(255, 255, 255, 0.55)` | Sidebar item hover state |
+| `--shell-bg` | `linear-gradient(150deg, #FDEFF3 0%, #FBECF0 50%, #F7E3EA 100%)` | Continuous seamless Sakura frame (Left Sidebar + Topbar + outer padding) |
+| `--shell-hover` | `rgba(255, 255, 255, 0.58)` | Sidebar item hover state |
 | `--shell-active` | `#FFFFFF` | Active sidebar pill (with subtle rose shadow `0 2px 8px rgba(180, 90, 115, 0.08)`) |
-| `--island-bg` | `rgba(255, 255, 255, 0.94)` | Frosted Main Canvas island & Right Lumen AI island background |
-| `--island-border` | `rgba(236, 213, 220, 0.85)` | Crisp 1px hairline border around floating islands |
+| `--island-bg` | `rgba(255, 251, 252, 0.96)` | Frosted Main Canvas island & Right Lumen AI island background |
+| `--island-border` | `rgba(233, 220, 226, 0.92)` | Crisp 1px hairline border around floating islands |
 | `--card-bg` | `#FFFFFF` | Default Bento card surface |
-| `--card-border` | `#EFE3E6` | Subtle 1px card border |
+| `--card-border` | `#EBE0E4` | Subtle 1px card border (no heavy nested inner card borders) |
 | `--card-tint-rose` | `#FFF7F9` | Optional card background tint: Blush |
 | `--card-tint-cream` | `#FFFBF5` | Optional card background tint: Cream |
 | `--card-tint-lilac` | `#F8F6FC` | Optional card background tint: Mist |
 | `--card-tint-sage` | `#F5FAF7` | Optional card background tint: Sage |
-| `--accent` | `#D96B88` | Primary buttons, active switches, focus rings, highlight borders |
-| `--accent-hover` | `#C75876` | Hover state for primary controls |
-| `--accent-soft` | `#FCE8EE` | Soft badge fills, search match highlights, selected chips |
-| `--ink-primary` | `#2D2226` | Primary text (warm cocoa charcoal, never harsh `#000`) |
-| `--ink-secondary` | `#7A686E` | Secondary text, metadata, placeholders |
-| `--ink-muted` | `#A8959B` | Subtle captions, disabled states |
+| `--accent` | `#C2436B` | Primary Deep Rose buttons, active switches, focus rings, highlight borders |
+| `--accent-hover` | `#AD355B` | Hover state for primary controls |
+| `--accent-soft` | `#FEF1F5` | Soft badge fills, search match highlights, selected chips |
+| `--ink-primary` | `#272127` | Headings and primary emphasis (warm plum-charcoal) |
+| `--ink-body` | `#463F45` | Body copy & table values |
+| `--ink-secondary` | `#716770` | Secondary text, metadata, placeholders |
+| `--ink-muted` | `#9A8A92` | Subtle captions, disabled states |
 | `--danger` | `#D1435B` | Destructive confirmation actions |
 
 ### 2.3 Apple Concentric Corner Geometry
 Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - **Outer App Window**: Native macOS rounded window corners (`~12-20px` OS chrome).
 - **Shell Frame Padding**: `8px` outer gap around floating islands (`8px` gap between Main Canvas island and Right AI island).
-- **Floating Islands (Main Canvas & Right AI Panel)**: `border-radius: 18px`, `1px solid var(--island-border)`, soft shadow `0 2px 12px rgba(130, 60, 80, 0.04)`.
-- **Canvas Inner Padding**: `12px`.
-- **Bento Cards**: `border-radius: 12px`.
-- **Inner Controls (inputs, secondary buttons, popovers)**: `border-radius: 8px`.
+- **Floating Islands (Main Canvas & Right AI Panel)**: `border-radius: 20px`, `1px solid var(--island-border)`, soft shadow `0 4px 20px rgba(145, 70, 92, 0.05)`.
+- **Canvas Inner Padding**: `16px–24px`.
+- **Bento Cards**: `border-radius: 14px` (3-layer hierarchy: Shell -> Island -> Card; interior lists/tables use delicate hairline dividers rather than extra card borders).
+- **Inner Controls (inputs, secondary buttons, popovers)**: `border-radius: 9px`–`12px`.
 - **Pills (active sidebar item, topbar search, segmented toggles, update pill)**: `border-radius: 9999px`.
 
 ### 2.4 Window Chrome & Layout Shell
@@ -67,7 +68,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 
 ### 2.5 Typography & Splash Micro-Animation
 - **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif`; Monospace: `"SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace` with `tabular-nums`.
-- **Splash Animation**: On cold launch, render independent GPU-composited SVG petal layers centered on the diagonal Sakura gradient; animate the 3 translucent petals blooming outward with Apple spring physics into a luminous Bento grid silhouette and dissolving smoothly (`~750-850ms` at 60/120fps) as the floating islands glide into view.
+- **Splash Animation**: Plays once per cold application launch only (never re-triggered by in-app navigation). Renders 3 independently articulated GPU-composited rounded petals centered on the Sakura gradient; each petal individually unfurls with Apple spring curves, fans outward along its own trajectory into a delicate Bento silhouette, and dissolves seamlessly (`~1.1s` at 60/120fps) into the live workspace islands.
 
 ---
 

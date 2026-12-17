@@ -6,7 +6,7 @@ export const en = {
   topbar: {
     toggleSidebar: "Toggle sidebar",
     toggleLumen: "Toggle Lumen",
-    findPlaceholder: "Find...",
+    findPlaceholder: "Search for...",
     clearFind: "Clear search",
     edit: "Edit",
     done: "Done",

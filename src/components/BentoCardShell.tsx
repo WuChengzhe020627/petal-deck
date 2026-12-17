@@ -107,33 +107,33 @@ export function BentoCardShell({
       style={{
         backgroundColor: tintDef.bg,
         boxShadow: isSearchMatch
-          ? "0 4px 16px rgba(217, 107, 136, 0.14)"
-          : "inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 4px rgba(130, 60, 80, 0.03)",
+          ? "0 4px 16px rgba(194, 67, 107, 0.14)"
+          : "inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 2px 8px rgba(100, 37, 61, 0.038)",
       }}
-      className={`group/card relative h-full w-full rounded-[12px] border flex flex-col overflow-hidden transition-[border-color,box-shadow] duration-150 ${
+      className={`group/card relative h-full w-full rounded-[14px] border flex flex-col overflow-hidden transition-[border-color,box-shadow] duration-150 ${
         isSearchMatch
-          ? "border-[#D96B88] ring-2 ring-[#D96B88]/30"
+          ? "border-[#C2436B] ring-2 ring-[#C2436B]/25"
           : editMode
-            ? "border-[#E3C6CF] hover:border-[#D96B88]/60"
-            : "border-[#EFE3E6] hover:border-[#E4CDD4]"
+            ? "border-[#E1C6D0] hover:border-[#C2436B]/60"
+            : "border-[#EBE0E4] hover:border-[#DFCDD4]"
       }`}
     >
       {/* Match badge in Read Mode */}
       {!editMode && isSearchMatch && (
-        <span className="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-full bg-[#FCE8EE] border border-[#F4C8D6] text-[10px] font-medium text-[#B34364]">
+        <span className="absolute top-3 right-3 z-10 px-2 py-0.5 rounded-full bg-[#FEF1F5] border border-[#F3CCD9] text-[10px] font-medium text-[#A83258]">
           {t("canvas.matchBadge")}
         </span>
       )}
 
       {/* Edit Mode Floating Action Pill */}
       {editMode && (
-        <div className="bento-no-drag absolute top-2 right-2 z-20 flex items-center gap-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-[#EFE3E6] px-1 py-0.5 shadow-[0_2px_10px_rgba(130,60,80,0.1)]">
+        <div className="bento-no-drag absolute top-2.5 right-2.5 z-20 flex items-center gap-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-[#EBE0E4] px-1 py-0.5 shadow-[0_2px_10px_rgba(100,37,61,0.1)]">
           <div ref={tintRef} className="relative">
             <PetalTooltip label={t("cardActions.tint")}>
               <button
                 type="button"
                 onClick={() => setTintMenuOpen((prev) => !prev)}
-                className="w-6 h-6 rounded-full flex items-center justify-center text-[#7A686E] hover:bg-[#FBF1F3] hover:text-[#2D2226] transition-colors"
+                className="w-6 h-6 rounded-full flex items-center justify-center text-[#716770] hover:bg-[#FBECF0] hover:text-[#272127] transition-colors"
               >
                 <Palette className="w-3.5 h-3.5" strokeWidth={1.6} />
               </button>
@@ -155,7 +155,7 @@ export function BentoCardShell({
                   }
                   transition={{ type: "spring", stiffness: 460, damping: 32 }}
                   style={{ transformOrigin: "top right" }}
-                  className="absolute right-0 mt-1.5 rounded-[12px] bg-white/96 backdrop-blur-xl border border-[#F0DFE3] shadow-[var(--shadow-popover)] p-1.5 flex items-center gap-1.5 z-30"
+                  className="absolute right-0 mt-1.5 rounded-[12px] bg-white/96 backdrop-blur-xl border border-[#EBE0E4] shadow-[var(--shadow-popover)] p-1.5 flex items-center gap-1.5 z-30"
                 >
                   {TINT_OPTIONS.map((opt) => (
                     <PetalTooltip key={opt.id} label={t(opt.labelKey)}>
@@ -168,8 +168,8 @@ export function BentoCardShell({
                         style={{ backgroundColor: opt.swatch }}
                         className={`w-5 h-5 rounded-full border transition-transform ${
                           card.tint === opt.id
-                            ? "border-[#D96B88] ring-2 ring-[#D96B88]/30 scale-110"
-                            : "border-[#E5D5DA] hover:scale-105"
+                            ? "border-[#C2436B] ring-2 ring-[#C2436B]/30 scale-110"
+                            : "border-[#E1D2D7] hover:scale-105"
                         }`}
                       />
                     </PetalTooltip>
@@ -189,7 +189,7 @@ export function BentoCardShell({
             <button
               type="button"
               onClick={() => onUpdateCard({ showTitle: !card.showTitle })}
-              className="w-6 h-6 rounded-full flex items-center justify-center text-[#7A686E] hover:bg-[#FBF1F3] hover:text-[#2D2226] transition-colors"
+              className="w-6 h-6 rounded-full flex items-center justify-center text-[#716770] hover:bg-[#FBECF0] hover:text-[#272127] transition-colors"
             >
               {card.showTitle ? (
                 <Eye className="w-3.5 h-3.5" strokeWidth={1.6} />
@@ -203,7 +203,7 @@ export function BentoCardShell({
             <button
               type="button"
               onClick={onDuplicate}
-              className="w-6 h-6 rounded-full flex items-center justify-center text-[#7A686E] hover:bg-[#FBF1F3] hover:text-[#2D2226] transition-colors"
+              className="w-6 h-6 rounded-full flex items-center justify-center text-[#716770] hover:bg-[#FBECF0] hover:text-[#272127] transition-colors"
             >
               <Copy className="w-3.5 h-3.5" strokeWidth={1.6} />
             </button>
@@ -222,7 +222,7 @@ export function BentoCardShell({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="w-6 h-6 rounded-full flex items-center justify-center text-[#7A686E] hover:bg-[#FFF0F3] hover:text-[#D1435B] transition-colors"
+                className="w-6 h-6 rounded-full flex items-center justify-center text-[#716770] hover:bg-[#FFF0F3] hover:text-[#D1435B] transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
               </button>
@@ -234,13 +234,13 @@ export function BentoCardShell({
       {/* Card Header */}
       {(card.showTitle || editMode) && (
         <div
-          className={`px-3.5 pt-3 pb-1.5 flex items-center gap-2 shrink-0 ${
+          className={`px-5 pt-4 pb-1.5 flex items-center gap-2 shrink-0 ${
             editMode ? "bento-drag-handle cursor-grab active:cursor-grabbing" : ""
           }`}
         >
           {editMode && (
             <GripHorizontal
-              className="w-3.5 h-3.5 text-[#D96B88] shrink-0"
+              className="w-3.5 h-3.5 text-[#C2436B] shrink-0"
               strokeWidth={1.8}
             />
           )}
@@ -251,15 +251,15 @@ export function BentoCardShell({
                 value={card.title}
                 onChange={(e) => onUpdateCard({ title: e.target.value })}
                 placeholder={t("canvas.untitledCard")}
-                className="bento-no-drag w-full bg-transparent pr-24 text-[13.5px] font-semibold tracking-tight text-[#2D2226] placeholder:text-[#A8959B] outline-none"
+                className="bento-no-drag w-full bg-transparent pr-24 text-[15px] font-semibold tracking-[-0.015em] text-[#272127] placeholder:text-[#9A8A92] outline-none"
               />
             ) : (
-              <h3 className="w-full pr-14 text-[13.5px] font-semibold tracking-tight text-[#2D2226] truncate m-0">
+              <h3 className="w-full pr-14 text-[15px] font-semibold tracking-[-0.015em] text-[#272127] truncate m-0">
                 {card.title || t("canvas.untitledCard")}
               </h3>
             )
           ) : (
-            <span className="text-[11px] font-medium text-[#A8959B] select-none">
+            <span className="text-[11px] font-medium text-[#9A8A92] select-none">
               {t("cardActions.dragHandle")}
             </span>
           )}
@@ -268,8 +268,8 @@ export function BentoCardShell({
 
       {/* Card Body */}
       <div
-        className={`flex-1 min-h-0 px-3.5 pb-3.5 ${
-          card.showTitle || editMode ? "pt-1" : "pt-3.5"
+        className={`flex-1 min-h-0 px-5 pb-4 ${
+          card.showTitle || editMode ? "pt-1.5" : "pt-4"
         }`}
       >
         {children}

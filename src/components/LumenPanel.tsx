@@ -129,7 +129,7 @@ export function LumenPanel({
       {/* Right Floating Frosted White Island */}
       <section
         style={{ width }}
-        className="h-full shrink-0 rounded-[18px] petal-island flex flex-col justify-between overflow-hidden"
+        className="h-full shrink-0 rounded-[20px] petal-island flex flex-col justify-between overflow-hidden"
       >
         {/* Top Conversation Strip */}
         <div className="shrink-0">
@@ -175,7 +175,7 @@ export function LumenPanel({
             className="mt-4 h-7 px-3.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] text-[12px] font-medium text-[#2D2226] border border-[#F0DFE3] flex items-center gap-1.5 transition-colors"
           >
             <SlidersHorizontal
-              className="w-3 h-3 text-[#D96B88]"
+              className="w-3 h-3 text-[#C2436B]"
               strokeWidth={1.7}
             />
             <span>{t("lumen.openSettings")}</span>
@@ -261,7 +261,7 @@ export function LumenPanel({
                       className="h-6 px-2 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-[#7A686E] hover:text-[#2D2226] transition-colors max-w-[190px]"
                     >
                       <Sparkles
-                        className="w-3 h-3 text-[#D96B88] shrink-0"
+                        className="w-3 h-3 text-[#C2436B] shrink-0"
                         strokeWidth={1.7}
                       />
                       <span className="truncate">
@@ -352,7 +352,7 @@ export function LumenPanel({
                       type="submit"
                       aria-label={t("lumen.send")}
                       disabled={!draft.trim()}
-                      className="w-6 h-6 rounded-full bg-[#D96B88] hover:bg-[#C75876] disabled:opacity-35 text-white flex items-center justify-center transition-colors"
+                      className="w-6 h-6 rounded-full bg-[#C2436B] hover:bg-[#AD355B] disabled:opacity-35 text-white flex items-center justify-center transition-colors"
                     >
                       <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
                     </button>

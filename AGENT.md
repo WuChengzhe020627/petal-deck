@@ -24,7 +24,7 @@
 
 ### Milestone 1 (M1): Visual Shell, Concentric Pink UI, Multi-Space & Core Bento Canvas
 - Scaffold Tauri v2 + React + TypeScript + Tailwind CSS + Vite + Rust (`rusqlite` bundled).
-- Implement `assets/petaldeck-logo.svg` into app icons (`tauri icon`) and build the fluid GPU-composited SVG petal-unfold splash transition (`~750-850ms`, 60/120fps priority).
+- Implement `assets/petaldeck-logo.svg` into app icons (`tauri icon`) and build the cold-launch-only, individually articulated 3-petal bloom splash transition (`~1.1s`, 60/120fps priority).
 - Build the seamless Sakura Pink gradient shell (merged topbar + resizable, collapsible left sidebar) framing translucent frosted white islands (main canvas + collapsible right Lumen AI panel) with exact Apple concentric corner radii.
 - Implement macOS `Overlay` titlebar + custom minimal Windows window controls + system tray background lifecycle (Windows minimize/quit confirmation + remember choice; macOS hide-to-Dock & Reopen).
 - Implement Multi-Space switcher (top-left), iconless Page list (create/rename/delete/reorder), and 12-column Bento grid canvas with calm Read mode vs. full Edit mode (free 2D drag without vertical forced compaction, resize, card tint).

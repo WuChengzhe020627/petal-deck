@@ -2,37 +2,38 @@
 @import "react-grid-layout/css/styles.css";
 
 :root {
-  --shell-bg: #FBF1F3;
-  --shell-gradient: linear-gradient(135deg, #FDF4F6 0%, #FAECF0 52%, #F6E2E8 100%);
-  --shell-hover: rgba(255, 255, 255, 0.62);
+  --shell-bg: #FBECF0;
+  --shell-gradient: linear-gradient(150deg, #FDEFF3 0%, #FBECF0 50%, #F7E3EA 100%);
+  --shell-hover: rgba(255, 255, 255, 0.58);
   --shell-active: #FFFFFF;
-  --island-bg: rgba(255, 255, 255, 0.94);
-  --island-border: rgba(236, 213, 220, 0.85);
+  --island-bg: rgba(255, 251, 252, 0.96);
+  --island-border: rgba(233, 220, 226, 0.92);
   --card-bg: #FFFFFF;
-  --card-border: #EFE3E6;
+  --card-border: #EBE0E4;
   --card-tint-rose: #FFF7F9;
   --card-tint-cream: #FFFBF5;
   --card-tint-lilac: #F8F6FC;
   --card-tint-sage: #F5FAF7;
-  --accent: #D96B88;
-  --accent-hover: #C75876;
-  --accent-soft: #FCE8EE;
-  --ink-primary: #2D2226;
-  --ink-secondary: #7A686E;
-  --ink-muted: #A8959B;
+  --accent: #C2436B;
+  --accent-hover: #AD355B;
+  --accent-soft: #FEF1F5;
+  --ink-primary: #272127;
+  --ink-body: #463F45;
+  --ink-secondary: #716770;
+  --ink-muted: #9A8A92;
   --danger: #D1435B;
 
   --shadow-island:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 4px 20px rgba(145, 70, 92, 0.055),
-    0 1px 3px rgba(145, 70, 92, 0.035);
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 4px 20px rgba(145, 70, 92, 0.048),
+    0 1px 3px rgba(145, 70, 92, 0.03);
   --shadow-active-pill:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 2px 10px rgba(180, 90, 115, 0.1);
+    0 2px 10px rgba(160, 75, 102, 0.09);
   --shadow-popover:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 16px 40px rgba(110, 45, 65, 0.14),
-    0 2px 6px rgba(110, 45, 65, 0.06);
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 14px 36px rgba(86, 30, 52, 0.14),
+    0 2px 6px rgba(86, 30, 52, 0.05);
 }
 
 * {
@@ -54,6 +55,11 @@ body,
   text-rendering: optimizeLegibility;
 }
 
+::selection {
+  background: #FAD2DE;
+  color: #272127;
+}
+
 .petal-shell-bg {
   background: var(--shell-gradient);
 }
@@ -68,7 +74,7 @@ body,
 
 .petal-divider {
   height: 1px;
-  background: rgba(235, 214, 221, 0.78);
+  background: rgba(235, 218, 224, 0.85);
   flex-shrink: 0;
 }
 
@@ -111,16 +117,16 @@ body,
 }
 
 .petal-scroll:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(168, 149, 155, 0.34);
+  background-color: rgba(154, 138, 146, 0.34);
 }
 
 .petal-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(217, 107, 136, 0.56);
+  background-color: rgba(194, 67, 107, 0.56);
 }
 
 /* Edit mode dot-grid canvas background */
 .arrange-dot-grid {
-  background-image: radial-gradient(rgba(217, 107, 136, 0.22) 1.25px, transparent 1.25px);
+  background-image: radial-gradient(rgba(194, 67, 107, 0.19) 1.25px, transparent 1.25px);
   background-size: 18px 18px;
 }
 
@@ -145,9 +151,9 @@ body,
 }
 
 .react-grid-item.react-grid-placeholder {
-  background: rgba(217, 107, 136, 0.1) !important;
-  border: 1.5px dashed rgba(217, 107, 136, 0.52) !important;
-  border-radius: 12px !important;
+  background: rgba(194, 67, 107, 0.08) !important;
+  border: 1.5px dashed rgba(194, 67, 107, 0.45) !important;
+  border-radius: 14px !important;
   opacity: 1 !important;
   z-index: 2;
 }
@@ -168,8 +174,8 @@ body,
 }
 
 .react-grid-item > .react-resizable-handle.react-resizable-handle-se {
-  right: 4px;
-  bottom: 4px;
+  right: 5px;
+  bottom: 5px;
   width: 14px;
   height: 14px;
   cursor: nwse-resize;
@@ -204,7 +210,7 @@ body,
   width: 3px;
   height: 22px;
   border-radius: 9999px;
-  background: rgba(217, 107, 136, 0.55);
+  background: rgba(194, 67, 107, 0.52);
   border: none;
 }
 
@@ -225,16 +231,16 @@ body,
   height: 3px;
   width: 22px;
   border-radius: 9999px;
-  background: rgba(217, 107, 136, 0.55);
+  background: rgba(194, 67, 107, 0.52);
   border: none;
 }
 
 /* TipTap ProseMirror Rich Note styling */
 .petal-prosemirror {
   outline: none;
-  color: var(--ink-primary);
-  font-size: 13.5px;
-  line-height: 1.62;
+  color: var(--ink-body);
+  font-size: 14px;
+  line-height: 1.66;
 }
 
 .petal-prosemirror > *:first-child {
@@ -246,30 +252,30 @@ body,
 }
 
 .petal-prosemirror h1 {
-  font-size: 1.24rem;
-  font-weight: 650;
+  font-size: 1.35rem;
+  font-weight: 620;
   letter-spacing: -0.02em;
   margin: 0.65rem 0 0.35rem;
   color: var(--ink-primary);
 }
 
 .petal-prosemirror h2 {
-  font-size: 1.05rem;
+  font-size: 1.18rem;
   font-weight: 600;
-  letter-spacing: -0.015em;
-  margin: 0.55rem 0 0.3rem;
+  letter-spacing: -0.018em;
+  margin: 0.45rem 0 0.4rem;
   color: var(--ink-primary);
 }
 
 .petal-prosemirror h3 {
-  font-size: 0.94rem;
+  font-size: 0.98rem;
   font-weight: 600;
   margin: 0.5rem 0 0.25rem;
   color: var(--ink-primary);
 }
 
 .petal-prosemirror p {
-  margin: 0.35rem 0;
+  margin: 0.38rem 0;
 }
 
 .petal-prosemirror p.is-editor-empty:first-child::before {
@@ -299,30 +305,30 @@ body,
 .petal-prosemirror ul[data-type="taskList"] {
   list-style: none;
   padding-left: 0;
-  margin: 0.4rem 0;
+  margin: 0.55rem 0;
 }
 
 .petal-prosemirror ul[data-type="taskList"] li {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  margin: 0.22rem 0;
+  gap: 0.55rem;
+  margin: 0.3rem 0;
 }
 
 .petal-prosemirror ul[data-type="taskList"] li > label {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  margin-top: 3px;
+  margin-top: 3.5px;
   cursor: pointer;
 }
 
 .petal-prosemirror ul[data-type="taskList"] li > label input[type="checkbox"] {
   appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 15.5px;
+  height: 15.5px;
   border-radius: 5px;
-  border: 1.5px solid #D9BFC6;
+  border: 1.5px solid #D4BCC4;
   background-color: #FFFFFF;
   cursor: pointer;
   position: relative;
@@ -337,12 +343,12 @@ body,
 .petal-prosemirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
   content: "";
   position: absolute;
-  left: 4px;
+  left: 4.5px;
   top: 1.5px;
   width: 4px;
-  height: 7px;
+  height: 7.5px;
   border: solid #FFFFFF;
-  border-width: 0 1.7px 1.7px 0;
+  border-width: 0 1.8px 1.8px 0;
   transform: rotate(42deg);
 }
 
@@ -364,10 +370,10 @@ body,
 
 .petal-prosemirror code {
   font-family: "SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace;
-  font-size: 0.84em;
-  background-color: var(--accent-soft);
-  color: #9D3957;
-  padding: 0.12rem 0.38rem;
+  font-size: 0.85em;
+  background-color: #F8EEF2;
+  color: #8F2C4C;
+  padding: 0.12rem 0.4rem;
   border-radius: 5px;
 }
 
@@ -377,9 +383,9 @@ body,
   line-height: 1.55;
   background-color: #FAF3F5;
   border: 1px solid var(--card-border);
-  border-radius: 8px;
-  padding: 0.65rem 0.8rem;
-  margin: 0.5rem 0;
+  border-radius: 9px;
+  padding: 0.7rem 0.85rem;
+  margin: 0.55rem 0;
   overflow-x: auto;
 }
 
@@ -392,9 +398,9 @@ body,
 
 .petal-prosemirror .petal-callout {
   background-color: var(--accent-soft);
-  border: 1px solid #F6D0DC;
+  border: 1px solid #F3D5DF;
   border-left: 3px solid var(--accent);
-  border-radius: 8px;
-  padding: 0.6rem 0.8rem;
-  margin: 0.5rem 0;
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  margin: 0.6rem 0;
 }

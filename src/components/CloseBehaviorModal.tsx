@@ -77,8 +77,8 @@ export function CloseBehaviorModal({
                 <span
                   className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors ${
                     remember
-                      ? "bg-[#D96B88] border-[#D96B88] text-white"
-                      : "bg-white border-[#D9BFC6]"
+                      ? "bg-[#C2436B] border-[#C2436B] text-white"
+                      : "bg-white border-[#D4BCC4]"
                   }`}
                 >
                   {remember && <Check className="w-3 h-3" strokeWidth={2.4} />}
@@ -97,7 +97,7 @@ export function CloseBehaviorModal({
                 <button
                   type="button"
                   onClick={() => onMinimize(remember)}
-                  className="h-8 px-4 rounded-[10px] bg-[#D96B88] hover:bg-[#C75876] text-[12.5px] font-medium text-white shadow-[0_2px_8px_rgba(217,107,136,0.28)] transition-colors"
+                  className="h-8 px-4 rounded-[10px] bg-[#C2436B] hover:bg-[#AD355B] text-[12.5px] font-medium text-white shadow-[0_2px_8px_rgba(194,67,107,0.28)] transition-colors"
                 >
                   {t("closeModal.minimizeToTray")}
                 </button>

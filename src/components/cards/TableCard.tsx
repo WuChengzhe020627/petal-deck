@@ -34,13 +34,13 @@ const STATUS_VALUES: TableStatusValue[] = [
   "Paused",
 ];
 
-const STATUS_STYLE_MAP: Record<string, string> = {
-  Active: "bg-[#FCE8EE] text-[#B34364] border-[#F4C8D6]",
-  Ready: "bg-[#E9F5EE] text-[#2F6F4E] border-[#CBE5D5]",
-  Complete: "bg-[#E9F5EE] text-[#2F6F4E] border-[#CBE5D5]",
-  "In Review": "bg-[#F3EEFA] text-[#664C88] border-[#DFD3EE]",
-  Planned: "bg-[#FFF4E5] text-[#8B5D2B] border-[#F0D9BA]",
-  Paused: "bg-[#F5F1F2] text-[#7A686E] border-[#E5DADF]",
+const STATUS_DOT_MAP: Record<string, { dot: string; text: string }> = {
+  Active: { dot: "#29755D", text: "#272127" },
+  Ready: { dot: "#B87528", text: "#272127" },
+  Complete: { dot: "#29755D", text: "#272127" },
+  "In Review": { dot: "#8552A1", text: "#272127" },
+  Planned: { dot: "#8F8289", text: "#463F45" },
+  Paused: { dot: "#B59CA5", text: "#716770" },
 };
 
 const KIND_ORDER: TableColumnKind[] = ["text", "status", "mono"];
@@ -243,14 +243,15 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex-1 petal-scroll rounded-[10px] border border-[#EFE3E6] bg-white/80">
+      {/* Open Borderless Editorial Table (Horizontal Hairlines Only) */}
+      <div className="flex-1 petal-scroll">
         <table className="w-full border-collapse text-left">
-          <thead className="sticky top-0 z-10 bg-[#FFF8FA] border-b border-[#EFE3E6]">
+          <thead className="sticky top-0 z-10 bg-inherit border-b border-[#EBE0E4]">
             <tr>
               {data.columns.map((col, colIdx) => (
                 <th
                   key={col.id}
-                  className="group/th relative px-3 py-2 text-[11.5px] font-semibold text-[#7A686E] border-r border-[#EFE3E6] last:border-r-0"
+                  className="group/th relative py-2 pr-4 first:pl-0 text-[12px] font-medium text-[#716770]"
                 >
                   {editMode ? (
                     <div className="flex items-center">
@@ -261,13 +262,13 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                           updateColumn(col.id, { label: e.target.value })
                         }
                         placeholder={t("tableCard.columnNamePlaceholder")}
-                        className="w-full min-w-[60px] bg-transparent text-[11.5px] font-semibold text-[#2D2226] placeholder:text-[#A8959B] outline-none"
+                        className="w-full min-w-[60px] bg-transparent text-[12px] font-medium text-[#272127] placeholder:text-[#9A8A92] outline-none"
                       />
-                      <div className="opacity-0 group-hover/th:opacity-100 focus-within:opacity-100 absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 bg-white/95 backdrop-blur-sm border border-[#EFE3E6] rounded-full px-1 py-0.5 shadow-sm transition-opacity">
+                      <div className="opacity-0 group-hover/th:opacity-100 focus-within:opacity-100 absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 bg-white/95 backdrop-blur-sm border border-[#EBE0E4] rounded-full px-1 py-0.5 shadow-sm transition-opacity">
                         <button
                           type="button"
                           onClick={() => cycleColumnKind(col)}
-                          className="px-1.5 py-0.5 rounded-full text-[9.5px] uppercase font-mono-petal text-[#7A686E] hover:bg-[#FBF1F3] hover:text-[#2D2226]"
+                          className="px-1.5 py-0.5 rounded-full text-[9.5px] uppercase font-mono-petal text-[#716770] hover:bg-[#FEF1F5] hover:text-[#272127]"
                         >
                           {col.kind === "text"
                             ? t("tableCard.typeText")
@@ -280,7 +281,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                             <button
                               type="button"
                               onClick={() => moveColumn(colIdx, -1)}
-                              className="w-4 h-4 rounded-full flex items-center justify-center text-[#A8959B] hover:text-[#2D2226]"
+                              className="w-4 h-4 rounded-full flex items-center justify-center text-[#9A8A92] hover:text-[#272127]"
                             >
                               <ArrowLeft className="w-2.5 h-2.5" strokeWidth={1.8} />
                             </button>
@@ -291,7 +292,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                             <button
                               type="button"
                               onClick={() => moveColumn(colIdx, 1)}
-                              className="w-4 h-4 rounded-full flex items-center justify-center text-[#A8959B] hover:text-[#2D2226]"
+                              className="w-4 h-4 rounded-full flex items-center justify-center text-[#9A8A92] hover:text-[#272127]"
                             >
                               <ArrowRight className="w-2.5 h-2.5" strokeWidth={1.8} />
                             </button>
@@ -302,7 +303,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                             <button
                               type="button"
                               onClick={() => removeColumn(col.id)}
-                              className="w-4 h-4 rounded-full flex items-center justify-center text-[#A8959B] hover:text-[#D1435B]"
+                              className="w-4 h-4 rounded-full flex items-center justify-center text-[#9A8A92] hover:text-[#D1435B]"
                             >
                               <Trash2 className="w-2.5 h-2.5" strokeWidth={1.8} />
                             </button>
@@ -311,21 +312,21 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                       </div>
                     </div>
                   ) : (
-                    <span className="block text-[11.5px] font-semibold text-[#645459] whitespace-nowrap">
+                    <span className="block text-[12px] font-medium text-[#716770] whitespace-nowrap">
                       {col.label}
                     </span>
                   )}
                 </th>
               ))}
-              {editMode && <th className="w-7 bg-[#FFF8FA]" />}
+              {editMode && <th className="w-6" />}
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-[#EFE3E6]/75">
+          <tbody className="divide-y divide-[#EFE6E9]">
             {data.rows.map((row, rowIdx) => (
               <tr
                 key={row.id}
-                className="group/tr hover:bg-[#FFF7F9]/55 transition-colors"
+                className="group/tr hover:bg-[#FEF1F5]/35 transition-colors"
               >
                 {data.columns.map((col, colIdx) => {
                   const val = row.cells[col.id] ?? "";
@@ -335,14 +336,15 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                     )
                       ? (val as TableStatusValue)
                       : "Planned";
-                    const pillStyle =
-                      STATUS_STYLE_MAP[normalizedStatus] ??
-                      "bg-[#F5F1F2] text-[#7A686E] border-[#E5DADF]";
+                    const dotTheme = STATUS_DOT_MAP[normalizedStatus] ?? {
+                      dot: "#8F8289",
+                      text: "#463F45",
+                    };
 
                     return (
                       <td
                         key={col.id}
-                        className="px-3 py-2 border-r border-[#EFE3E6]/70 last:border-r-0 whitespace-nowrap"
+                        className="py-2.5 pr-4 whitespace-nowrap"
                       >
                         {editMode ? (
                           <button
@@ -361,18 +363,33 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                                 top: rect.bottom + 6,
                               });
                             }}
-                            className={`px-2.5 py-0.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 transition-transform active:scale-95 ${pillStyle}`}
+                            className="px-2 py-0.5 -ml-2 rounded-full hover:bg-[#FEF1F5] text-[13px] inline-flex items-center gap-1.5 transition-colors"
+                            style={{ color: dotTheme.text }}
                           >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: dotTheme.dot }}
+                            />
                             <span>
                               {t(`tableCard.statusOptions.${normalizedStatus}`)}
                             </span>
-                            <ChevronDown className="w-2.5 h-2.5 opacity-75" strokeWidth={2} />
+                            <ChevronDown
+                              className="w-3 h-3 text-[#9A8A92]"
+                              strokeWidth={1.8}
+                            />
                           </button>
                         ) : (
                           <span
-                            className={`px-2.5 py-0.5 rounded-full border text-[11px] font-medium inline-flex items-center ${pillStyle}`}
+                            className="text-[13px] inline-flex items-center gap-2"
+                            style={{ color: dotTheme.text }}
                           >
-                            {t(`tableCard.statusOptions.${normalizedStatus}`)}
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: dotTheme.dot }}
+                            />
+                            <span>
+                              {t(`tableCard.statusOptions.${normalizedStatus}`)}
+                            </span>
                           </span>
                         )}
                       </td>
@@ -380,10 +397,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                   }
 
                   return (
-                    <td
-                      key={col.id}
-                      className="px-3 py-2 border-r border-[#EFE3E6]/70 last:border-r-0"
-                    >
+                    <td key={col.id} className="py-2.5 pr-4">
                       {editMode ? (
                         <input
                           type="text"
@@ -393,18 +407,22 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                           }
                           onPaste={(e) => handlePaste(e, rowIdx, colIdx)}
                           placeholder={t("tableCard.cellPlaceholder")}
-                          className={`w-full min-w-[70px] bg-transparent text-[12.5px] text-[#2D2226] placeholder:text-[#C5B4B9] outline-none ${
+                          className={`w-full min-w-[64px] bg-transparent text-[13px] text-[#272127] placeholder:text-[#C5B4B9] outline-none ${
                             col.kind === "mono"
-                              ? "font-mono-petal text-[11.5px]"
-                              : ""
+                              ? "font-mono-petal text-[12px] text-[#463F45]"
+                              : colIdx === 0
+                                ? "font-medium text-[#272127]"
+                                : "text-[#463F45]"
                           }`}
                         />
                       ) : (
                         <span
-                          className={`block text-[12.5px] text-[#2D2226] select-text ${
+                          className={`block text-[13px] select-text ${
                             col.kind === "mono"
-                              ? "font-mono-petal text-[11.5px] text-[#4C3E43]"
-                              : ""
+                              ? "font-mono-petal text-[12px] text-[#463F45]"
+                              : colIdx === 0
+                                ? "font-medium text-[#272127]"
+                                : "text-[#463F45]"
                           }`}
                         >
                           {val}
@@ -419,7 +437,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                       <button
                         type="button"
                         onClick={() => removeRow(row.id)}
-                        className="opacity-0 group-hover/tr:opacity-100 w-5 h-5 rounded-full flex items-center justify-center text-[#A8959B] hover:text-[#D1435B] transition-opacity"
+                        className="opacity-0 group-hover/tr:opacity-100 w-5 h-5 rounded-full flex items-center justify-center text-[#9A8A92] hover:text-[#D1435B] transition-opacity"
                       >
                         <Trash2 className="w-3 h-3" strokeWidth={1.6} />
                       </button>
@@ -432,7 +450,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
         </table>
       </div>
 
-      {/* Custom Sakura Rounded Status Popover (Replaces Native Select) */}
+      {/* Custom Sakura Rounded Status Popover */}
       {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
@@ -458,13 +476,14 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                   zIndex: 9998,
                   transformOrigin: "top left",
                 }}
-                className="w-36 rounded-[12px] bg-white/96 backdrop-blur-xl border border-[#F0DFE3] shadow-[var(--shadow-popover)] p-1.5 space-y-0.5"
+                className="w-36 rounded-[12px] bg-white/96 backdrop-blur-xl border border-[#EBE0E4] shadow-[var(--shadow-popover)] p-1.5 space-y-0.5"
               >
                 {STATUS_VALUES.map((status) => {
                   const selected = statusPopover.value === status;
-                  const pillStyle =
-                    STATUS_STYLE_MAP[status] ??
-                    "bg-[#F5F1F2] text-[#7A686E] border-[#E5DADF]";
+                  const dotTheme = STATUS_DOT_MAP[status] ?? {
+                    dot: "#8F8289",
+                    text: "#463F45",
+                  };
                   return (
                     <button
                       key={status}
@@ -477,18 +496,22 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                         );
                         setStatusPopover(null);
                       }}
-                      className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-[8px] transition-colors ${
-                        selected ? "bg-[#FBF1F3]" : "hover:bg-[#FFF7F9]"
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-[12px] transition-colors ${
+                        selected
+                          ? "bg-[#FEF1F5] font-medium text-[#272127]"
+                          : "hover:bg-[#FFF7F9] text-[#463F45]"
                       }`}
                     >
-                      <span
-                        className={`px-2 py-0.5 rounded-full border text-[11px] font-medium ${pillStyle}`}
-                      >
-                        {t(`tableCard.statusOptions.${status}`)}
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: dotTheme.dot }}
+                        />
+                        <span>{t(`tableCard.statusOptions.${status}`)}</span>
                       </span>
                       {selected && (
                         <Check
-                          className="w-3.5 h-3.5 text-[#D96B88]"
+                          className="w-3.5 h-3.5 text-[#C2436B]"
                           strokeWidth={2}
                         />
                       )}
@@ -508,21 +531,21 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
             <button
               type="button"
               onClick={addRow}
-              className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-[#7A686E] hover:text-[#2D2226] hover:bg-[#FBF1F3] inline-flex items-center gap-1 transition-colors"
+              className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-[#716770] hover:text-[#272127] hover:bg-[#FEF1F5] inline-flex items-center gap-1 transition-colors"
             >
-              <Plus className="w-3 h-3 text-[#D96B88]" strokeWidth={1.9} />
+              <Plus className="w-3 h-3 text-[#C2436B]" strokeWidth={1.9} />
               <span>{t("tableCard.addRow")}</span>
             </button>
             <button
               type="button"
               onClick={addColumn}
-              className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-[#7A686E] hover:text-[#2D2226] hover:bg-[#FBF1F3] inline-flex items-center gap-1 transition-colors"
+              className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-[#716770] hover:text-[#272127] hover:bg-[#FEF1F5] inline-flex items-center gap-1 transition-colors"
             >
-              <Plus className="w-3 h-3 text-[#D96B88]" strokeWidth={1.9} />
+              <Plus className="w-3 h-3 text-[#C2436B]" strokeWidth={1.9} />
               <span>{t("tableCard.addColumn")}</span>
             </button>
           </div>
-          <span className="text-[10.5px] text-[#A8959B]">
+          <span className="text-[10.5px] text-[#9A8A92]">
             {t("tableCard.pasteHint")}
           </span>
         </div>

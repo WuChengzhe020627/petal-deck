@@ -459,6 +459,10 @@ export function App() {
     void updateCardsLayout(patches);
   };
 
+  const handleSplashComplete = useCallback(() => {
+    setSplashDone(true);
+  }, []);
+
   const handleCloseMinimize = async (remember: boolean) => {
     setCloseModalOpen(false);
     if (remember) {
@@ -488,7 +492,7 @@ export function App() {
             : ""
         }`}
       >
-        <SplashOverlay ready={ready} onComplete={() => setSplashDone(true)} />
+        <SplashOverlay ready={ready} onComplete={handleSplashComplete} />
 
         <Topbar
           hostPlatform={hostPlatform}

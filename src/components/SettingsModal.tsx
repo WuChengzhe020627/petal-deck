@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
-  Check,
   ChevronDown,
   Eye,
   EyeOff,
@@ -139,12 +138,13 @@ export function SettingsModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D2226]/22 backdrop-blur-[3px] p-4"
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[8vh] bg-[#261E24]/22 backdrop-blur-[3px] p-4 overflow-y-auto"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
           <motion.div
+            layout
             initial={
               prefersReduced
                 ? { opacity: 0 }
@@ -156,12 +156,15 @@ export function SettingsModal({
                 ? { opacity: 0 }
                 : { opacity: 0, scale: 0.97, y: 6 }
             }
-            transition={{ type: "spring", stiffness: 420, damping: 32 }}
-            className="w-full max-w-[540px] rounded-[18px] bg-white/96 backdrop-blur-xl border border-[#F0DFE3] shadow-[0_28px_70px_rgba(110,45,65,0.2)] overflow-hidden"
+            transition={{
+              layout: { duration: prefersReduced ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] },
+              default: { type: "spring", stiffness: 420, damping: 32 },
+            }}
+            className="w-full max-w-[540px] rounded-[20px] bg-white/97 backdrop-blur-xl border border-[#EBE0E4] shadow-[0_24px_64px_rgba(46,8,27,0.18)] overflow-hidden"
           >
             {/* Modal Header */}
             <div className="px-5 py-3.5 flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold text-[#2D2226]">
+              <h2 className="text-[15.5px] font-semibold text-[#272127]">
                 {t("settings.title")}
               </h2>
               <PetalTooltip label={t("settings.close")}>
@@ -169,7 +172,7 @@ export function SettingsModal({
                   type="button"
                   onClick={onClose}
                   aria-label={t("settings.close")}
-                  className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-[#7A686E] hover:text-[#2D2226] transition-colors"
+                  className="w-7 h-7 rounded-full hover:bg-[#FBECF0] flex items-center justify-center text-[#716770] hover:text-[#272127] transition-colors"
                 >
                   <X className="w-4 h-4" strokeWidth={1.6} />
                 </button>
@@ -182,16 +185,16 @@ export function SettingsModal({
             <div className="p-5 space-y-5 max-h-[76vh] petal-scroll">
               {/* Top Section: Lumen Settings */}
               <div className="space-y-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#A8959B]">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9A8A92]">
                   {t("settings.sectionLumen")}
                 </div>
 
                 {/* OpenRouter API Key */}
                 <div className="space-y-1.5">
-                  <label className="block text-[12.5px] font-medium text-[#2D2226]">
+                  <label className="block text-[12.5px] font-medium text-[#272127]">
                     {t("settings.apiKeyLabel")}
                   </label>
-                  <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] border border-[#EFE3E6] focus-within:border-[#D96B88] bg-[#FFFDFD] transition-colors">
+                  <div className="flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-[#EBE0E4] focus-within:border-[#C2436B] bg-[#FFFDFD] transition-colors">
                     <input
                       type={showKey ? "text" : "password"}
                       value={config.openrouterApiKey}
@@ -202,7 +205,7 @@ export function SettingsModal({
                         })
                       }
                       placeholder={t("settings.apiKeyPlaceholder")}
-                      className="w-full bg-transparent text-[12px] font-mono-petal text-[#2D2226] placeholder:text-[#A8959B] outline-none"
+                      className="w-full bg-transparent text-[12px] font-mono-petal text-[#272127] placeholder:text-[#9A8A92] outline-none"
                     />
                     <PetalTooltip
                       label={
@@ -212,7 +215,7 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => setShowKey((prev) => !prev)}
-                        className="text-[#7A686E] hover:text-[#2D2226] p-1"
+                        className="text-[#716770] hover:text-[#272127] p-1"
                       >
                         {showKey ? (
                           <EyeOff className="w-3.5 h-3.5" strokeWidth={1.6} />
@@ -224,26 +227,24 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Chat Models Multi-Model Manager */}
+                {/* Grouped Chat Models List + Downward Model Picker */}
                 <div className="space-y-2">
-                  <div className="text-[12.5px] font-medium text-[#2D2226]">
+                  <div className="text-[12.5px] font-medium text-[#272127]">
                     {t("settings.chatModelsLabel")}
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="rounded-[12px] border border-[#EBE0E4] bg-white divide-y divide-[#EFE6E9] overflow-hidden">
                     {config.chatModels.map((model) => {
                       const isActive = model.id === config.activeChatModelId;
                       const isConfirming = confirmDeleteModelId === model.id;
                       return (
                         <div
                           key={model.id}
-                          className={`group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] border transition-colors ${
-                            isActive
-                              ? "bg-[#FFF7F9] border-[#E7C2CE]"
-                              : "bg-[#FFFDFD] border-[#EFE3E6] hover:border-[#E2CED4]"
+                          className={`group flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                            isActive ? "bg-[#FEF1F5]/75" : "hover:bg-[#FFF9FB]"
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <PetalTooltip
                               label={
                                 isActive
@@ -262,12 +263,12 @@ export function SettingsModal({
                                 }
                                 className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
                                   isActive
-                                    ? "bg-[#D96B88] border-[#D96B88] text-white"
-                                    : "border-[#D9BFC6] hover:border-[#D96B88]"
+                                    ? "border-[#C2436B] bg-white"
+                                    : "border-[#D4BCC4] hover:border-[#C2436B] bg-white"
                                 }`}
                               >
                                 {isActive && (
-                                  <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                                  <span className="w-2 h-2 rounded-full bg-[#C2436B]" />
                                 )}
                               </button>
                             </PetalTooltip>
@@ -280,9 +281,11 @@ export function SettingsModal({
                                   handleRenameModel(model.id, e.target.value)
                                 }
                                 placeholder={t("settings.displayNamePlaceholder")}
-                                className="w-full bg-transparent text-[12.5px] font-medium text-[#2D2226] outline-none"
+                                className={`w-full bg-transparent text-[12.5px] font-medium outline-none ${
+                                  isActive ? "text-[#A83258]" : "text-[#272127]"
+                                }`}
                               />
-                              <div className="font-mono-petal text-[10.5px] text-[#7A686E] truncate">
+                              <div className="font-mono-petal text-[10.5px] text-[#716770] truncate">
                                 {model.modelId}
                               </div>
                             </div>
@@ -297,7 +300,7 @@ export function SettingsModal({
                                     onClick={() =>
                                       setConfirmDeleteModelId(null)
                                     }
-                                    className="px-2 py-0.5 rounded-[6px] text-[11px] text-[#7A686E] hover:bg-[#FBF1F3]"
+                                    className="px-2 py-0.5 rounded-[6px] text-[11px] text-[#716770] hover:bg-[#FBECF0]"
                                   >
                                     {t("settings.cancel")}
                                   </button>
@@ -316,7 +319,7 @@ export function SettingsModal({
                                     onClick={() =>
                                       setConfirmDeleteModelId(model.id)
                                     }
-                                    className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-[7px] flex items-center justify-center text-[#A8959B] hover:text-[#D1435B] hover:bg-[#FFF0F3] transition-opacity"
+                                    className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-[7px] flex items-center justify-center text-[#9A8A92] hover:text-[#D1435B] hover:bg-[#FFF0F3] transition-opacity"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                                   </button>
@@ -340,7 +343,7 @@ export function SettingsModal({
 
                 {/* Embedding Model Single Select + Re-index Safeguard */}
                 <div className="space-y-1.5">
-                  <label className="block text-[12.5px] font-medium text-[#2D2226]">
+                  <label className="block text-[12.5px] font-medium text-[#272127]">
                     {t("settings.embeddingModelLabel")}
                   </label>
                   <MorphingModelPicker
@@ -351,44 +354,50 @@ export function SettingsModal({
                     onSelect={handleSelectEmbedding}
                   />
 
-                  <AnimatePresence>
+                  <AnimatePresence initial={false}>
                     {pendingEmbedding && (
                       <motion.div
                         initial={{ opacity: 0, height: 0 }}
                         animate={{ opacity: 1, height: "auto" }}
                         exit={{ opacity: 0, height: 0 }}
+                        transition={{
+                          duration: prefersReduced ? 0 : 0.2,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
                         className="overflow-hidden"
                       >
-                        <div className="mt-1.5 rounded-[10px] bg-[#FFF5F7] border border-[#F4C8D6] p-2.5 flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-2 min-w-0">
-                            <AlertTriangle
-                              className="w-4 h-4 text-[#D96B88] shrink-0 mt-0.5"
-                              strokeWidth={1.7}
-                            />
-                            <div className="text-[11.5px] text-[#2D2226] leading-snug">
-                              <div className="font-medium">
-                                {t("settings.embeddingWarnTitle")}
-                              </div>
-                              <div className="text-[#7A686E] mt-0.5">
-                                {t("settings.embeddingWarnDesc")}
+                        <div className="pt-1.5">
+                          <div className="rounded-[10px] bg-[#FEF1F5] border border-[#F3CCD9] p-2.5 flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <AlertTriangle
+                                className="w-4 h-4 text-[#C2436B] shrink-0 mt-0.5"
+                                strokeWidth={1.7}
+                              />
+                              <div className="text-[11.5px] text-[#272127] leading-snug">
+                                <div className="font-medium">
+                                  {t("settings.embeddingWarnTitle")}
+                                </div>
+                                <div className="text-[#716770] mt-0.5">
+                                  {t("settings.embeddingWarnDesc")}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setPendingEmbedding(null)}
-                              className="px-2 py-1 rounded-[7px] text-[11px] text-[#7A686E] hover:bg-white"
-                            >
-                              {t("settings.cancel")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={confirmEmbeddingSwitch}
-                              className="px-2.5 py-1 rounded-[7px] text-[11px] font-medium bg-[#D96B88] text-white hover:bg-[#C75876]"
-                            >
-                              {t("settings.confirmSwitch")}
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setPendingEmbedding(null)}
+                                className="px-2 py-1 rounded-[7px] text-[11px] text-[#716770] hover:bg-white"
+                              >
+                                {t("settings.cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={confirmEmbeddingSwitch}
+                                className="px-2.5 py-1 rounded-[7px] text-[11px] font-medium bg-[#C2436B] text-white hover:bg-[#AD355B]"
+                              >
+                                {t("settings.confirmSwitch")}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </motion.div>
@@ -399,15 +408,15 @@ export function SettingsModal({
 
               <div className="petal-divider mx-1" />
 
-              {/* Bottom Compact System Row */}
-              <div className="space-y-2.5">
+              {/* Bottom Compact System Row (Zero space-y gap above collapsible drawer so exit never double-jumps) */}
+              <div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   {/* Language */}
                   <div className="flex items-center gap-2">
-                    <span className="text-[12px] text-[#7A686E]">
+                    <span className="text-[12px] text-[#716770]">
                       {t("settings.languageLabel")}
                     </span>
-                    <span className="h-7 px-2.5 rounded-full bg-[#FBF1F3] border border-[#EFE3E6] text-[12px] font-medium text-[#2D2226] inline-flex items-center">
+                    <span className="h-7 px-2.5 rounded-full bg-[#FBECF0] border border-[#EBE0E4] text-[12px] font-medium text-[#272127] inline-flex items-center">
                       {t("settings.languageEnglish")}
                     </span>
                   </div>
@@ -415,10 +424,10 @@ export function SettingsModal({
                   {/* Windows Close Action */}
                   {hostPlatform !== "macos" && (
                     <div className="flex items-center gap-2">
-                      <span className="text-[12px] text-[#7A686E]">
+                      <span className="text-[12px] text-[#716770]">
                         {t("settings.closeActionLabel")}
                       </span>
-                      <div className="relative inline-flex items-center p-0.5 rounded-full bg-[#FBF1F3] border border-[#EFE3E6]">
+                      <div className="relative inline-flex items-center p-0.5 rounded-full bg-[#FBECF0] border border-[#EBE0E4]">
                         {(["ask", "minimize", "quit"] as CloseBehavior[]).map(
                           (mode) => {
                             const active = config.closeBehavior === mode;
@@ -439,7 +448,7 @@ export function SettingsModal({
                                   })
                                 }
                                 className={`relative z-10 px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors ${
-                                  active ? "text-[#2D2226]" : "text-[#7A686E]"
+                                  active ? "text-[#272127]" : "text-[#716770]"
                                 }`}
                               >
                                 {active && (
@@ -448,9 +457,9 @@ export function SettingsModal({
                                     transition={{
                                       type: "spring",
                                       stiffness: 460,
-                                      damping: 30,
+                                      damping: 26,
                                     }}
-                                    className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(180,90,115,0.12)]"
+                                    className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(160,75,102,0.12)]"
                                   />
                                 )}
                                 <span className="relative z-10">{t(labelKey)}</span>
@@ -466,56 +475,59 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => setFolderExpanded((prev) => !prev)}
-                    className="h-7 px-2.5 rounded-full bg-[#FFFDFD] hover:bg-[#FBF1F3] border border-[#EFE3E6] text-[12px] font-medium text-[#2D2226] inline-flex items-center gap-1.5 transition-colors"
+                    className="h-7 px-2.5 rounded-full bg-[#FFFDFD] hover:bg-[#FBECF0] border border-[#EBE0E4] text-[12px] font-medium text-[#272127] inline-flex items-center gap-1.5 transition-colors"
                   >
                     <FolderOpen
-                      className="w-3.5 h-3.5 text-[#D96B88]"
+                      className="w-3.5 h-3.5 text-[#C2436B]"
                       strokeWidth={1.6}
                     />
                     <span>{t("settings.dataFolderLabel")}</span>
                     <motion.span
                       animate={{ rotate: folderExpanded ? 180 : 0 }}
-                      transition={{ duration: 0.18 }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                       className="inline-flex"
                     >
                       <ChevronDown
-                        className="w-3.5 h-3.5 text-[#A8959B]"
+                        className="w-3.5 h-3.5 text-[#9A8A92]"
                         strokeWidth={1.6}
                       />
                     </motion.span>
                   </button>
                 </div>
 
-                {/* Smoothly Expanding Local Folder & Saved Notice */}
+                {/* Smoothly Expanding Local Folder & Saved Notice (single fluid height transition) */}
                 <AnimatePresence initial={false}>
                   {folderExpanded && (
                     <motion.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
                       exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      transition={{
+                        duration: prefersReduced ? 0 : 0.22,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
                       className="overflow-hidden"
                     >
-                      <div className="pt-1 space-y-2">
+                      <div className="pt-3 space-y-2">
                         <div className="flex items-center gap-2">
-                          <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[8px] bg-[#FAF3F5] border border-[#EFE3E6] font-mono-petal text-[11px] text-[#7A686E] truncate">
+                          <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[8px] bg-[#FAF3F5] border border-[#EBE0E4] font-mono-petal text-[11px] text-[#716770] truncate">
                             {dataDir}
                           </div>
                           {isTauriRuntime() && (
                             <button
                               type="button"
                               onClick={() => void openDataFolder(dataDir)}
-                              className="h-7 px-2.5 rounded-[8px] border border-[#EFE3E6] hover:bg-[#FBF1F3] text-[12px] font-medium text-[#2D2226] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                              className="h-7 px-2.5 rounded-[8px] border border-[#EBE0E4] hover:bg-[#FBECF0] text-[12px] font-medium text-[#272127] inline-flex items-center gap-1.5 shrink-0 transition-colors"
                             >
                               <FolderOpen
-                                className="w-3.5 h-3.5 text-[#D96B88]"
+                                className="w-3.5 h-3.5 text-[#C2436B]"
                                 strokeWidth={1.6}
                               />
                               <span>{t("settings.openDataFolder")}</span>
                             </button>
                           )}
                         </div>
-                        <div className="text-[11px] text-[#A8959B]">
+                        <div className="text-[11px] text-[#9A8A92]">
                           {t("settings.savedNotice")}
                         </div>
                       </div>

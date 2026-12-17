@@ -274,8 +274,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
                 editor.isActive("bold")
-                  ? "bg-[#D96B88] text-white"
-                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+                  ? "bg-[#C2436B] text-white"
+                  : "text-[#716770] hover:bg-white hover:text-[#272127]"
               }`}
             >
               <Bold className="w-3.5 h-3.5" strokeWidth={1.8} />
@@ -290,8 +290,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
                 editor.isActive("italic")
-                  ? "bg-[#D96B88] text-white"
-                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+                  ? "bg-[#C2436B] text-white"
+                  : "text-[#716770] hover:bg-white hover:text-[#272127]"
               }`}
             >
               <Italic className="w-3.5 h-3.5" strokeWidth={1.8} />
@@ -306,8 +306,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
                 editor.isActive("code")
-                  ? "bg-[#D96B88] text-white"
-                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+                  ? "bg-[#C2436B] text-white"
+                  : "text-[#716770] hover:bg-white hover:text-[#272127]"
               }`}
             >
               <Code className="w-3.5 h-3.5" strokeWidth={1.8} />
@@ -322,8 +322,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
                 editor.isActive("bulletList")
-                  ? "bg-[#D96B88] text-white"
-                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+                  ? "bg-[#C2436B] text-white"
+                  : "text-[#716770] hover:bg-white hover:text-[#272127]"
               }`}
             >
               <List className="w-3.5 h-3.5" strokeWidth={1.8} />
@@ -338,8 +338,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
                 editor.isActive("taskList")
-                  ? "bg-[#D96B88] text-white"
-                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+                  ? "bg-[#C2436B] text-white"
+                  : "text-[#716770] hover:bg-white hover:text-[#272127]"
               }`}
             >
               <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.8} />
@@ -354,8 +354,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
                 editor.isActive("callout")
-                  ? "bg-[#D96B88] text-white"
-                  : "text-[#7A686E] hover:bg-white hover:text-[#2D2226]"
+                  ? "bg-[#C2436B] text-white"
+                  : "text-[#716770] hover:bg-white hover:text-[#272127]"
               }`}
             >
               <MessageSquareQuote className="w-3.5 h-3.5" strokeWidth={1.8} />
@@ -389,11 +389,11 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                 }}
                 className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-[12.5px] transition-colors ${
                   active
-                    ? "bg-[#FCE8EE] text-[#2D2226] font-medium"
-                    : "text-[#7A686E] hover:bg-[#FBF1F3] hover:text-[#2D2226]"
+                    ? "bg-[#FEF1F5] text-[#272127] font-medium"
+                    : "text-[#716770] hover:bg-[#FBECF0] hover:text-[#272127]"
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 text-[#D96B88]" strokeWidth={1.7} />
+                <Icon className="w-3.5 h-3.5 text-[#C2436B]" strokeWidth={1.7} />
                 <span>{t(cmd.labelKey)}</span>
               </button>
             );
