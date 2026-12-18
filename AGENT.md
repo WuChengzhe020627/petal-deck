@@ -14,6 +14,7 @@
 8. **Cross-platform checks**. Keep Vite and the Tauri development URL on `127.0.0.1`. Keep the WebKit scrollbar pseudo-elements and edge detection. Setting `scrollbar-width: thin` can restore arrow buttons on Windows. Check both Settings pickers for stable width in short windows and in WebKit.
 9. **Shared interactions**. Keep the topbar search local and workspace-wide. Check cross-space jumps and keyboard selection when adding card types. Use the shared color palette for Space accents and card tints. Keep both directions of Edit / Done and inline rename transitions, and disable input as soon as edit controls begin to leave.
 10. **Canvas and rails**. Follow SPEC §4.1 for 20 px rows and reversible previews. Test a shallow collision, a deliberate swap, a return before release, Escape and edge resizing with real pointer events. Keep rail widths integral, scroll only the page list when revealing a Page and route database writes through `run_db`.
+11. **Color presets**. Keep Space, card and diagram presets within the Sakura palette in SPEC §2.2. Preserve custom colors and the original appearance of saved legacy colors.
 
 ## 1. Engineering Autonomy & Git Workflow
 - Read `SPEC.md` completely before writing code.

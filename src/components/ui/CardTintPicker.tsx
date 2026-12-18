@@ -4,58 +4,13 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Palette, Pipette } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
-import { isHexColor } from "@/lib/color";
+import { cardSurface, cardTints, isHexColor } from "@/lib/color";
 import { popoverMotion } from "@/lib/motion";
-import type { CardTint } from "@/types/workspace";
+import type { CardTint, PresetTint } from "@/types/workspace";
 import { ColorPalette } from "./ColorPalette";
 import { PetalTooltip } from "./PetalTooltip";
 
-const TINT_OPTIONS: Array<{
-  id: CardTint;
-  bg: string;
-  swatch: string;
-  labelKey:
-    "tints.white" | "tints.rose" | "tints.cream" | "tints.lilac" | "tints.sage";
-}> = [
-  {
-    id: "white",
-    bg: "var(--card-bg)",
-    swatch: "#FFFFFF",
-    labelKey: "tints.white",
-  },
-  {
-    id: "rose",
-    bg: "var(--card-tint-rose)",
-    swatch: "#FFF0F4",
-    labelKey: "tints.rose",
-  },
-  {
-    id: "cream",
-    bg: "var(--card-tint-cream)",
-    swatch: "#FFF6E8",
-    labelKey: "tints.cream",
-  },
-  {
-    id: "lilac",
-    bg: "var(--card-tint-lilac)",
-    swatch: "#F2EEFA",
-    labelKey: "tints.lilac",
-  },
-  {
-    id: "sage",
-    bg: "var(--card-tint-sage)",
-    swatch: "#EAF5EE",
-    labelKey: "tints.sage",
-  },
-];
-
-function preset(value: CardTint) {
-  return TINT_OPTIONS.find((option) => option.id === value) ?? TINT_OPTIONS[0];
-}
-
-export function cardSurface(value: CardTint) {
-  return isHexColor(value) ? value : preset(value).bg;
-}
+const TINT_OPTIONS = Object.keys(cardTints) as PresetTint[];
 
 interface CardTintPickerProps {
   value: CardTint;
@@ -78,6 +33,8 @@ export function CardTintPicker({
   const [custom, setCustom] = useState(false);
   const [draft, setDraft] = useState("#FFFFFF");
   const [valid, setValid] = useState(true);
+
+  const customValue = !Object.hasOwn(cardTints, value);
 
   function close() {
     setOpen(false);
@@ -127,7 +84,7 @@ export function CardTintPicker({
           onClick={() => {
             if (open) return close();
             setCustom(false);
-            setDraft(isHexColor(value) ? value : preset(value).swatch);
+            setDraft(cardSurface(value));
             setValid(true);
             setOpen(true);
           }}
@@ -146,13 +103,13 @@ export function CardTintPicker({
             >
               <div className="flex items-center justify-between">
                 {TINT_OPTIONS.map((opt) => (
-                  <PetalTooltip key={opt.id} label={t(opt.labelKey)}>
+                  <PetalTooltip key={opt} label={t(`tints.${opt}`)}>
                     <button
                       type="button"
-                      onClick={() => apply(opt.id)}
-                      aria-label={t(opt.labelKey)}
-                      aria-pressed={!custom && value === opt.id}
-                      style={{ backgroundColor: opt.swatch }}
+                      onClick={() => apply(opt)}
+                      aria-label={t(`tints.${opt}`)}
+                      aria-pressed={!custom && value === opt}
+                      style={{ backgroundColor: cardTints[opt] }}
                       className="size-5 rounded-full border border-[#E1D2D7] transition-transform hover:scale-105 aria-pressed:border-(--accent) aria-pressed:ring-2 aria-pressed:ring-(--accent)/25"
                     />
                   </PetalTooltip>
@@ -162,25 +119,23 @@ export function CardTintPicker({
                     type="button"
                     aria-expanded={custom}
                     aria-label={t("palette.custom")}
-                    aria-pressed={custom || isHexColor(value)}
+                    aria-pressed={custom || customValue}
                     onClick={() => {
                       setCustom(!custom);
                       setValid(true);
                       onPreview(null);
-                      setDraft(
-                        isHexColor(value) ? value : preset(value).swatch,
-                      );
+                      setDraft(cardSurface(value));
                     }}
                     className="size-5 grid place-items-center rounded-full border border-black/10 text-(--ink-secondary) hover:scale-105 hover:text-(--accent) transition-transform aria-pressed:ring-2 aria-pressed:ring-offset-1 aria-pressed:ring-(--accent)/60"
                     style={{
                       background: custom
                         ? draft
-                        : isHexColor(value)
-                          ? value
+                        : customValue
+                          ? cardSurface(value)
                           : undefined,
                     }}
                   >
-                    {!custom && !isHexColor(value) && (
+                    {!custom && !customValue && (
                       <Pipette className="size-3" strokeWidth={1.5} />
                     )}
                   </button>

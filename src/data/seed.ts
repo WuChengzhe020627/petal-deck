@@ -363,7 +363,7 @@ export function createDefaultCardPayload(type: CardType): {
         data: {
           nodes: [
             { id: source, x: 0, y: 0, label: en.defaults.start, tint: "rose" },
-            { id: target, x: 240, y: 0, label: en.defaults.finish, tint: "sage" },
+            { id: target, x: 240, y: 0, label: en.defaults.finish, tint: "peony" },
           ],
           edges: [{ id: crypto.randomUUID(), source, target, label: "", dashed: false, bidirectional: false }],
         },
@@ -381,12 +381,12 @@ export function createDefaultCardPayload(type: CardType): {
       };
     case "metric":
       return {
-        title: en.cardTypes.metric, w: 4, h: 15, tint: "sage",
+        title: en.cardTypes.metric, w: 4, h: 15, tint: "peony",
         data: { value: "", label: "", caption: "", citation: "" },
       };
     case "bookmark":
       return {
-        title: en.cardTypes.bookmark, w: 5, h: 15, tint: "lilac",
+        title: en.cardTypes.bookmark, w: 5, h: 15, tint: "sakura",
         data: { url: "", title: "", note: "" },
       };
     case "media":
@@ -394,7 +394,7 @@ export function createDefaultCardPayload(type: CardType): {
         title: en.cardTypes.media,
         w: 5,
         h: 21,
-        tint: "cream",
+        tint: "rose",
         data: {
           items: [],
         },
@@ -542,7 +542,7 @@ export function buildCardsFromTemplate(
       y: 0,
       w: 7,
       h: 24,
-      tint: "cream",
+      tint: "rose",
       data: media.data,
       createdAt: now,
       updatedAt: now,

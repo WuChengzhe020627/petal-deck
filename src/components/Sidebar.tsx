@@ -60,7 +60,14 @@ interface SidebarProps {
 }
 
 const ACCENT_DOT_COLORS: Record<PresetAccent, HexColor> = {
+  petal: "#F5ADC3",
+  coral: "#EE7180",
   rose: "#C2436B",
+  berry: "#882745",
+};
+
+// Preserve colors selected before the pink presets, including imported Spaces.
+const legacyAccents: Record<string, HexColor> = {
   plum: "#8C5B82",
   amber: "#BD824C",
   sage: "#568A6B",
@@ -68,6 +75,7 @@ const ACCENT_DOT_COLORS: Record<PresetAccent, HexColor> = {
 
 function readAccent(value: string): SpaceAccent {
   if (isHexColor(value)) return value;
+  if (Object.hasOwn(legacyAccents, value)) return legacyAccents[value];
   return Object.hasOwn(ACCENT_DOT_COLORS, value)
     ? (value as PresetAccent)
     : "rose";

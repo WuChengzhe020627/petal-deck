@@ -116,10 +116,10 @@ export const en = {
     tint: "Choose Edit to change a card’s tint or hide its title.",
   },
   spaceAccents: {
+    petal: "Petal",
+    coral: "Coral",
     rose: "Rose",
-    plum: "Plum",
-    amber: "Amber",
-    sage: "Sage",
+    berry: "Berry",
   },
   templates: {
     blank: "Blank",
@@ -161,9 +161,9 @@ export const en = {
   tints: {
     white: "White",
     rose: "Blush",
-    cream: "Cream",
-    lilac: "Mist",
-    sage: "Sage",
+    sakura: "Sakura",
+    peony: "Peony",
+    camellia: "Camellia",
   },
   cardTypes: {
     note: "Rich Note",

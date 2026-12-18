@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Copy, Eye, EyeOff, GripHorizontal, Trash2 } from "lucide-react";
-import { cardInk } from "@/lib/color";
-import { CardTintPicker, cardSurface } from "./ui/CardTintPicker";
+import { cardInk, cardSurface } from "@/lib/color";
+import { CardTintPicker } from "./ui/CardTintPicker";
 import { useI18n } from "@/i18n";
 import type { CardRecord, CardTint } from "@/types/workspace";
 import { PetalTooltip } from "./ui/PetalTooltip";

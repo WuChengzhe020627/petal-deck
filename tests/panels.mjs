@@ -1,5 +1,46 @@
 import assert from "node:assert/strict";
 
+export async function testPalette(page) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const background = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const card = page.locator('[data-card-id="card-gs-brief"]');
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const snap = JSON.parse(localStorage.getItem(key));
+    snap.spaces[0].accent = "sage";
+    snap.cards[0].tint = "sage";
+    localStorage.setItem(key, JSON.stringify(snap));
+  });
+  await page.reload();
+  assert.equal(await background(card), "rgb(245, 250, 247)");
+  await button("Getting Started").click();
+  const dot = button("Change space color").first();
+  assert.equal(await background(dot.locator("span")), "rgb(86, 138, 107)");
+  for (const name of ["Petal", "Coral", "Rose", "Berry"]) {
+    await button(name).waitFor();
+  }
+  await dot.click();
+  await button("Apply").waitFor();
+  await button("Berry").first().click();
+  await button("Apply").click();
+  await page.keyboard.press("Escape");
+  await button("Edit").click();
+  await card.getByRole("button", { name: "Card tint" }).click();
+  for (const name of ["White", "Blush", "Sakura", "Peony", "Camellia"]) {
+    await button(name).waitFor();
+  }
+  await button("Sakura").click();
+  await page.waitForFunction(() => {
+    const snap = JSON.parse(localStorage.getItem("petaldeck.workspace.v1"));
+    return snap.spaces[0].accent === "berry" &&
+      snap.cards.find((c) => c.id === "card-gs-brief").tint === "sakura";
+  });
+  await page.reload();
+  assert.equal(await background(card), "rgb(252, 228, 235)");
+  await button("Getting Started").click();
+  assert.equal(await background(dot.locator("span")), "rgb(136, 39, 69)");
+}
+
 async function menuKeys(page, trigger, role) {
   await trigger.press("Enter");
   const rows = page.getByRole(role);

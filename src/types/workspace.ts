@@ -1,5 +1,6 @@
 export type HexColor = `#${string}`;
-export type CardTint = "white" | "rose" | "cream" | "lilac" | "sage" | HexColor;
+export type PresetTint = "white" | "rose" | "sakura" | "peony" | "camellia";
+export type CardTint = PresetTint | "cream" | "lilac" | "sage" | HexColor;
 
 export type CardType =
   | "note"
@@ -14,7 +15,7 @@ export type CardType =
 
 export type PageTemplateId = "blank" | "architecture" | "comparison" | "research";
 
-export type PresetAccent = "rose" | "plum" | "amber" | "sage";
+export type PresetAccent = "petal" | "coral" | "rose" | "berry";
 export type SpaceAccent = PresetAccent | HexColor;
 
 export type CloseBehavior = "ask" | "minimize" | "quit";

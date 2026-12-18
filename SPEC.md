@@ -30,9 +30,10 @@
 | `--card-bg` | `#FFFFFF` | Default Bento card surface |
 | `--card-border` | `#EDE3E7` | Subtle 1px card border (no heavy nested inner card borders) |
 | `--card-tint-rose` | `#FFF7F9` | Optional card background tint: Blush |
-| `--card-tint-cream` | `#FFFBF5` | Optional card background tint: Cream |
-| `--card-tint-lilac` | `#F8F6FC` | Optional card background tint: Mist |
-| `--card-tint-sage` | `#F5FAF7` | Optional card background tint: Sage |
+| `cardTints.sakura` | `#FCE4EB` | Sakura, sampled from the logo gradient |
+| `cardTints.peony` | `#F6CBD8` | Peony, the deeper end of the logo gradient |
+| `cardTints.camellia` | `#F2A7B5` | Camellia, the strongest card tint |
+| Space dots | `#F5ADC3`, `#EE7180`, `#C2436B`, `#882745` | Petal, Coral, Rose and Berry |
 | `--accent` | `#C2436B` | Primary Deep Rose buttons, active switches, focus rings, highlight borders |
 | `--accent-hover` | `#AD355B` | Hover state for primary controls |
 | `--accent-soft` | `#FEF1F5` | Soft badge fills, search match highlights, selected chips |

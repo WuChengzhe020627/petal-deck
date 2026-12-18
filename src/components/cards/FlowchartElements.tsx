@@ -11,9 +11,8 @@ import {
   type XYPosition,
 } from "@xyflow/react";
 import { useI18n } from "@/i18n";
-import { cardInk } from "@/lib/color";
+import { cardInk, cardSurface } from "@/lib/color";
 import type { CardTint } from "@/types/workspace";
-import { cardSurface } from "../ui/CardTintPicker";
 
 export type DiagramNode = Node<{ label: string; tint: CardTint }, "step">;
 export type DiagramEdge = Edge<{ select?: () => void }, "connection">;

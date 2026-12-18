@@ -4,7 +4,7 @@ import { chromium, webkit } from "playwright";
 import { preview } from "vite";
 import { testBento, testGridMigration } from "./bento.mjs";
 import { testRails } from "./rails.mjs";
-import { testPanels } from "./panels.mjs";
+import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
 
 let server;
@@ -154,6 +154,7 @@ for (const engine of [chromium, webkit]) {
     test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));
     test("sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
     test("keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));
+    test("pink presets and preserved legacy Space and card colors", async (t) => testPalette(await open(t)));
     test("caret menu, external note changes and undo", async (t) => testNote(await open(t)));
 
     test("all nine cards, repeated text, inline marks and a cross-space jump", async (t) => {
