@@ -44,7 +44,7 @@ export function PetalTooltip({
       if (!anchorEl || !tipEl) return;
 
       const anchorRect = anchorEl.getBoundingClientRect();
-      const tipRect = tipEl.getBoundingClientRect();
+      const tipRect = { width: tipEl.offsetWidth, height: tipEl.offsetHeight };
       const margin = 10;
 
       const desiredLeft =
@@ -87,9 +87,11 @@ export function PetalTooltip({
         onMouseEnter={show}
         onMouseLeave={hide}
         onMouseDown={hide}
-        onFocus={show}
+        onFocus={(e) => {
+          if (e.target.matches(":focus-visible")) show();
+        }}
         onBlur={hide}
-        className="inline-flex items-center"
+        className="inline-flex min-w-0 items-center"
       >
         {children}
       </span>
@@ -122,13 +124,13 @@ export function PetalTooltip({
                   visibility: pos.ready ? "visible" : "hidden",
                   zIndex: 9999,
                 }}
-                className="pointer-events-none px-2.5 py-1 rounded-[8px] bg-white/95 backdrop-blur-md border border-[#F0DFE3] shadow-[0_8px_22px_rgba(110,45,65,0.12)] flex items-center gap-1.5 whitespace-nowrap"
+                className="pointer-events-none px-2.5 py-1 rounded-[8px] bg-white/95 backdrop-blur-md border border-(--card-border) shadow-[0_8px_22px_rgba(110,45,65,0.12)] flex items-center gap-1.5 whitespace-nowrap"
               >
-                <span className="text-[11.5px] font-medium text-[#2D2226]">
+                <span className="max-w-[min(380px,80vw)] whitespace-normal [overflow-wrap:anywhere] text-[11.5px] font-medium text-(--ink-primary)">
                   {label}
                 </span>
                 {shortcut && (
-                  <span className="font-mono-petal text-[10px] text-[#7A686E] bg-[#FBF1F3] border border-[#EFE3E6] px-1.5 py-0.2 rounded-[5px]">
+                  <span className="font-mono-petal text-[10px] text-(--ink-secondary) bg-[#FBF1F3] border border-[#EFE3E6] px-1.5 py-0.2 rounded-[5px]">
                     {shortcut}
                   </span>
                 )}

@@ -10,13 +10,17 @@
 4. **Platform Priority**: Prioritize macOS polish (native overlay titlebar, traffic light spacing, `Cmd` shortcuts, Dock reopen), while guaranteeing full Windows compatibility (system tray minimize/quit choice) and green CI builds on both `macos-latest` and `windows-latest`.
 5. **Communication Language**: Always communicate, explain progress, and present milestone review summaries to the user in **Simplified Chinese** (while keeping the application UI strictly in English).
 6. **Zero Native OS Popups / Concentric Rounded UI Everywhere**: NEVER use native HTML `title="..."` tooltips, native `<select>`, native `<datalist>` dropdowns, or native browser right-click context menus. Every tooltip, dropdown, select menu, popover, context menu, and dialog MUST be custom-crafted with Apple concentric rounded corners (`8px`/`12px`/`18px`), Sakura Porcelain palette tokens, inset non-touching dividers, and fluid spring transitions. Custom context menus stay clean and text-only for editable controls (`Cut`, `Copy`, `Paste`, `Select All` with disabled muted `Paste` on empty clipboard) and text selection (`Copy`); right-click is cleanly suppressed on non-interactive chrome (such as sidebar/topbar).
+7. **Preserve the M1 layout**. Keep the current arrangement of the toolbar, sidebar, grid, Lumen and Settings. Confirm substantial layout changes with the owner first. Follow SPEC §2.5 for local fonts, motion and reduced motion. Keep musical artwork confined to sample content.
+8. **Cross-platform checks**. Keep Vite and the Tauri development URL on `127.0.0.1`. Keep the WebKit scrollbar pseudo-elements and edge detection. Setting `scrollbar-width: thin` can restore arrow buttons on Windows. Check both Settings pickers for stable width in short windows and in WebKit.
 
 ## 1. Engineering Autonomy & Git Workflow
 - Read `SPEC.md` completely before writing code.
 - Work autonomously through one milestone at a time. Do not pause to ask micro-questions unless blocked by missing secrets or ambiguous fatal errors.
 - Before committing, always verify locally:
-  - Frontend typecheck & build (`npm run build` / `tsc --noEmit`)
-  - Rust backend check (`cargo check` inside `src-tauri`)
+  - `npx tsc --noEmit`
+  - `npm run build`
+  - `cargo check --manifest-path src-tauri/Cargo.toml`
+  - `cargo test --manifest-path src-tauri/Cargo.toml`
 - Commit with clean conventional commit messages and push directly to `origin main` after completing each milestone (and after fixing any CI failure).
 - **Stopping Gate**: Complete all items in the current milestone, push to `main`, wait/verify GitHub Actions CI is green on both macOS and Windows, then present a concise verification checklist to the user and pause for review.
 
@@ -29,7 +33,7 @@
 - Implement macOS `Overlay` titlebar + custom minimal Windows window controls + system tray background lifecycle (Windows minimize/quit confirmation + remember choice; macOS hide-to-Dock & Reopen).
 - Implement Multi-Space switcher (top-left), iconless Page list (create/rename/delete/reorder), and 12-column Bento grid canvas with calm Read mode vs. full Edit mode (free 2D drag without vertical forced compaction, resize, card tint).
 - Implement the first 4 core card types: **Rich Note (TipTap)**, **Dynamic Matrix Table**, **Media & File Vault**, **Directory / Contacts**.
-- Set up `.github/workflows/ci.yml` verifying frontend build + `cargo check` on `macos-latest` and `windows-latest`.
+- Set up `.github/workflows/ci.yml` verifying the same four commands on `macos-latest` and `windows-latest`.
 - Seed 1 clean English sample workspace ("Getting Started") for initial inspection (removable before final production release).
 
 ### Milestone 2 (M2): Complete 9-Card Engine, Word-Style Local Find & Full SQLite Persistence

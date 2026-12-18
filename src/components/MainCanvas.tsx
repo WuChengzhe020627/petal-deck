@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import GridLayout, {
   noCompactor,
   useContainerWidth,
@@ -11,6 +11,7 @@ import {
   Table2,
   Users,
 } from "lucide-react";
+import { useReducedMotion } from "framer-motion";
 import { useI18n } from "@/i18n";
 import type {
   CardLayoutPatch,
@@ -75,10 +76,41 @@ export function MainCanvas({
 }: MainCanvasProps) {
   const { t } = useI18n();
   const { width, containerRef, mounted } = useContainerWidth({
-    measureBeforeMount: false,
-    initialWidth: 860,
-    debounceTimeout: 0,
+    measureBeforeMount: true,
   });
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const previous = useRef({ pageId: page?.id, count: cards.length });
+  const prefersReduced = useReducedMotion();
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const { pageId, count } = previous.current;
+    previous.current = { pageId: page?.id, count: cards.length };
+    if (!viewport) return;
+    if (pageId !== page?.id) {
+      viewport.scrollTo(0, 0);
+      return;
+    }
+    if (cards.length <= count) return;
+
+    // The grid can mount an appended card one commit after its layout changes.
+    const reveal = () => {
+      const articles = viewport.querySelectorAll(".react-grid-item > article");
+      const card = articles[cards.length - 1];
+      if (!card) return;
+      observer.disconnect();
+      card.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: prefersReduced ? "instant" : "smooth",
+      });
+    };
+    const observer = new MutationObserver(reveal);
+    observer.observe(viewport, { childList: true, subtree: true });
+    reveal();
+    return () => observer.disconnect();
+  }, [page?.id, cards.length, prefersReduced]);
 
   const layout = useMemo<Layout>(
     () =>
@@ -108,7 +140,7 @@ export function MainCanvas({
   return (
     <main className="flex-1 min-w-0 h-full rounded-[20px] petal-island flex flex-col overflow-hidden">
       {/* Editorial Page Header + Inset Non-Touching Divider */}
-      <div className="shrink-0">
+      <div key={page?.id} className="petal-page-enter shrink-0">
         <div className="px-6 pt-4 pb-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {page ? (
@@ -118,10 +150,10 @@ export function MainCanvas({
                   value={page.title}
                   onChange={(e) => onRenamePage(page.id, e.target.value)}
                   placeholder={t("canvas.untitledPage")}
-                  className="w-full max-w-[460px] bg-transparent text-[22px] font-semibold tracking-[-0.025em] text-[#272127] placeholder:text-[#9A8A92] outline-none"
+                  className="w-full max-w-[460px] bg-transparent font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
                 />
               ) : (
-                <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[#272127] truncate m-0">
+                <h1 className="font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) truncate m-0">
                   {page.title || t("canvas.untitledPage")}
                 </h1>
               )
@@ -129,7 +161,7 @@ export function MainCanvas({
           </div>
 
           {editMode && (
-            <span className="h-6 px-2.5 rounded-full bg-[#FEF1F5] border border-[#F3CCD9] text-[#A83258] text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0">
+            <span className="petal-reveal h-6 px-2.5 rounded-full bg-(--accent-soft) border border-[#F3CCD9] text-(--accent-hover) text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0">
               <Pencil className="w-3 h-3" strokeWidth={1.8} />
               <span>{t("canvas.editBadge")}</span>
             </span>
@@ -140,17 +172,18 @@ export function MainCanvas({
 
       {/* Scrollable 12-Column Free-Placement Bento Surface */}
       <div
-        className={`flex-1 petal-scroll px-6 py-4 transition-colors duration-150 ${
+        ref={viewportRef}
+        className={`petal-canvas flex-1 petal-scroll px-6 py-4 ${
           editMode ? "arrange-dot-grid arrange-active" : ""
         }`}
       >
-        <div ref={containerRef} className="w-full min-h-full">
+        <div ref={containerRef} className={`relative w-full min-h-full ${cards.length ? "min-w-[640px]" : ""}`}>
           {cards.length === 0 ? (
-            <div className="h-full min-h-[360px] flex flex-col items-center justify-center text-center px-6">
-              <div className="text-[15px] font-semibold text-[#272127]">
+            <div key={page?.id} className="petal-page-enter h-full min-h-[360px] flex flex-col items-center justify-center text-center px-6">
+              <div className="font-display text-[21px] font-medium text-(--ink-primary)">
                 {t("canvas.emptyTitle")}
               </div>
-              <div className="mt-1 text-[12.5px] text-[#716770]">
+              <div className="mt-1 text-[12.5px] text-(--ink-secondary)">
                 {t("canvas.emptyActionHint")}
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -161,10 +194,10 @@ export function MainCanvas({
                       key={item.type}
                       type="button"
                       onClick={() => onAddCard(item.type)}
-                      className="h-8 px-3 rounded-full bg-[#FFF7F9] hover:bg-[#FEF1F5] border border-[#EBE0E4] text-[12.5px] font-medium text-[#272127] inline-flex items-center gap-1.5 transition-colors"
+                      className="h-8 px-3 rounded-full bg-(--card-tint-rose) hover:bg-(--accent-soft) border border-(--card-border) text-[12.5px] font-medium text-(--ink-primary) inline-flex items-center gap-1.5 transition-colors"
                     >
                       <Icon
-                        className="w-3.5 h-3.5 text-[#C2436B]"
+                        className="w-3.5 h-3.5 text-(--accent)"
                         strokeWidth={1.6}
                       />
                       <span>{t(item.labelKey)}</span>
@@ -176,6 +209,8 @@ export function MainCanvas({
           ) : (
             mounted && (
               <GridLayout
+                key={page?.id}
+                className="petal-page-enter"
                 width={width}
                 layout={layout}
                 compactor={noCompactor}

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { useReducedMotion } from "framer-motion";
 import { CloseBehaviorModal } from "@/components/CloseBehaviorModal";
 import { LumenPanel } from "@/components/LumenPanel";
 import { MainCanvas } from "@/components/MainCanvas";
@@ -80,7 +79,6 @@ function getCardSearchText(card: CardRecord): string {
 
 export function App() {
   const hostPlatform = useMemo(() => detectHostPlatform(), []);
-  const prefersReduced = useReducedMotion();
   usePetalScrollbars();
 
   const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
@@ -89,8 +87,6 @@ export function App() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
-  const [splashRevealing, setSplashRevealing] = useState(false);
-  const [splashDone, setSplashDone] = useState(false);
 
   const [activeSpaceId, setActiveSpaceId] = useState<string>("");
   const [activePageId, setActivePageId] = useState<string>("");
@@ -179,10 +175,17 @@ export function App() {
     [persistConfigDebounced],
   );
 
+  const dialogOpen = settingsOpen || closeModalOpen || lightboxState.index !== null;
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const mod = hostPlatform === "macos" ? e.metaKey : e.ctrlKey;
+      if (dialogOpen) {
+        if (mod && ["f", "[", "]"].includes(e.key.toLowerCase())) e.preventDefault();
+        return;
+      }
       if (mod && e.key === "[") {
         e.preventDefault();
         setConfig((prev) => {
@@ -205,7 +208,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hostPlatform, persistConfigDebounced]);
+  }, [dialogOpen, hostPlatform, persistConfigDebounced]);
 
   const spacePages = useMemo(
     () =>
@@ -463,15 +466,6 @@ export function App() {
     void updateCardsLayout(patches);
   };
 
-  const handleSplashRevealStart = useCallback(() => {
-    setSplashRevealing(true);
-  }, []);
-
-  const handleSplashComplete = useCallback(() => {
-    setSplashRevealing(true);
-    setSplashDone(true);
-  }, []);
-
   const handleCloseMinimize = async (remember: boolean) => {
     setCloseModalOpen(false);
     if (remember) {
@@ -501,11 +495,7 @@ export function App() {
             : ""
         }`}
       >
-        <SplashOverlay
-          ready={ready}
-          onRevealStart={handleSplashRevealStart}
-          onComplete={handleSplashComplete}
-        />
+        <SplashOverlay ready={ready} />
 
         <Topbar
           hostPlatform={hostPlatform}
@@ -533,13 +523,7 @@ export function App() {
           onMaximizedChange={setIsMaximized}
         />
 
-        <div
-          className={`flex-1 min-h-0 flex px-2 pb-2 overflow-hidden transition-opacity duration-300 ease-out ${
-            ready && (splashRevealing || splashDone || prefersReduced)
-              ? "opacity-100"
-              : "opacity-0"
-          }`}
-        >
+        <div className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
           {ready && (
             <>
               <Sidebar

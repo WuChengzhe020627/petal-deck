@@ -90,7 +90,7 @@ export function MediaCard({
       }}
       className={`h-full flex flex-col rounded-[10px] transition-colors ${
         dragActive
-          ? "bg-[#FEF1F5]/70 ring-1.5 ring-dashed ring-[#C2436B]"
+          ? "bg-(--accent-soft)/70 ring-1.5 ring-dashed ring-(--accent)"
           : ""
       }`}
     >
@@ -108,16 +108,16 @@ export function MediaCard({
       <div className="flex-1 petal-scroll space-y-3 pr-0.5">
         {/* Clean Image Gallery Grid (Caption neatly below thumbnail, zero dark overlay bar) */}
         {images.length > 0 && (
-          <div className="grid grid-cols-2 gap-3 pt-0.5">
+          <div className="grid grid-cols-2 @max-[220px]/card:grid-cols-1 gap-3 pt-0.5">
             {images.map((img, idx) => {
               const src = resolveMediaSrc(img);
               return (
                 <div key={img.id} className="group/img min-w-0">
-                  <div className="relative aspect-[16/10] rounded-[10px] overflow-hidden border border-[#EBE0E4] bg-[#FAF3F5]">
+                  <div className="relative aspect-[16/10] rounded-[10px] overflow-hidden border border-(--card-border) bg-[#FAF3F5]">
                     <button
                       type="button"
                       onClick={() => onOpenLightbox(images, idx)}
-                      className="w-full h-full block focus:outline-none"
+                      className="w-full h-full block rounded-[9px]"
                     >
                       {src ? (
                         <img
@@ -126,7 +126,7 @@ export function MediaCard({
                           className="w-full h-full object-cover transition-transform duration-200 group-hover/img:scale-[1.03]"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[#9A8A92]">
+                        <div className="w-full h-full flex items-center justify-center text-(--ink-muted)">
                           <ImageIcon className="w-5 h-5" strokeWidth={1.5} />
                         </div>
                       )}
@@ -139,14 +139,14 @@ export function MediaCard({
                             e.stopPropagation();
                             void removeItem(img);
                           }}
-                          className="opacity-0 group-hover/img:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/92 border border-[#EBE0E4] text-[#716770] hover:text-[#D1435B] flex items-center justify-center shadow-sm transition-opacity"
+                          className="opacity-0 group-hover/img:opacity-100 focus-visible:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/92 border border-(--card-border) text-(--ink-secondary) hover:text-(--danger) flex items-center justify-center shadow-sm transition-opacity"
                         >
                           <Trash2 className="w-3 h-3" strokeWidth={1.7} />
                         </button>
                       </PetalTooltip>
                     )}
                   </div>
-                  <div className="mt-1.5 text-[11.5px] text-[#716770] truncate">
+                  <div className="mt-1.5 text-[11.5px] text-(--ink-secondary) truncate">
                     {img.name}
                   </div>
                 </div>
@@ -173,26 +173,26 @@ export function MediaCard({
                   <button
                     type="button"
                     onClick={() => void openVaultFile(doc)}
-                    className="flex items-center gap-2 min-w-0 flex-1 text-left group-hover/doc:text-[#C2436B] transition-colors"
+                    className="flex items-center gap-2 min-w-0 flex-1 text-left group-hover/doc:text-(--accent) transition-colors"
                   >
                     <DocIcon
-                      className="w-4 h-4 text-[#9A8A92] group-hover/doc:text-[#C2436B] shrink-0 transition-colors"
+                      className="w-4 h-4 text-(--ink-muted) group-hover/doc:text-(--accent) shrink-0 transition-colors"
                       strokeWidth={1.6}
                     />
-                    <span className="text-[12.5px] font-medium text-[#272127] group-hover/doc:text-[#A83258] truncate transition-colors">
+                    <span className="text-[12.5px] font-medium text-(--ink-primary) group-hover/doc:text-(--accent-hover) truncate transition-colors">
                       {doc.name}
                     </span>
-                    <span className="ml-auto text-[11.5px] font-mono-petal text-[#716770] shrink-0">
+                    <span className="ml-auto @max-[280px]/card:hidden text-[11.5px] font-mono-petal text-(--ink-secondary) shrink-0">
                       {formatBytes(doc.sizeBytes)}
                     </span>
                   </button>
 
-                  <div className="flex items-center gap-0.5 opacity-0 group-hover/doc:opacity-100 transition-opacity shrink-0">
+                  <div className="flex items-center gap-0.5 opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
                     <PetalTooltip label={t("mediaCard.openFile")}>
                       <button
                         type="button"
                         onClick={() => void openVaultFile(doc)}
-                        className="w-6 h-6 rounded-full flex items-center justify-center text-[#716770] hover:bg-[#FEF1F5] hover:text-[#272127]"
+                        className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--ink-primary)"
                       >
                         <ExternalLink className="w-3 h-3" strokeWidth={1.6} />
                       </button>
@@ -202,7 +202,7 @@ export function MediaCard({
                         <button
                           type="button"
                           onClick={() => void removeItem(doc)}
-                          className="w-6 h-6 rounded-full flex items-center justify-center text-[#716770] hover:bg-[#FFF0F3] hover:text-[#D1435B]"
+                          className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-[#FFF0F3] hover:text-(--danger)"
                         >
                           <Trash2 className="w-3 h-3" strokeWidth={1.6} />
                         </button>
@@ -221,18 +221,18 @@ export function MediaCard({
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="w-full h-36 rounded-[10px] border border-dashed border-[#DFC7CE] hover:border-[#C2436B] bg-white/55 hover:bg-white/85 flex flex-col items-center justify-center gap-1.5 text-center transition-colors px-4"
+              className="w-full h-36 rounded-[10px] border border-dashed border-[#DFC7CE] hover:border-(--accent) bg-white/55 hover:bg-white/85 flex flex-col items-center justify-center gap-1.5 text-center transition-colors px-4"
             >
-              <Upload className="w-4 h-4 text-[#C2436B]" strokeWidth={1.6} />
-              <span className="text-[12.5px] font-medium text-[#272127]">
+              <Upload className="w-4 h-4 text-(--accent)" strokeWidth={1.6} />
+              <span className="text-[12.5px] font-medium text-(--ink-primary)">
                 {t("mediaCard.dropZone")}
               </span>
-              <span className="text-[11px] text-[#9A8A92]">
+              <span className="text-[11px] text-(--ink-muted)">
                 {t("mediaCard.emptyVault")}
               </span>
             </button>
           ) : (
-            <div className="w-full h-28 flex items-center justify-center text-[12px] text-[#9A8A92]">
+            <div className="w-full h-28 flex items-center justify-center text-[12px] text-(--ink-muted)">
               {t("mediaCard.emptyVault")}
             </div>
           ))}
@@ -243,12 +243,12 @@ export function MediaCard({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-[#716770] hover:text-[#272127] hover:bg-[#FEF1F5] inline-flex items-center gap-1 transition-colors"
+            className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
           >
-            <Plus className="w-3 h-3 text-[#C2436B]" strokeWidth={1.9} />
+            <Plus className="w-3 h-3 text-(--accent)" strokeWidth={1.9} />
             <span>{t("mediaCard.browse")}</span>
           </button>
-          <span className="text-[10.5px] text-[#9A8A92]">
+          <span className="@max-[300px]/card:hidden text-[10.5px] text-(--ink-muted)">
             {t("mediaCard.dropZone")}
           </span>
         </div>

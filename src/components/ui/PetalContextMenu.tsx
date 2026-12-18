@@ -202,7 +202,12 @@ export function PetalContextMenu() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismiss();
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+      if (menuRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      dismiss();
     };
 
     const onContextListener = (e: MouseEvent) => {
@@ -359,14 +364,14 @@ export function PetalContextMenu() {
             transformOrigin: "top left",
             zIndex: 9999,
           }}
-          className="min-w-[144px] rounded-[12px] bg-white/96 backdrop-blur-xl border border-[#EBE0E4] shadow-[var(--shadow-popover)] p-1 select-none"
+          className="min-w-[144px] rounded-[12px] petal-popover p-1 select-none"
         >
           {menu.mode === "selection" ? (
             <button
               type="button"
               role="menuitem"
               onClick={runCopy}
-              className="w-full text-left px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium text-[#272127] hover:bg-[#FEF1F5] hover:text-[#A83258] transition-colors"
+              className="w-full text-left px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium text-(--ink-primary) hover:bg-(--accent-soft) hover:text-(--accent-hover) transition-colors"
             >
               {t("contextMenu.copy")}
             </button>
@@ -379,7 +384,7 @@ export function PetalContextMenu() {
                 onClick={runCut}
                 className={`w-full text-left px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors ${
                   canCutOrCopy
-                    ? "text-[#272127] hover:bg-[#FEF1F5] hover:text-[#A83258]"
+                    ? "text-(--ink-primary) hover:bg-(--accent-soft) hover:text-(--accent-hover)"
                     : "text-[#B8A9B0] cursor-default"
                 }`}
               >
@@ -392,7 +397,7 @@ export function PetalContextMenu() {
                 onClick={runCopy}
                 className={`w-full text-left px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors ${
                   canCutOrCopy
-                    ? "text-[#272127] hover:bg-[#FEF1F5] hover:text-[#A83258]"
+                    ? "text-(--ink-primary) hover:bg-(--accent-soft) hover:text-(--accent-hover)"
                     : "text-[#B8A9B0] cursor-default"
                 }`}
               >
@@ -405,7 +410,7 @@ export function PetalContextMenu() {
                 onClick={runPaste}
                 className={`w-full text-left px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors ${
                   canPaste
-                    ? "text-[#272127] hover:bg-[#FEF1F5] hover:text-[#A83258]"
+                    ? "text-(--ink-primary) hover:bg-(--accent-soft) hover:text-(--accent-hover)"
                     : "text-[#B8A9B0] cursor-default"
                 }`}
               >
@@ -419,7 +424,7 @@ export function PetalContextMenu() {
                 onClick={runSelectAll}
                 className={`w-full text-left px-3 py-1.5 rounded-[8px] text-[12.5px] font-medium transition-colors ${
                   canSelectAll
-                    ? "text-[#272127] hover:bg-[#FEF1F5] hover:text-[#A83258]"
+                    ? "text-(--ink-primary) hover:bg-(--accent-soft) hover:text-(--accent-hover)"
                     : "text-[#B8A9B0] cursor-default"
                 }`}
               >

@@ -1,70 +1,46 @@
-import { useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "framer-motion";
+import { useEffect, useState } from "react";
 
-interface SplashOverlayProps {
-  ready: boolean;
-  onRevealStart?: () => void;
-  onComplete?: () => void;
-}
-
-// Guarantees the cold-start splash plays at most once per app launch.
 let coldSplashCompleted = false;
 
-export function SplashOverlay({
-  ready,
-  onRevealStart,
-  onComplete,
-}: SplashOverlayProps) {
-  const prefersReduced = useReducedMotion();
+export function SplashOverlay({ ready }: { ready: boolean }) {
   const [status, setStatus] = useState<"idle" | "playing" | "done">(() =>
     coldSplashCompleted ? "done" : "idle",
   );
-  const onRevealStartRef = useRef(onRevealStart);
-  const onCompleteRef = useRef(onComplete);
-  onRevealStartRef.current = onRevealStart;
-  onCompleteRef.current = onComplete;
+
+  const done = status === "done";
 
   useEffect(() => {
-    if (!ready || coldSplashCompleted) return;
-
-    if (prefersReduced) {
+    if (!ready || done) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const skip = () => {
       coldSplashCompleted = true;
       setStatus("done");
-      onRevealStartRef.current?.();
-      onCompleteRef.current?.();
-      return;
-    }
-
-    // Let React/TipTap/GridLayout initial commit finish completely before starting
-    // GPU-composited CSS keyframes so WebView2 renders at locked 60/120fps.
-    const startTimer = window.setTimeout(() => {
-      setStatus("playing");
-    }, 130);
-
-    const revealTimer = window.setTimeout(() => {
-      onRevealStartRef.current?.();
-    }, 880);
-
-    const doneTimer = window.setTimeout(() => {
-      coldSplashCompleted = true;
-      setStatus("done");
-      onCompleteRef.current?.();
-    }, 1380);
-
-    return () => {
-      window.clearTimeout(startTimer);
-      window.clearTimeout(revealTimer);
-      window.clearTimeout(doneTimer);
     };
-  }, [ready, prefersReduced]);
+    if (motion.matches) return skip();
 
-  if (status === "done") return null;
+    // Give the measured grid and its editors a paint before the compositor starts.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setStatus("playing"));
+    });
+    motion.addEventListener("change", skip);
+    return () => {
+      cancelAnimationFrame(frame);
+      motion.removeEventListener("change", skip);
+    };
+  }, [ready, done]);
+
+  if (done) return null;
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center petal-shell-bg pointer-events-none select-none overflow-hidden ${
+      className={`fixed inset-0 z-50 flex items-center justify-center petal-splash petal-shell-bg pointer-events-none select-none overflow-hidden ${
         status === "playing" ? "petal-splash-playing" : ""
       }`}
+      onAnimationEnd={(event) => {
+        if (event.target !== event.currentTarget) return;
+        coldSplashCompleted = true;
+        setStatus("done");
+      }}
       aria-hidden="true"
     >
       <div className="relative w-44 h-44 flex items-center justify-center">
@@ -81,7 +57,7 @@ export function SplashOverlay({
         {/* Petal 1 (Back Rose Petal) - articulates independently upper-right */}
         <div
           style={{
-            background: "linear-gradient(135deg, #E889A4 0%, #C2436B 100%)",
+            background: "linear-gradient(135deg, #E889A4 0%, #D46080 100%)",
             transform: "translate3d(0, 8px, 0) scale(0.78)",
             opacity: 0.58,
           }}
@@ -113,7 +89,7 @@ export function SplashOverlay({
         >
           <div className="flex gap-1.5 flex-1">
             <div className="petal-splash-tile-tl flex-1 rounded-[6px] bg-[#FCE4EB]" />
-            <div className="petal-splash-tile-tr flex-1 rounded-[6px] bg-[#C2436B]" />
+            <div className="petal-splash-tile-tr flex-1 rounded-[6px] bg-[#E37C98]" />
           </div>
           <div className="petal-splash-tile-bot h-[22px] rounded-[6px] bg-[#F8EBF0]" />
         </div>

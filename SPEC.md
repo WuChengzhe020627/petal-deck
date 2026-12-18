@@ -14,20 +14,21 @@
 ### 2.1 Strict Anti-Clutter Aesthetics
 - **No emojis anywhere in the UI.** Use 1.5px stroke `lucide-react` icons only.
 - **No permanent "Edit" buttons cluttering cards.** Cards stay completely calm and read-only in Default Read mode; editing controls, inline inputs, drag handles, color tint, and delete appear cleanly in **Edit** mode.
-- **No visual seam between Topbar and Left Sidebar.** They form a single continuous diagonal Sakura Porcelain frame (`#FDF4F6 -> #FAECF0 -> #F6E2E8`) wrapping translucent frosted white content islands with `1px` top glass highlight.
+- **No visual seam between Topbar and Left Sidebar.** Use the soft pinks of the app icon in one uninterrupted gradient. White content islands catch a fine highlight at the top edge.
 - **Zero native OS popups/tooltips/selects/right-click menus.** All tooltips, dropdowns, select menus, dialogs, and context menus use custom concentric rounded components (`PetalContextMenu` renders text-only actions on editable fields and text selections, disabling browser context menus on non-interactive chrome); internal dividers never touch outer card borders; scrollbars remain invisible until active scrolling or pointer proximity to the scrollbar edge, with zero directional arrow buttons.
 - **No in-app changelog, tour popups, or wordy empty-state essays.**
 
 ### 2.2 Color Palette
 | Token | Hex / Value | Usage |
 |---|---|---|
-| `--shell-bg` | `linear-gradient(150deg, #FDEFF3 0%, #FBECF0 50%, #F7E3EA 100%)` | Continuous seamless Sakura frame (Left Sidebar + Topbar + outer padding) |
+| `--shell-bg` | `#FFF5F7` | Native and HTML startup background |
+| `--shell-gradient` | `145deg, #FFF5F7, #FCE4EB 60%, #F9DBE4` with a translucent `#F6CBD8` lower-left wash | One continuous frame |
 | `--shell-hover` | `rgba(255, 255, 255, 0.58)` | Sidebar item hover state |
-| `--shell-active` | `#FFFFFF` | Active sidebar pill (with subtle rose shadow `0 2px 8px rgba(180, 90, 115, 0.08)`) |
-| `--island-bg` | `rgba(255, 251, 252, 0.96)` | Frosted Main Canvas island & Right Lumen AI island background |
-| `--island-border` | `rgba(233, 220, 226, 0.92)` | Crisp 1px hairline border around floating islands |
+| `--shell-active` | `#FFFFFF` | Active sidebar pill with `--shadow-active-pill` |
+| `--island-bg` | `rgba(255, 252, 253, 0.91)` | Frosted Main Canvas island & Right Lumen AI island background |
+| `--island-border` | `rgba(255, 255, 255, 0.86)` | Crisp 1px hairline border around floating islands |
 | `--card-bg` | `#FFFFFF` | Default Bento card surface |
-| `--card-border` | `#EBE0E4` | Subtle 1px card border (no heavy nested inner card borders) |
+| `--card-border` | `#EDE3E7` | Subtle 1px card border (no heavy nested inner card borders) |
 | `--card-tint-rose` | `#FFF7F9` | Optional card background tint: Blush |
 | `--card-tint-cream` | `#FFFBF5` | Optional card background tint: Cream |
 | `--card-tint-lilac` | `#F8F6FC` | Optional card background tint: Mist |
@@ -35,17 +36,17 @@
 | `--accent` | `#C2436B` | Primary Deep Rose buttons, active switches, focus rings, highlight borders |
 | `--accent-hover` | `#AD355B` | Hover state for primary controls |
 | `--accent-soft` | `#FEF1F5` | Soft badge fills, search match highlights, selected chips |
-| `--ink-primary` | `#272127` | Headings and primary emphasis (warm plum-charcoal) |
-| `--ink-body` | `#463F45` | Body copy & table values |
-| `--ink-secondary` | `#716770` | Secondary text, metadata, placeholders |
-| `--ink-muted` | `#9A8A92` | Subtle captions, disabled states |
+| `--ink-primary` | `#30242D` | Headings and primary emphasis (warm plum-charcoal) |
+| `--ink-body` | `#4A4048` | Body copy & table values |
+| `--ink-secondary` | `#71636D` | Secondary text, metadata, placeholders |
+| `--ink-muted` | `#897780` | Subtle captions, disabled states |
 | `--danger` | `#D1435B` | Destructive confirmation actions |
 
 ### 2.3 Apple Concentric Corner Geometry
 Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - **Outer App Window**: Native macOS rounded window corners (`~12-20px` OS chrome).
 - **Shell Frame Padding**: `8px` outer gap around floating islands (`8px` gap between Main Canvas island and Right AI island).
-- **Floating Islands (Main Canvas & Right AI Panel)**: `border-radius: 20px`, `1px solid var(--island-border)`, soft shadow `0 4px 20px rgba(145, 70, 92, 0.05)`.
+- **Floating Islands (Main Canvas & Right AI Panel)**: `border-radius: 20px`, `1px solid var(--island-border)`, layered `--shadow-island`. The shell already has a smooth gradient. Use translucent fill on the islands and reserve live blur for small overlays.
 - **Canvas Inner Padding**: `16px–24px`.
 - **Bento Cards**: `border-radius: 14px` (3-layer hierarchy: Shell -> Island -> Card; interior lists/tables use delicate hairline dividers rather than extra card borders).
 - **Inner Controls (inputs, secondary buttons, popovers)**: `border-radius: 9px`–`12px`.
@@ -54,12 +55,12 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 ### 2.4 Window Chrome & Layout Shell
 - **Topbar (`44px` height, integrated seamlessly into Sakura frame, draggable region)**:
   - Left: Space for macOS traffic lights (`76px` left inset on macOS) + Sidebar collapse button (`Cmd+[`).
-  - Right: Subtle Update pill (only shown when update available) + spring-expanding translucent pill Local Find bar (`Search for...`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
-- **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with smooth spring animation)**:
+  - Right: Subtle Update pill (only shown when update available) + spring-expanding translucent pill Local Find bar (`Search for…`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
+- **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with a 260 ms ease-out)**:
   - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents).
   - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
   - Bottom: Inset hairline divider + minimal `Settings` gear button.
-- **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page.
+- **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page. Maintain a 640 px minimum grid width when cards are present. Allow horizontal scrolling inside the canvas at narrower sizes. Keep card positions synchronized with rail resizing.
 - **Right Lumen AI Island (`360px` default, resizable `300px-540px`, collapsible with unified animation)**:
   - Fully enclosed rounded frosted white island matching the main canvas height, featuring the luminous lightbulb mark (`Lumen`).
 - **Desktop Background & Tray Lifecycle**:
@@ -67,8 +68,11 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
   - macOS hides cleanly to Dock / Tray and restores on Dock icon click (`RunEvent::Reopen`).
 
 ### 2.5 Typography & Splash Micro-Animation
-- **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif`; Monospace: `"SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace` with `tabular-nums`.
-- **Splash Animation**: Plays once per cold application launch only (never re-triggered by in-app navigation). Uses hardware-composited pure CSS `@keyframes` (`transform` and `opacity` only, deferred briefly after workspace mount with zero `backdrop-filter` or `box-shadow` repaint contention) so 3 rounded petals articulate along smooth curves into a Bento grid silhouette and dissolve seamlessly (`~1.2s` at 60/120fps) into the live workspace islands.
+- Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer PingFang SC for Chinese on macOS and Microsoft YaHei UI on Windows. Use the system monospace stack with tabular numbers for technical IDs and counters.
+- Bundle Latin variable WOFF2 files and their OFL notices in `public/fonts/`. The files come from the Latin standard normal builds of `@fontsource-variable/source-serif-4` and `@fontsource-variable/inter` 5.3.2. Keep text available offline.
+- Share selection and panel springs from `src/lib/motion.ts`. Slide the page dot with its background. Scale radio dots inside stationary rings. Use the same restrained selection motion for scope, search and future conversation switches. Respect reduced motion in CSS and Motion. Ignore shortcut keys while an input method is composing.
+- Play the three-petal splash once per cold launch. Mount the measured grid and editors underneath it, then fade the overlay with a single 1.2 s CSS timeline. Animate only transform and opacity. Remove the overlay on its own animation end and skip the sequence for reduced motion.
+- The Getting Started gallery contains the original First Bloom and First Phrase illustrations. Only seed empty workspaces. Keep the staff and notes inside the sample artwork.
 
 ---
 
@@ -148,11 +152,12 @@ Data rules:
   - **Permanent Delete with 2-Step Confirmation**: Hovering a history session reveals a trash icon. Clicking opens a clean confirmation dialog (`Delete this conversation permanently? This cannot be undone.`). Confirming executes a hard `DELETE` from `chat_sessions` and `chat_messages` in SQLite.
 
 ### 6.2 Scope Control, Multi-Model Switcher & Lumen Settings
-- Above the chat input: Bouncy spring segmented pill toggle **`Current Page`** | **`Global`**, plus an inline Chat Model selector pill showing the active model's custom display name.
-- **Settings Modal (`Lumen Settings` + compact `System` footer)**:
+- Above the chat input: Spring segmented pill toggle **`Current Page`** | **`Global`**, plus an inline Chat Model selector pill showing the active model's custom display name.
+- **Settings Modal (`Lumen` + compact system footer)**:
   - `OpenRouter API Key` (password-masked input with show/hide toggle)
-  - `Chat Model(s)` (click row to activate with spring pill indicator; hover right-aligned Edit pencil & Trash delete buttons; add multiple OpenRouter models via live `/api/v1/models` search, 2-step delete confirmation)
+  - `Chat Models` (click row to activate with spring pill indicator; hover right-aligned Edit pencil & Trash delete buttons; add multiple OpenRouter models via live `/api/v1/models` search, 2-step delete confirmation)
   - `Embedding Model` (single-select with live OpenRouter `/api/v1/embeddings/models` search + inline re-index warning when changing models)
+  - Both custom pickers expand downward in place. Keep the header, fields and list widths stable across scrollbar modes. Show three complete results, or two in short windows. Keep the open drawer visible. Arrow keys highlight results, Enter selects and Escape dismisses the picker first.
   - Bottom `System` row: `Language` (`English`), `Close Action` (Windows `Ask` / `Minimize` / `Quit`), and collapsible `Local Data Folder` revealing folder path, `Open Folder`, and local config notice.
   - M2/M3 additions: `Test Connection`, `Re-index Knowledge Base`, and Vault `.zip` Export/Import inside the expanded storage drawer.
 
@@ -172,6 +177,6 @@ Data rules:
 ---
 
 ## 7. CI/CD & Auto-Updater
-- **PR / Push CI (`.github/workflows/ci.yml`)**: Matrix build on `macos-latest` and `windows-latest` running frontend lint/typecheck/build + `cargo check` in `src-tauri`.
+- **PR / Push CI (`.github/workflows/ci.yml`)**: Matrix build on `macos-latest` and `windows-latest` running the frontend typecheck and build, then `cargo check` and `cargo test` against `src-tauri/Cargo.toml`.
 - **Release Pipeline (`.github/workflows/release.yml`)**: Triggered on tags `v*`. Uses `tauri-apps/tauri-action` to build macOS universal (or `aarch64` + `x86_64`) `.dmg` and Windows `.exe`/`.msi`, signs updater artifacts using `TAURI_SIGNING_PRIVATE_KEY`, and publishes `latest.json` + binaries to GitHub Releases.
 - **In-App Updater**: Uses `tauri-plugin-updater` checking `https://github.com/WuChengzhe020627/petal-deck/releases/latest/download/latest.json` silently on launch. If an update exists, display a single subtle pill in the topbar (`Update available`). Clicking downloads, installs, and relaunches cleanly without touching `<app_data_dir>`.

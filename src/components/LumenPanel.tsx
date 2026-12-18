@@ -8,7 +8,9 @@ import {
   Plus,
   SlidersHorizontal,
 } from "lucide-react";
+import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
+import { railTransition, popoverMotion, selectionSpring } from "@/lib/motion";
 import type { SavedChatModel } from "@/types/workspace";
 import { LumenMark } from "./LumenMark";
 import { PetalTooltip } from "./ui/PetalTooltip";
@@ -53,19 +55,11 @@ export function LumenPanel({
     latestWidthRef.current = width;
   }, [width]);
 
+  useDismissMenu(modelPickerOpen, modelPickerRef, setModelPickerOpen);
+
   useEffect(() => {
-    if (!modelPickerOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (
-        modelPickerRef.current &&
-        !modelPickerRef.current.contains(e.target as Node)
-      ) {
-        setModelPickerOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [modelPickerOpen]);
+    if (collapsed) setModelPickerOpen(false);
+  }, [collapsed]);
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -94,8 +88,8 @@ export function LumenPanel({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.trim()) return;
+    // Keep the draft intact until chat is available.
     setNotice(true);
-    setDraft("");
   };
 
   return (
@@ -105,13 +99,8 @@ export function LumenPanel({
         width: collapsed ? 0 : width + 8,
         opacity: collapsed ? 0 : 1,
       }}
-      transition={
-        resizing
-          ? { duration: 0 }
-          : prefersReduced
-            ? { duration: 0.08 }
-            : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
-      }
+      transition={resizing || prefersReduced ? { duration: 0 } : railTransition}
+      inert={collapsed}
       className="h-full shrink-0 overflow-hidden flex items-stretch"
       aria-hidden={collapsed}
     >
@@ -135,10 +124,10 @@ export function LumenPanel({
           <div className="h-11 px-3.5 flex items-center justify-between">
             <button
               type="button"
-              className="h-7 px-2.5 rounded-full hover:bg-[#FBF1F3] flex items-center gap-1.5 text-[12.5px] font-medium text-[#2D2226] transition-colors"
+              className="h-7 px-2.5 rounded-full hover:bg-[#FBF1F3] flex items-center gap-1.5 text-[12.5px] font-medium text-(--ink-primary) transition-colors"
             >
               <span>{t("lumen.history")}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#A8959B]" strokeWidth={1.6} />
+              <ChevronDown className="w-3.5 h-3.5 text-(--ink-muted)" strokeWidth={1.6} />
             </button>
 
             <PetalTooltip label={t("lumen.newChat")}>
@@ -146,7 +135,7 @@ export function LumenPanel({
                 type="button"
                 aria-label={t("lumen.newChat")}
                 onClick={() => setNotice(false)}
-                className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-[#7A686E] hover:text-[#2D2226] transition-colors"
+                className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-(--ink-secondary) hover:text-(--ink-primary) transition-colors"
               >
                 <Plus className="w-4 h-4" strokeWidth={1.6} />
               </button>
@@ -158,10 +147,10 @@ export function LumenPanel({
         {/* Center Minimal Shell Body */}
         <div className="flex-1 flex flex-col items-center justify-center px-6 text-center select-none">
           <LumenMark className="w-14 h-14 mb-2.5" />
-          <div className="text-[14px] font-semibold text-[#2D2226] tracking-tight">
+          <div className="font-display text-[23px] font-medium leading-7 text-(--ink-primary)">
             {t("lumen.shellTitle")}
           </div>
-          <p className="mt-1.5 text-[12px] text-[#7A686E] leading-relaxed max-w-[244px]">
+          <p key={notice ? "notice" : activeModel?.id} className="petal-reveal mt-1.5 text-[13px] text-(--ink-secondary) leading-relaxed max-w-[244px] text-balance [overflow-wrap:anywhere]">
             {notice
               ? t("lumen.pendingM3")
               : hasApiKey && activeModel
@@ -171,23 +160,23 @@ export function LumenPanel({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="mt-4 h-7 px-3.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] text-[12px] font-medium text-[#2D2226] border border-[#F0DFE3] flex items-center gap-1.5 transition-colors"
+            className="mt-4 h-7 px-3.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] text-[12px] font-medium text-(--ink-primary) border border-(--card-border) flex items-center gap-1.5 transition-colors"
           >
             <SlidersHorizontal
-              className="w-3 h-3 text-[#C2436B]"
+              className="w-3 h-3 text-(--accent)"
               strokeWidth={1.7}
             />
             <span>{t("lumen.openSettings")}</span>
           </button>
         </div>
 
-        {/* Bottom Inset Divider + Bouncy Segmented Scope + Input Bar */}
+        {/* Bottom Inset Divider + Segmented Scope + Input Bar */}
         <div className="shrink-0">
           <div className="petal-divider mx-4" />
           <div className="p-3 space-y-2.5">
-            {/* Bouncy Spring Segmented Control */}
+            {/* Spring Segmented Control */}
             <div className="flex items-center justify-center">
-              <div className="relative inline-flex items-center p-0.5 rounded-full bg-[#FBF1F3] border border-[#EFE3E6]">
+              <div className="relative isolate inline-flex items-center overflow-hidden p-0.5 rounded-full bg-(--accent-soft) border border-(--card-border)">
                 {(["page", "global"] as const).map((option) => {
                   const active = scope === option;
                   return (
@@ -195,26 +184,19 @@ export function LumenPanel({
                       key={option}
                       type="button"
                       onClick={() => setScope(option)}
-                      className={`relative z-10 px-3 py-1 rounded-full text-[11.5px] font-medium transition-colors duration-150 ${
+                      aria-pressed={active}
+                      className={`relative px-4 py-1 rounded-full text-[12px] font-medium transition-colors duration-150 ${
                         active
-                          ? "text-[#2D2226]"
-                          : "text-[#7A686E] hover:text-[#2D2226]"
+                          ? "text-(--ink-primary)"
+                          : "text-(--ink-secondary) hover:text-(--ink-primary)"
                       }`}
                     >
                       {active && (
                         <motion.span
                           layoutId="lumen-scope-pill"
-                          transition={
-                            prefersReduced
-                              ? { duration: 0.08 }
-                              : {
-                                  type: "spring",
-                                  stiffness: 460,
-                                  damping: 27,
-                                  mass: 0.72,
-                                }
-                          }
-                          className="absolute inset-0 rounded-full bg-white shadow-[0_1px_5px_rgba(180,90,115,0.12)]"
+                          transition={prefersReduced ? { duration: 0 } : selectionSpring}
+                          style={{ borderRadius: 999 }}
+                          className="absolute inset-0 pointer-events-none bg-white shadow-(--shadow-active-pill)"
                         />
                       )}
                       <span className="relative z-10">
@@ -231,23 +213,21 @@ export function LumenPanel({
             {/* Unified Input Composer */}
             <form
               onSubmit={handleSubmit}
-              className="rounded-[12px] border border-[#EFE3E6] focus-within:border-[#D96B88] bg-white/85 p-2.5 transition-colors"
+              className="petal-field rounded-[15px] p-2.5"
             >
               <textarea
                 rows={2}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    if (draft.trim()) {
-                      setNotice(true);
-                      setDraft("");
-                    }
+                    e.currentTarget.form?.requestSubmit();
                   }
                 }}
                 placeholder={t("lumen.inputPlaceholder")}
-                className="w-full resize-none bg-transparent text-[12.5px] text-[#2D2226] placeholder:text-[#A8959B] outline-none leading-relaxed"
+                className="petal-scroll w-full resize-none bg-transparent text-[13px] text-(--ink-primary) placeholder:text-(--ink-muted) outline-none leading-relaxed"
               />
 
               <div className="flex items-center justify-between pt-1.5 gap-2">
@@ -256,14 +236,15 @@ export function LumenPanel({
                   <PetalTooltip label={t("lumen.switchModel")} side="top">
                     <button
                       type="button"
+                      aria-expanded={modelPickerOpen}
                       onClick={() => setModelPickerOpen((prev) => !prev)}
-                      className="h-6 px-2.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-[#7A686E] hover:text-[#2D2226] transition-colors max-w-[190px]"
+                      className="h-6 px-2.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) transition-colors max-w-[190px]"
                     >
-                      <span className="truncate">
+                      <span key={activeModel?.id} className="petal-reveal truncate">
                         {activeModel?.displayName ?? t("lumen.noModels")}
                       </span>
                       <ChevronDown
-                        className="w-3 h-3 text-[#A8959B] shrink-0"
+                        className="w-3 h-3 text-(--ink-muted) shrink-0"
                         strokeWidth={1.7}
                       />
                     </button>
@@ -272,24 +253,9 @@ export function LumenPanel({
                   <AnimatePresence>
                     {modelPickerOpen && (
                       <motion.div
-                        initial={
-                          prefersReduced
-                            ? { opacity: 0 }
-                            : { opacity: 0, scale: 0.94, y: 6 }
-                        }
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={
-                          prefersReduced
-                            ? { opacity: 0 }
-                            : { opacity: 0, scale: 0.95, y: 4 }
-                        }
-                        transition={{
-                          type: "spring",
-                          stiffness: 450,
-                          damping: 32,
-                        }}
+                        {...popoverMotion(prefersReduced, 3)}
                         style={{ transformOrigin: "bottom left" }}
-                        className="absolute left-0 bottom-8 w-64 rounded-[12px] bg-white/96 backdrop-blur-xl border border-[#F0DFE3] shadow-[var(--shadow-popover)] p-1.5 z-40"
+                        className="absolute left-0 bottom-8 w-64 rounded-[14px] petal-popover p-1.5 z-40"
                       >
                         <div className="max-h-48 petal-scroll space-y-0.5">
                           {chatModels.map((model) => {
@@ -304,15 +270,15 @@ export function LumenPanel({
                                 }}
                                 className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left transition-colors ${
                                   selected
-                                    ? "bg-[#FCE8EE]/75 text-[#2D2226]"
-                                    : "hover:bg-[#FBF1F3] text-[#2D2226]"
+                                    ? "bg-[#FCE8EE]/75 text-(--ink-primary)"
+                                    : "hover:bg-[#FBF1F3] text-(--ink-primary)"
                                 }`}
                               >
                                 <div className="min-w-0">
                                   <div className="text-[12px] font-medium truncate">
                                     {model.displayName}
                                   </div>
-                                  <div className="font-mono-petal text-[10.5px] text-[#7A686E] truncate">
+                                  <div className="font-mono-petal text-[10.5px] text-(--ink-secondary) truncate">
                                     {model.modelId}
                                   </div>
                                 </div>
@@ -337,7 +303,7 @@ export function LumenPanel({
                       type="button"
                       aria-label={t("lumen.attach")}
                       onClick={() => setNotice(true)}
-                      className="w-6 h-6 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-[#7A686E] hover:text-[#2D2226] transition-colors"
+                      className="w-6 h-6 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-(--ink-secondary) hover:text-(--ink-primary) transition-colors"
                     >
                       <Paperclip className="w-3.5 h-3.5" strokeWidth={1.6} />
                     </button>
@@ -347,7 +313,7 @@ export function LumenPanel({
                       type="submit"
                       aria-label={t("lumen.send")}
                       disabled={!draft.trim()}
-                      className="w-6 h-6 rounded-full bg-[#C2436B] hover:bg-[#AD355B] disabled:opacity-35 text-white flex items-center justify-center transition-colors"
+                      className="w-6 h-6 rounded-full bg-(--accent) hover:bg-(--accent-hover) disabled:opacity-35 text-white flex items-center justify-center transition-colors"
                     >
                       <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
                     </button>

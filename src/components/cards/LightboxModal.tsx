@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { panelSpring } from "@/lib/motion";
 import { useI18n } from "@/i18n";
 import { resolveMediaSrc } from "@/lib/storage";
 import type { MediaItem } from "@/types/workspace";
@@ -48,7 +49,7 @@ export function LightboxModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D2226]/52 backdrop-blur-[5px] p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-(--ink-primary)/52 backdrop-blur-[5px] p-6"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -57,17 +58,17 @@ export function LightboxModal({
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 4 }}
-            transition={{ type: "spring", stiffness: 420, damping: 32 }}
-            className="relative max-w-4xl w-full rounded-[18px] bg-white/96 backdrop-blur-xl border border-[#F0DFE3] shadow-[0_28px_70px_rgba(35,15,22,0.35)] overflow-hidden"
+            transition={panelSpring}
+            className="relative max-w-4xl w-full rounded-[18px] bg-white/96 backdrop-blur-xl border border-(--card-border) shadow-[0_28px_70px_rgba(35,15,22,0.35)] overflow-hidden"
           >
             <div className="h-11 px-4 flex items-center justify-between bg-[#FFFDFD]">
-              <span className="text-[13px] font-medium text-[#2D2226] truncate pr-4">
+              <span className="text-[13px] font-medium text-(--ink-primary) truncate pr-4">
                 {active.name}
               </span>
               <div className="flex items-center gap-1.5">
                 {items.length > 1 && (
                   <>
-                    <span className="text-[11.5px] font-mono-petal text-[#7A686E] mr-1">
+                    <span className="text-[11.5px] font-mono-petal text-(--ink-secondary) mr-1">
                       {activeIndex + 1} / {items.length}
                     </span>
                     <PetalTooltip label={t("mediaCard.previewPrev")}>
@@ -79,7 +80,7 @@ export function LightboxModal({
                             (activeIndex - 1 + items.length) % items.length,
                           )
                         }
-                        className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-[#7A686E] hover:text-[#2D2226]"
+                        className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-(--ink-secondary) hover:text-(--ink-primary)"
                       >
                         <ChevronLeft className="w-4 h-4" strokeWidth={1.7} />
                       </button>
@@ -91,7 +92,7 @@ export function LightboxModal({
                         onClick={() =>
                           onNavigate((activeIndex + 1) % items.length)
                         }
-                        className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-[#7A686E] hover:text-[#2D2226]"
+                        className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-(--ink-secondary) hover:text-(--ink-primary)"
                       >
                         <ChevronRight className="w-4 h-4" strokeWidth={1.7} />
                       </button>
@@ -103,7 +104,7 @@ export function LightboxModal({
                     type="button"
                     aria-label={t("mediaCard.closePreview")}
                     onClick={onClose}
-                    className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-[#7A686E] hover:text-[#2D2226]"
+                    className="w-7 h-7 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-(--ink-secondary) hover:text-(--ink-primary)"
                   >
                     <X className="w-4 h-4" strokeWidth={1.7} />
                   </button>
@@ -116,9 +117,10 @@ export function LightboxModal({
             <div className="bg-[#FAF3F5] flex items-center justify-center p-5 max-h-[76vh]">
               {src ? (
                 <img
+                  key={active.id}
                   src={src}
                   alt={active.name}
-                  className="max-h-[68vh] max-w-full object-contain rounded-[10px] shadow-sm"
+                  className="petal-reveal max-h-[68vh] max-w-full object-contain rounded-[10px] shadow-sm"
                 />
               ) : null}
             </div>

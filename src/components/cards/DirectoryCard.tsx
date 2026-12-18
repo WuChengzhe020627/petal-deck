@@ -58,7 +58,7 @@ export function DirectoryCard({
   };
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="h-full flex flex-col @container">
       {/* Borderless De-boxified Structured Rows separated by Hairline Dividers */}
       <div className="flex-1 petal-scroll pr-0.5 divide-y divide-[#EFE6E9]">
         {data.entries.map((entry) => {
@@ -66,9 +66,9 @@ export function DirectoryCard({
           return (
             <div
               key={entry.id}
-              className="group/dir py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-4"
+              className="group/dir py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 @max-[280px]:flex-col @max-[280px]:items-stretch @max-[280px]:gap-1"
             >
-              <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="min-w-0 flex-1 space-y-0.5 [overflow-wrap:anywhere]">
                 {editMode ? (
                   <>
                     <input
@@ -78,7 +78,7 @@ export function DirectoryCard({
                         updateEntry(entry.id, { primary: e.target.value })
                       }
                       placeholder={t("directoryCard.primaryPlaceholder")}
-                      className="w-full bg-transparent text-[13.5px] font-medium text-[#272127] placeholder:text-[#C5B4B9] outline-none"
+                      className="w-full bg-transparent text-[13.5px] font-medium text-(--ink-primary) placeholder:text-[#C5B4B9] outline-none"
                     />
                     <input
                       type="text"
@@ -87,16 +87,16 @@ export function DirectoryCard({
                         updateEntry(entry.id, { secondary: e.target.value })
                       }
                       placeholder={t("directoryCard.secondaryPlaceholder")}
-                      className="w-full bg-transparent text-[12px] text-[#716770] placeholder:text-[#D0C1C5] outline-none"
+                      className="w-full bg-transparent text-[12px] text-(--ink-secondary) placeholder:text-[#D0C1C5] outline-none"
                     />
                   </>
                 ) : (
                   <>
-                    <div className="text-[13.5px] font-medium text-[#272127] select-text">
+                    <div className="text-[13.5px] font-medium text-(--ink-primary) select-text">
                       {entry.primary}
                     </div>
                     {entry.secondary && (
-                      <div className="text-[12px] text-[#716770] select-text">
+                      <div className="text-[12px] text-(--ink-secondary) select-text">
                         {entry.secondary}
                       </div>
                     )}
@@ -104,7 +104,7 @@ export function DirectoryCard({
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 max-w-[50%] @max-[280px]:max-w-none @max-[280px]:justify-end">
                 {editMode ? (
                   <input
                     type="text"
@@ -113,10 +113,10 @@ export function DirectoryCard({
                       updateEntry(entry.id, { tag: e.target.value })
                     }
                     placeholder={t("directoryCard.tagPlaceholder")}
-                    className="w-28 text-right bg-[#FEF1F5]/75 rounded-[7px] px-2 py-0.5 font-mono-petal text-[11.5px] font-medium text-[#463F45] placeholder:text-[#C5B4B9] outline-none focus:ring-1 focus:ring-[#C2436B]"
+                    className="min-w-0 w-28 text-right @max-[280px]:mr-auto @max-[280px]:text-left bg-(--accent-soft)/75 rounded-[7px] px-2 py-0.5 font-mono-petal text-[11.5px] font-medium text-(--ink-body) placeholder:text-[#C5B4B9] outline-none focus:ring-1 focus:ring-(--accent)"
                   />
                 ) : entry.tag ? (
-                  <span className="font-mono-petal text-[12px] text-[#463F45] select-text">
+                  <span className="font-mono-petal text-[12px] text-(--ink-body) select-text [overflow-wrap:anywhere] @max-[280px]:mr-auto">
                     {entry.tag}
                   </span>
                 ) : null}
@@ -131,7 +131,7 @@ export function DirectoryCard({
                   <button
                     type="button"
                     onClick={() => void handleCopy(entry)}
-                    className="opacity-0 group-hover/dir:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-[#9A8A92] hover:bg-[#FEF1F5] hover:text-[#C2436B] transition-opacity"
+                    className="opacity-0 group-hover/dir:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-(--ink-muted) hover:bg-(--accent-soft) hover:text-(--accent) transition-opacity"
                   >
                     {isCopied ? (
                       <Check
@@ -149,7 +149,7 @@ export function DirectoryCard({
                     <button
                       type="button"
                       onClick={() => removeEntry(entry.id)}
-                      className="opacity-0 group-hover/dir:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-[#9A8A92] hover:bg-[#FFF0F3] hover:text-[#D1435B] transition-opacity"
+                      className="opacity-0 group-hover/dir:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-(--ink-muted) hover:bg-[#FFF0F3] hover:text-(--danger) transition-opacity"
                     >
                       <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                     </button>
@@ -166,9 +166,9 @@ export function DirectoryCard({
           <button
             type="button"
             onClick={addEntry}
-            className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-[#716770] hover:text-[#272127] hover:bg-[#FEF1F5] inline-flex items-center gap-1 transition-colors"
+            className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
           >
-            <Plus className="w-3 h-3 text-[#C2436B]" strokeWidth={1.9} />
+            <Plus className="w-3 h-3 text-(--accent)" strokeWidth={1.9} />
             <span>{t("directoryCard.addItem")}</span>
           </button>
         </div>
