@@ -278,7 +278,7 @@ export function LumenPanel({
                                   <div className="text-[12px] font-medium truncate">
                                     {model.displayName}
                                   </div>
-                                  <div className="font-mono-petal text-[10.5px] text-(--ink-secondary) truncate">
+                                  <div className="petal-model-id truncate">
                                     {model.modelId}
                                   </div>
                                 </div>

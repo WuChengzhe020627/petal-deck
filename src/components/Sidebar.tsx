@@ -641,7 +641,7 @@ export function Sidebar({
             <motion.nav
               layoutScroll
               aria-label={t("sidebar.pages")}
-              className="relative isolate flex-1 petal-scroll space-y-0.5 pr-0.5 py-1"
+              className="relative isolate flex flex-col flex-1 petal-scroll [&>div]:shrink-0 [&>div+div]:mt-0.5 pr-0.5 py-1"
             >
               {pages.map((page) => {
                 const isActive = page.id === activePageId;
@@ -802,6 +802,7 @@ export function Sidebar({
                   </div>
                 );
               })}
+              <span aria-hidden="true" className="petal-staff-space" />
             </motion.nav>
           </LayoutGroup>
         </div>

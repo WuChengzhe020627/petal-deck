@@ -2,15 +2,15 @@
 
 ## 0. Hard Overrides (NON-NEGOTIABLE)
 1. **DO NOT invoke, load, or follow any external/global design skills** (especially `clean-design-system` or any Anthropic warm-canvas/parchment styling). All visual decisions MUST strictly follow the Sakura Porcelain Pink + Apple Concentric Floating Islands specification in `SPEC.md`.
-2. **English-only UI**: Every user-facing string MUST be in crisp, minimal English and stored in `src/i18n/en.ts` via a lightweight `t()` helper (no hardcoded strings in JSX) so future localization requires only adding a dictionary file.
+2. **UI language**. Keep M1 copy concise and in English. The disabled Simplified Chinese language option may use its native name. Store all labels in `src/i18n/en.ts` and use `t()` in JSX.
 3. **Zero AI-Slop Policy**:
    - **ZERO emojis** anywhere in the UI, icons, placeholders, or default sample data. Use thin-stroke `lucide-react` icons exclusively.
    - **NO in-app changelog / "What's New" modal / release notes viewer**.
    - **NO verbose helper paragraphs, onboarding walls of text, or patronizing tips**. Keep labels ultra-short (Apple / Linear craft).
 4. **Platform Priority**: Prioritize macOS polish (native overlay titlebar, traffic light spacing, `Cmd` shortcuts, Dock reopen), while guaranteeing full Windows compatibility (system tray minimize/quit choice) and green CI builds on both `macos-latest` and `windows-latest`.
-5. **Communication Language**: Always communicate, explain progress, and present milestone review summaries to the user in **Simplified Chinese** (while keeping the application UI strictly in English).
+5. **Communication Language**. Always communicate, explain progress, and present milestone review summaries to the user in **Simplified Chinese**. Keep project documentation in English.
 6. **Zero Native OS Popups / Concentric Rounded UI Everywhere**: NEVER use native HTML `title="..."` tooltips, native `<select>`, native `<datalist>` dropdowns, or native browser right-click context menus. Every tooltip, dropdown, select menu, popover, context menu, and dialog MUST be custom-crafted with Apple concentric rounded corners (`8px`/`12px`/`18px`), Sakura Porcelain palette tokens, inset non-touching dividers, and fluid spring transitions. Custom context menus stay clean and text-only for editable controls (`Cut`, `Copy`, `Paste`, `Select All` with disabled muted `Paste` on empty clipboard) and text selection (`Copy`); right-click is cleanly suppressed on non-interactive chrome (such as sidebar/topbar).
-7. **Preserve the M1 layout**. Keep the current arrangement of the toolbar, sidebar, grid, Lumen and Settings. Confirm substantial layout changes with the owner first. Follow SPEC §2.5 for local fonts, motion and reduced motion. Keep musical artwork confined to sample content.
+7. **Preserve the M1 layout**. Keep the current arrangement of the toolbar, sidebar, grid, Lumen and Settings. Confirm substantial layout changes with the owner first. Follow SPEC §2.5 for local fonts, motion and reduced motion. The sidebar staff can occupy only unused space below Pages. Keep the artwork free of song excerpts.
 8. **Cross-platform checks**. Keep Vite and the Tauri development URL on `127.0.0.1`. Keep the WebKit scrollbar pseudo-elements and edge detection. Setting `scrollbar-width: thin` can restore arrow buttons on Windows. Check both Settings pickers for stable width in short windows and in WebKit.
 
 ## 1. Engineering Autonomy & Git Workflow

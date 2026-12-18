@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { panelSpring, selectionSpring } from "@/lib/motion";
+import { embeddingModelName } from "@/lib/openrouter";
 import { isTauriRuntime, type HostPlatform } from "@/lib/platform";
 import { openDataFolder } from "@/lib/storage";
 import type {
@@ -202,11 +203,11 @@ export function SettingsModal({
     setPendingEmbedding(option.id === config.embeddingModel ? null : option);
   };
 
-  const confirmEmbeddingSwitch = () => {
-    if (!pendingEmbedding) return;
+  const saveEmbedding = (id: string, name: string) => {
     onUpdateConfig({
       ...config,
-      embeddingModel: pendingEmbedding.id,
+      embeddingModel: id,
+      embeddingModelNames: { ...config.embeddingModelNames, [id]: name },
     });
     setPendingEmbedding(null);
   };
@@ -314,7 +315,7 @@ export function SettingsModal({
                         })
                       }
                       placeholder={t("settings.apiKeyPlaceholder")}
-                      className="flex-1 min-w-0 bg-transparent text-[12px] font-mono-petal text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
+                      className="flex-1 min-w-0 bg-transparent text-[13px] text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
                     />
                     <PetalTooltip
                       label={
@@ -479,7 +480,7 @@ export function SettingsModal({
                                       {model.displayName}
                                     </div>
                                   )}
-                                  <div className="font-mono-petal text-[11px] leading-4 text-(--ink-secondary) truncate">
+                                  <div className="petal-model-id truncate">
                                     {model.modelId}
                                   </div>
                                 </div>
@@ -611,7 +612,17 @@ export function SettingsModal({
                       setPicker(next ? "embedding" : null);
                     }}
                     apiKey={config.openrouterApiKey}
-                    triggerLabel={pendingEmbedding?.id ?? config.embeddingModel}
+                    triggerLabel={
+                      pendingEmbedding?.name ??
+                      config.embeddingModelNames[config.embeddingModel] ??
+                      embeddingModelName(config.embeddingModel)
+                    }
+                    savedNames={config.embeddingModelNames}
+                    onRename={
+                      pendingEmbedding
+                        ? undefined
+                        : (name) => saveEmbedding(config.embeddingModel, name)
+                    }
                     selectedId={config.embeddingModel}
                     onSelect={handleSelectEmbedding}
                   />
@@ -619,6 +630,7 @@ export function SettingsModal({
                   <AnimatePresence initial={false}>
                     {pendingEmbedding && (
                       <motion.div
+                        ref={revealOnExpand}
                         initial={{ opacity: 0, height: 0 }}
                         animate={{ opacity: 1, height: "auto" }}
                         exit={{ opacity: 0, height: 0 }}
@@ -656,7 +668,12 @@ export function SettingsModal({
                             </button>
                             <button
                               type="button"
-                              onClick={confirmEmbeddingSwitch}
+                              onClick={() =>
+                                saveEmbedding(
+                                  pendingEmbedding.id,
+                                  pendingEmbedding.name,
+                                )
+                              }
                               className="px-2.5 py-1 rounded-[7px] text-[11px] font-medium bg-(--accent) text-white hover:bg-(--accent-hover)"
                             >
                               {t("settings.confirmSwitch")}
@@ -673,20 +690,43 @@ export function SettingsModal({
 
               {/* Bottom Compact System Row (Zero space-y gap above collapsible drawer so exit never double-jumps) */}
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   {/* Language */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <span className="text-[12px] text-(--ink-secondary)">
                       {t("settings.languageLabel")}
                     </span>
-                    <span className="h-7 px-2.5 rounded-full bg-(--card-tint-rose) text-[12px] font-medium text-(--ink-primary) inline-flex items-center">
-                      {t("settings.languageEnglish")}
-                    </span>
+                    <div
+                      role="group"
+                      aria-label={t("settings.languageLabel")}
+                      className="inline-flex items-center p-0.5 rounded-full bg-(--accent-soft) border border-(--accent)/8 text-[11.5px] font-medium"
+                    >
+                      <span
+                        aria-current="true"
+                        lang="en"
+                        className="inline-flex items-center h-[22px] px-2 rounded-full bg-white shadow-(--shadow-active-pill)"
+                      >
+                        {t("settings.languageEnglish")}
+                      </span>
+                      <PetalTooltip
+                        label={t("settings.languageComingSoon")}
+                        side="top"
+                      >
+                        <button
+                          disabled
+                          type="button"
+                          lang="zh-CN"
+                          className="pointer-events-none px-2 h-[22px] text-(--ink-muted)"
+                        >
+                          {t("settings.languageChinese")}
+                        </button>
+                      </PetalTooltip>
+                    </div>
                   </div>
 
                   {/* Windows Close Action */}
                   {hostPlatform !== "macos" && (
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <span className="text-[12px] text-(--ink-secondary)">
                         {t("settings.closeActionLabel")}
                       </span>
@@ -711,7 +751,7 @@ export function SettingsModal({
                                     closeBehavior: mode,
                                   })
                                 }
-                                className={`relative px-2.5 h-[22px] rounded-full text-[11.5px] font-medium transition-colors ${
+                                className={`relative px-2 h-[22px] rounded-full text-[11.5px] font-medium transition-colors ${
                                   active
                                     ? "text-(--ink-primary)"
                                     : "text-(--ink-secondary)"
@@ -745,7 +785,7 @@ export function SettingsModal({
                     type="button"
                     aria-expanded={folderExpanded}
                     onClick={() => setFolderExpanded((prev) => !prev)}
-                    className="h-7 px-2.5 rounded-full bg-(--card-bg) hover:bg-(--accent-soft) border border-(--card-border) text-[12px] font-medium text-(--ink-primary) inline-flex items-center gap-1.5 transition-colors"
+                    className="h-7 px-2 rounded-full bg-(--card-bg) hover:bg-(--accent-soft) border border-(--card-border) text-[11.5px] font-medium text-(--ink-primary) inline-flex items-center gap-1.5 transition-colors"
                   >
                     <FolderOpen
                       className="w-3.5 h-3.5 text-(--accent)"

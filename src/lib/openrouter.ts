@@ -18,6 +18,16 @@ export const CURATED_EMBEDDING_MODELS: OpenRouterModelOption[] = [
   { id: "cohere/embed-english-v3.0", name: "Cohere: Embed English v3" },
 ];
 
+// Older configs and custom IDs may have no catalog name available offline.
+export function embeddingModelName(id: string): string {
+  return (
+    CURATED_EMBEDDING_MODELS.find((model) => model.id === id)?.name ??
+    (id.split("/").pop() || id)
+      .replace(/[-_]+/g, " ")
+      .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+  );
+}
+
 interface RawOpenRouterResponse {
   data?: Array<{
     id?: string;
@@ -61,5 +71,10 @@ export async function fetchOpenRouterChatModels(
 export async function fetchOpenRouterEmbeddingModels(
   apiKey?: string,
 ): Promise<OpenRouterModelOption[]> {
-  return fetchModelEndpoint("https://openrouter.ai/api/v1/embeddings/models", apiKey);
+  const models = await fetchModelEndpoint("https://openrouter.ai/api/v1/embeddings/models", apiKey);
+  return models.map((model) =>
+    model.name && model.name !== model.id
+      ? model
+      : { ...model, name: embeddingModelName(model.id) },
+  );
 }

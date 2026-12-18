@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
+import { sampleArtwork } from "@/data/seed";
 import { detectHostPlatform, isTauriRuntime } from "./platform";
 import type {
   AppConfig,
@@ -39,6 +40,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   chatModels: DEFAULT_CHAT_MODELS,
   activeChatModelId: "preset-gemini-flash",
   embeddingModel: "openai/text-embedding-3-small",
+  embeddingModelNames: {},
   locale: "en",
   sidebarWidth: 236,
   aiPanelWidth: 360,
@@ -366,6 +368,19 @@ export async function quitApp(): Promise<void> {
 }
 
 export function resolveMediaSrc(item: MediaItem): string {
+  // Refresh built-in illustration previews without rewriting saved cards.
+  if (
+    !item.absPath &&
+    item.previewUrl?.startsWith("data:image/svg+xml;charset=utf-8,")
+  ) {
+    const sample = sampleArtwork.find(
+      (image) =>
+        image.id === item.id &&
+        image.name === item.name &&
+        image.mimeType === item.mimeType,
+    );
+    if (sample) return sample.previewUrl;
+  }
   if (item.previewUrl) return item.previewUrl;
   if (isTauriRuntime() && item.absPath) {
     return convertFileSrc(item.absPath);

@@ -2,6 +2,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -98,6 +99,8 @@ pub struct AppConfig {
     pub active_chat_model_id: String,
     #[serde(default = "default_embedding_model")]
     pub embedding_model: String,
+    #[serde(default)]
+    pub embedding_model_names: BTreeMap<String, String>,
     #[serde(default = "default_locale")]
     pub locale: String,
     #[serde(default = "default_sidebar_width")]
@@ -179,6 +182,7 @@ impl Default for AppConfig {
             chat_models: default_chat_models(),
             active_chat_model_id: default_active_chat_model_id(),
             embedding_model: default_embedding_model(),
+            embedding_model_names: BTreeMap::new(),
             locale: default_locale(),
             sidebar_width: default_sidebar_width(),
             ai_panel_width: default_ai_panel_width(),
@@ -1035,6 +1039,32 @@ mod tests {
         assert_eq!(cfg.openrouter_api_key, "sk-test");
         assert_eq!(cfg.chat_models.len(), 3);
         assert_eq!(cfg.active_chat_model_id, "preset-gemini-flash");
+        assert!(cfg.embedding_model_names.is_empty());
         assert!(!cfg.close_behavior.is_empty());
+    }
+
+    #[test]
+    fn embedding_model_names_round_trip_by_id() {
+        let (state, dir) = temp_state();
+        let names = serde_json::json!({
+            "openai/text-embedding-3-small": "Notes",
+            "example/remote-model": "Research",
+        });
+        let config: AppConfig = serde_json::from_value(serde_json::json!({
+            "embeddingModel": "example/remote-model",
+            "embeddingModelNames": names,
+        }))
+        .expect("parse settings payload");
+        state.save_config(&config).expect("save config");
+
+        let saved = state.load_workspace().expect("reload workspace").config;
+        assert_eq!(saved.embedding_model, "example/remote-model");
+        assert_eq!(
+            serde_json::to_value(saved).unwrap()["embeddingModelNames"],
+            names
+        );
+
+        drop(state);
+        let _ = fs::remove_dir_all(dir);
     }
 }

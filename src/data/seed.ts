@@ -15,16 +15,20 @@ import { en } from "@/i18n/en";
 import firstBloom from "./first-bloom.svg?raw";
 import firstPhrase from "./first-phrase.svg?raw";
 
-function sampleImage(id: string, name: string, svg: string, createdAt: number) {
+function sampleImage(id: string, name: string, svg: string) {
   return {
     id,
     name,
     mimeType: "image/svg+xml",
     sizeBytes: new TextEncoder().encode(svg).length,
     previewUrl: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg),
-    createdAt,
   };
 }
+
+export const sampleArtwork = [
+  sampleImage("media-sample-1", en.sample.bloom, firstBloom),
+  sampleImage("media-sample-2", en.sample.phrase, firstPhrase),
+];
 
 export function createSampleWorkspaceSeed(): {
   spaces: SpaceRecord[];
@@ -215,8 +219,7 @@ export function createSampleWorkspaceSeed(): {
       tint: "white",
       data: {
         items: [
-          sampleImage("media-sample-1", en.sample.bloom, firstBloom, now),
-          sampleImage("media-sample-2", en.sample.phrase, firstPhrase, now),
+          ...sampleArtwork.map((image) => ({ ...image, createdAt: now })),
           {
             id: "media-sample-3",
             name: "architecture-notes.md",

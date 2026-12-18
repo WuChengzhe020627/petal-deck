@@ -148,6 +148,7 @@ export interface AppConfig {
   chatModels: SavedChatModel[];
   activeChatModelId: string;
   embeddingModel: string;
+  embeddingModelNames: Record<string, string>;
   locale: string;
   sidebarWidth: number;
   aiPanelWidth: number;

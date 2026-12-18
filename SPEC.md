@@ -5,7 +5,7 @@
 - **Bundle Identifier**: `com.petaldeck.app`
 - **Repository**: `https://github.com/WuChengzhe020627/petal-deck`
 - **Concept**: A local-first, modular Bento-canvas personal knowledge workspace with an integrated AI copilot. Built for extreme visual elegance, zero clutter, and high extensibility across arbitrary knowledge domains.
-- **UI Language**: English (`en`). All strings live in `src/i18n/en.ts`. Reserve `locale: "en"` in `config.json` and a minimal `useI18n()` hook so Chinese (`zh-CN`) can be added later via a single dictionary swap.
+- **UI language**. English (`en`) is the active locale. Keep copy in `src/i18n/en.ts` and use `useI18n()`. Reserve a disabled option with the native name of Simplified Chinese (`zh-CN`) until the dictionary and switching behavior are ready.
 
 ---
 
@@ -59,6 +59,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with a 260 ms ease-out)**:
   - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents).
   - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
+  - Show the decorative staff and petals above Settings in every workspace when at least 100 px remain below the list. It must never receive input, cover a page or increase scroll height.
   - Bottom: Inset hairline divider + minimal `Settings` gear button.
 - **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page. Maintain a 640 px minimum grid width when cards are present. Allow horizontal scrolling inside the canvas at narrower sizes. Keep card positions synchronized with rail resizing.
 - **Right Lumen AI Island (`360px` default, resizable `300px-540px`, collapsible with unified animation)**:
@@ -68,11 +69,11 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
   - macOS hides cleanly to Dock / Tray and restores on Dock icon click (`RunEvent::Reopen`).
 
 ### 2.5 Typography & Splash Micro-Animation
-- Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer PingFang SC for Chinese on macOS and Microsoft YaHei UI on Windows. Use the system monospace stack with tabular numbers for technical IDs and counters.
+- Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer PingFang SC for Chinese on macOS and Microsoft YaHei UI on Windows. Use the same sans serif face at 11.5 px and regular weight for secondary model IDs in Settings and Lumen. Reserve monospace for paths, shortcuts and technical counters.
 - Bundle Latin variable WOFF2 files and their OFL notices in `public/fonts/`. The files come from the Latin standard normal builds of `@fontsource-variable/source-serif-4` and `@fontsource-variable/inter` 5.3.2. Keep text available offline.
 - Share selection and panel springs from `src/lib/motion.ts`. Slide the page dot with its background. Scale radio dots inside stationary rings. Use the same restrained selection motion for scope, search and future conversation switches. Respect reduced motion in CSS and Motion. Ignore shortcut keys while an input method is composing.
 - Play the three-petal splash once per cold launch. Mount the measured grid and editors underneath it, then fade the overlay with a single 1.2 s CSS timeline. Animate only transform and opacity. Remove the overlay on its own animation end and skip the sequence for reduced motion.
-- The Getting Started gallery contains the original First Bloom and First Phrase illustrations. Only seed empty workspaces. Keep the staff and notes inside the sample artwork.
+- The Getting Started gallery contains First Bloom and First Phrase. Only seed empty workspaces. Resolve the bundled illustration previews without overwriting existing cards or files. Keep the staff decorative and free of song excerpts.
 
 ---
 
@@ -95,7 +96,7 @@ Resolve root directory strictly via Tauri `app.path().app_data_dir()`:
 Directory layout inside `<app_data_dir>/`:
 - `petal.db` — SQLite database storing spaces, pages, cards, FTS5 chunks, embeddings, and chat sessions/messages.
 - `files/` — Local vault for uploaded PDFs, images, and Office files (UUID filenames with original metadata in DB).
-- `config.json` — User settings (`openrouterApiKey`, `llmModel`, `embeddingModel`, `locale`, sidebar/AI panel widths).
+- `config.json` — User settings (`openrouterApiKey`, `llmModel`, `embeddingModel`, `embeddingModelNames`, `locale`, sidebar/AI panel widths).
 
 Data rules:
 - **Security**: `openrouterApiKey` is stored only in local `config.json`, never logged, never committed to Git.
@@ -156,9 +157,9 @@ Data rules:
 - **Settings Modal (`Lumen` + compact system footer)**:
   - `OpenRouter API Key` (password-masked input with show/hide toggle)
   - `Chat Models` (click row to activate with spring pill indicator; hover right-aligned Edit pencil & Trash delete buttons; add multiple OpenRouter models via live `/api/v1/models` search, 2-step delete confirmation)
-  - `Embedding Model` (single-select with live OpenRouter `/api/v1/embeddings/models` search + inline re-index warning when changing models)
+  - `Embedding Model` uses the catalog display name or a local name saved by model ID in `embeddingModelNames`. Support inline renaming and search by display name or ID, including previously selected models offline. Only changing the actual ID requires the inline re-index confirmation. Fetch live options from OpenRouter `/api/v1/embeddings/models`.
   - Both custom pickers expand downward in place. Keep the header, fields and list widths stable across scrollbar modes. Show three complete results, or two in short windows. Keep the open drawer visible. Arrow keys highlight results, Enter selects and Escape dismisses the picker first.
-  - Bottom `System` row: `Language` (`English`), `Close Action` (Windows `Ask` / `Minimize` / `Quit`), and collapsible `Local Data Folder` revealing folder path, `Open Folder`, and local config notice.
+  - The bottom row holds the `Language` capsule, the Windows-only `Close` capsule (`Ask` / `Tray` / `Quit`) and a collapsible `Data Folder` button revealing the folder path, `Open Folder` and a local config notice.
   - M2/M3 additions: `Test Connection`, `Re-index Knowledge Base`, and Vault `.zip` Export/Import inside the expanded storage drawer.
 
 ### 6.3 Hybrid RAG Retrieval

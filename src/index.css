@@ -174,6 +174,34 @@ input, textarea, [contenteditable] {
   background: var(--shell-gradient);
 }
 
+/* Only draw in leftover page-list space, without adding any scroll height. */
+.petal-staff-space {
+  container-type: size;
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.petal-staff-space::before {
+  content: "";
+  position: absolute;
+  bottom: 9px;
+  left: 0;
+  width: min(90%, 188px);
+  aspect-ratio: 188 / 76;
+  background: url("./data/petal-staff.svg") no-repeat center / contain;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+@container (min-height: 100px) {
+  .petal-staff-space::before {
+    opacity: 0.78;
+  }
+}
+
 .petal-island {
   /* These islands only ever sit on a smooth gradient. Reserve live blur for overlays. */
   background: linear-gradient(180deg, #FFFFFF80, transparent 260px), var(--island-bg);
@@ -185,6 +213,13 @@ input, textarea, [contenteditable] {
   height: 1px;
   background: var(--card-border);
   flex-shrink: 0;
+}
+
+.petal-model-id {
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 400;
 }
 
 .font-mono-petal {
