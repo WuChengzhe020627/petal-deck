@@ -21,6 +21,3 @@ pnpm-debug.log*
 .env.*
 config.json
 petal.db*
-
-# Local Reference Artifacts
-GPT 6.3 Astra Output/
