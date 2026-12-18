@@ -249,6 +249,38 @@ fn commit_failure_rolls_back_file_card_and_index() -> Test {
 }
 
 #[test]
+fn legacy_grid_scales_once_on_open_and_on_restore() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    let mut note = card("note", json!({"html":"<p>Untouched</p>"}));
+    note.y = 7;
+    db.upsert_card(&note)?;
+    db.conn
+        .lock()
+        .unwrap()
+        .pragma_update(None, "user_version", 2)?;
+    let old = db.export_vault(false)?;
+    drop(db);
+
+    let check = |db: &DbState| -> Test {
+        let snapshot = db.load_workspace()?;
+        let item = &snapshot.cards[0];
+        assert_eq!((item.x, item.y, item.w, item.h), (0, 21, 6, 18));
+        assert_eq!(item.data, note.data);
+        Ok(())
+    };
+    let db = DbState::initialize(root.path().into())?;
+    check(&db)?;
+    let current = db.export_vault(false)?;
+    db.import_vault(&old)?;
+    check(&db)?;
+    db.import_vault(&current)?;
+    check(&db)?;
+    drop(db);
+    check(&DbState::initialize(root.path().into())?)
+}
+
+#[test]
 fn migration_recovers_m1_data_and_reindex_reads_external_edits() -> Test {
     let root = tempdir()?;
     let db = fixture(root.path());

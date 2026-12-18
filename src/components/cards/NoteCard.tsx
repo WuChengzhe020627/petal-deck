@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
+import { createDocument, type Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
@@ -40,7 +42,7 @@ interface SlashCommandOption {
     | "noteCard.slashCode";
   keywords: string[];
   icon: typeof Heading2;
-  run: (editor: NonNullable<ReturnType<typeof useEditor>>) => void;
+  run: (editor: Editor) => void;
 }
 
 const SLASH_COMMANDS: SlashCommandOption[] = [
@@ -95,24 +97,36 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   },
 ];
 
+// Map the selection and undo steps through the changed range. Replacing the
+// entire document for a small external edit would discard unrelated history.
+function syncExternalNote(editor: Editor, html: string) {
+  const { state } = editor;
+  const next = createDocument(html || "<p></p>", editor.schema);
+  const start = state.doc.content.findDiffStart(next.content);
+  const end = state.doc.content.findDiffEnd(next.content);
+  if (start == null || !end) return;
+
+  // Common prefixes and suffixes can overlap when a word repeats.
+  const overlap = Math.max(0, start - Math.min(end.a, end.b));
+  let tr = state.tr.replace(start, end.a + overlap, next.slice(start, end.b + overlap));
+  if (!tr.doc.eq(next)) tr = state.tr.replaceWith(0, state.doc.content.size, next.content);
+  editor.view.dispatch(tr.setMeta("preventUpdate", true).setMeta("addToHistory", false));
+}
+
 export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const { t } = useI18n();
   const [focused, setFocused] = useState(false);
   const [slashState, setSlashState] = useState<{
-    open: boolean;
     query: string;
     from: number;
     to: number;
-  }>({ open: false, query: "", from: 0, to: 0 });
+  } | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
-  const onChangeRef = useRef(onChange);
-
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  }, [onChange]);
+  // Remember local edits before their props echo back. Do not reparse on input.
+  const syncedHtml = useRef(data.html);
 
   const filteredSlash = useMemo(() => {
-    if (!slashState.open) return [];
+    if (!slashState) return [];
     const q = slashState.query.toLowerCase();
     if (!q) return SLASH_COMMANDS;
     return SLASH_COMMANDS.filter(
@@ -120,26 +134,14 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
         t(cmd.labelKey).toLowerCase().includes(q) ||
         cmd.keywords.some((k) => k.includes(q)),
     );
-  }, [slashState.open, slashState.query, t]);
+  }, [slashState, t]);
 
   const filteredSlashRef = useRef(filteredSlash);
   const slashStateRef = useRef(slashState);
   const slashIndexRef = useRef(slashIndex);
+  const menuRef = useRef<HTMLDivElement>(null);
   const selectedCommand = useRef<HTMLButtonElement>(null);
-  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
-
-  useEffect(() => {
-    filteredSlashRef.current = filteredSlash;
-  }, [filteredSlash]);
-
-  useEffect(() => {
-    slashStateRef.current = slashState;
-  }, [slashState]);
-
-  useEffect(() => {
-    slashIndexRef.current = slashIndex;
-    selectedCommand.current?.scrollIntoView({ block: "nearest" });
-  }, [slashIndex, slashState.open]);
+  const editorRef = useRef<Editor | null>(null);
 
   const editor = useEditor({
     editable: editMode,
@@ -167,7 +169,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       },
       handleKeyDown: (_view, event) => {
         if (!editorRef.current?.isEditable || event.isComposing || event.keyCode === 229) return false;
-        if (!slashStateRef.current.open || filteredSlashRef.current.length === 0) {
+        if (!slashStateRef.current || filteredSlashRef.current.length === 0) {
           return false;
         }
         if (event.key === "ArrowDown") {
@@ -196,7 +198,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
         }
         if (event.key === "Escape") {
           event.preventDefault();
-          setSlashState((prev) => ({ ...prev, open: false }));
+          setSlashState(null);
           return true;
         }
         return false;
@@ -205,29 +207,90 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     onFocus: () => setFocused(true),
     onBlur: () => {
       setFocused(false);
-      setSlashState((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setSlashState(null);
     },
     onUpdate: ({ editor: ed }) => {
-      onChangeRef.current({ html: ed.getHTML() });
+      const html = ed.getHTML();
+      syncedHtml.current = html;
+      onChange({ html });
       detectSlashTrigger(ed);
     },
-    onSelectionUpdate: ({ editor: ed }) => {
-      detectSlashTrigger(ed);
+    onSelectionUpdate: ({ editor: ed, transaction }) => {
+      if (!transaction.getMeta("preventUpdate")) detectSlashTrigger(ed);
     },
   });
 
-  useEffect(() => {
-    editorRef.current = editor;
-  }, [editor]);
+  useLayoutEffect(() => {
+    if (!editor || editor.isDestroyed || data.html === syncedHtml.current) return;
+    syncedHtml.current = data.html;
+    setSlashState(null);
+    syncExternalNote(editor, data.html);
+  }, [editor, data.html]);
 
   useLayoutEffect(() => {
     if (!editor) return;
+    editorRef.current = editor;
     editor.setEditable(editMode, false);
     if (!editMode) {
       setFocused(false);
-      setSlashState((prev) => ({ ...prev, open: false }));
+      setSlashState(null);
     }
   }, [editor, editMode]);
+
+  const showSlash = editMode && focused && slashState !== null && filteredSlash.length > 0;
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!editor || !showSlash || !slashState || !menu) return;
+    let anchor: { left: number; top: number };
+    const align = () => {
+      if (editor.isDestroyed || editor.state.selection.from !== slashState.to) return;
+      const caret = editor.view.coordsAtPos(slashState.to);
+      anchor = caret;
+      const inset = 8;
+      const gap = 6;
+      const below = window.innerHeight - caret.bottom - gap - inset;
+      const above = caret.top - gap - inset;
+      const height = menu.scrollHeight + menu.offsetHeight - menu.clientHeight;
+      const flip = height > below && above > below;
+      const x = Math.min(caret.left, window.innerWidth - inset - menu.offsetWidth);
+      menu.style.left = `${Math.max(inset, x)}px`;
+      menu.style.top = flip ? "auto" : `${Math.max(inset, caret.bottom + gap)}px`;
+      menu.style.bottom = flip ? `${Math.max(inset, window.innerHeight - caret.top + gap)}px` : "auto";
+      menu.style.maxHeight = `${Math.min(window.innerHeight - 2 * inset, flip ? above : below)}px`;
+      menu.style.transformOrigin = flip ? "bottom left" : "top left";
+    };
+    const dismiss = () => setSlashState(null);
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && menu.contains(event.target)) return;
+      // WebKit can deliver the caret's automatic scroll after opening the menu.
+      if (anchor && event.target instanceof Element && event.target.contains(editor.view.dom)) {
+        const caret = editor.view.coordsAtPos(editor.state.selection.from);
+        if (caret.top === anchor.top && caret.left === anchor.left) return;
+      }
+      dismiss();
+    };
+    align();
+    // The formatting toolbar can still be opening as the user types "/".
+    const observer = new ResizeObserver(align);
+    const viewport = editor.view.dom.closest(".petal-scroll");
+    if (viewport) observer.observe(viewport);
+    window.addEventListener("resize", align);
+    window.addEventListener("blur", dismiss);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", align);
+      window.removeEventListener("blur", dismiss);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [editor, showSlash, slashState]);
+
+  useLayoutEffect(() => {
+    filteredSlashRef.current = filteredSlash;
+    slashStateRef.current = showSlash ? slashState : null;
+    slashIndexRef.current = slashIndex;
+    if (showSlash) selectedCommand.current?.scrollIntoView({ block: "nearest" });
+  }, [filteredSlash, showSlash, slashState, slashIndex]);
 
   // Read mode permits checking a task without enabling text editing. Resolve
   // its current position on every change, including after reordering a list.
@@ -250,11 +313,11 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     return () => dom.removeEventListener("change", toggle, true);
   }, [editor, editMode]);
 
-  function detectSlashTrigger(ed: NonNullable<typeof editor>) {
-    if (!ed.isEditable) return;
+  function detectSlashTrigger(ed: Editor) {
+    if (!ed.isEditable || !ed.isFocused) return;
     const { selection } = ed.state;
     if (!selection.empty) {
-      setSlashState((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setSlashState(null);
       return;
     }
     const $from = selection.$from;
@@ -270,22 +333,22 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       const slashStartOffset = textBefore.lastIndexOf("/");
       const from = $from.start() + slashStartOffset;
       const to = $from.pos;
-      setSlashState({ open: true, query, from, to });
+      setSlashState({ query, from, to });
       setSlashIndex(0);
     } else {
-      setSlashState((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setSlashState(null);
     }
   }
 
   function executeSlashCommand(
     cmd: SlashCommandOption,
-    targetEditor: NonNullable<typeof editor> | null = editorRef.current,
+    targetEditor = editorRef.current,
   ) {
-    if (!targetEditor?.isEditable) return;
+    if (!targetEditor?.isEditable || !slashStateRef.current) return;
     const { from, to } = slashStateRef.current;
     targetEditor.chain().focus().deleteRange({ from, to }).run();
     cmd.run(targetEditor);
-    setSlashState({ open: false, query: "", from: 0, to: 0 });
+    setSlashState(null);
   }
 
   if (!editor) return null;
@@ -406,35 +469,41 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       </div>
 
       {/* Slash Command Menu */}
-      <AnimatePresence>
-        {editMode && slashState.open && filteredSlash.length > 0 && (
-          <EditPopover className="petal-fixed-ink petal-scroll absolute left-0 bottom-1 w-52 max-w-full max-h-full rounded-[12px] petal-popover p-1 z-30">
-            {filteredSlash.map((cmd, idx) => {
-              const Icon = cmd.icon;
-              const active = idx === slashIndex;
-              return (
-                <button
-                  ref={active ? selectedCommand : undefined}
-                  key={cmd.id}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    executeSlashCommand(cmd);
-                  }}
-                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-[12.5px] transition-colors ${
-                    active
-                      ? "bg-(--accent-soft) text-(--ink-primary) font-medium"
-                      : "text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary)"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 text-(--accent)" strokeWidth={1.7} />
-                  <span>{t(cmd.labelKey)}</span>
-                </button>
-              );
-            })}
-          </EditPopover>
-        )}
-      </AnimatePresence>
+      {createPortal(
+        <AnimatePresence>
+          {showSlash && (
+            <EditPopover
+              ref={menuRef}
+              className="petal-fixed-ink petal-scroll fixed w-52 max-w-[calc(100vw-16px)] overscroll-contain rounded-[12px] petal-popover p-1 z-40"
+            >
+              {filteredSlash.map((cmd, idx) => {
+                const Icon = cmd.icon;
+                const active = idx === slashIndex;
+                return (
+                  <button
+                    ref={active ? selectedCommand : undefined}
+                    key={cmd.id}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      if (e.button === 0) executeSlashCommand(cmd);
+                    }}
+                    className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-[12.5px] transition-colors ${
+                      active
+                        ? "bg-(--accent-soft) text-(--ink-primary) font-medium"
+                        : "text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary)"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 text-(--accent)" strokeWidth={1.7} />
+                    <span>{t(cmd.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </EditPopover>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   );
 }

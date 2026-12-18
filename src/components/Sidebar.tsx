@@ -15,6 +15,7 @@ import {
   Settings,
   Trash2,
 } from "lucide-react";
+import { useRailResize } from "@/hooks/useRailResize";
 import { useI18n } from "@/i18n";
 import { isHexColor } from "@/lib/color";
 import {
@@ -243,12 +244,26 @@ function observePageEdges(rows: HTMLDivElement | null) {
   };
 }
 
+// Keep page navigation local to the list. scrollIntoView can also pan its
+// ancestors horizontally while the drawer is still narrower than its content.
+function revealPage(row: HTMLDivElement | null) {
+  const nav = row?.closest("nav");
+  if (!row || !nav) return;
+  const bounds = nav.getBoundingClientRect();
+  const item = row.getBoundingClientRect();
+  const edge = parseFloat(getComputedStyle(nav).scrollPaddingTop) || 0;
+  const above = item.top - (bounds.top + edge);
+  const below = item.bottom - (bounds.bottom - edge);
+  if (above < 0) nav.scrollTop += above;
+  else if (below > 0) nav.scrollTop += below;
+}
+
 function revealConfirmation(panel: HTMLDivElement | null) {
   if (!panel) return;
   let lastHeight = 0;
   const observer = new ResizeObserver(([entry]) => {
     const height = entry.contentRect.height;
-    if (height > lastHeight) panel.scrollIntoView({ block: "nearest" });
+    if (height > lastHeight) revealPage(panel);
     lastHeight = height;
   });
   observer.observe(panel);
@@ -421,8 +436,9 @@ export function Sidebar({
 
   const activeSpace = spaces.find((s) => s.id === activeSpaceId) ?? spaces[0];
 
-  const [resizing, setResizing] = useState(false);
-  const latestWidthRef = useRef(width);
+  const { resizing, startResize } = useRailResize({
+    side: "left", width, collapsed, onWidthChange, onWidthCommit,
+  });
 
   const [spaceMenuOpen, setSpaceMenuOpen] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState("");
@@ -452,7 +468,6 @@ export function Sidebar({
   const pagePopoverRef = useRef<HTMLDivElement>(null);
   const spaceButtonRef = useRef<HTMLButtonElement>(null);
   const newPageButtonRef = useRef<HTMLButtonElement>(null);
-  const activePageRef = useRef<HTMLDivElement>(null);
 
   const closePalette = useCallback(() => {
     setPalette(null);
@@ -467,14 +482,6 @@ export function Sidebar({
       current?.trigger === trigger ? null : { revision, trigger, space },
     );
   };
-
-  useEffect(() => {
-    latestWidthRef.current = width;
-  }, [width]);
-
-  useEffect(() => {
-    activePageRef.current?.scrollIntoView({ block: "nearest" });
-  }, [activePageId, collapsed]);
 
   useEffect(() => {
     setConfirmDeletePageId(null);
@@ -543,34 +550,6 @@ export function Sidebar({
     };
   }, [spaceMenuOpen, newPagePopoverOpen, confirmDeletePageId, confirmDeleteSpaceId, palette, closePalette]);
 
-  const startResize = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = width;
-    setResizing(true);
-
-    const onMove = (ev: MouseEvent) => {
-      const delta = ev.clientX - startX;
-      const clamped = Math.min(340, Math.max(196, Math.round(startWidth + delta)));
-      if (latestWidthRef.current === clamped) return;
-      latestWidthRef.current = clamped;
-      onWidthChange(clamped);
-    };
-
-    const onUp = () => {
-      setResizing(false);
-      onWidthCommit(latestWidthRef.current);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("blur", onUp);
-    };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("blur", onUp);
-  };
-
   const handleCreateSpaceSubmit = () => {
     const trimmed = newSpaceName.trim();
     if (!trimmed || palette) return;
@@ -606,7 +585,7 @@ export function Sidebar({
         opacity: collapsed ? 0 : 1,
       }}
       transition={resizing || prefersReduced ? { duration: 0 } : railTransition}
-      className="h-full shrink-0 overflow-hidden flex items-stretch select-none"
+      className="h-full shrink-0 overflow-clip flex justify-end items-stretch select-none"
       aria-hidden={collapsed}
       inert={collapsed}
     >
@@ -998,7 +977,7 @@ export function Sidebar({
                   }}
                 >
                   <div
-                    ref={isActive && !collapsed ? activePageRef : undefined}
+                    ref={isActive ? revealPage : undefined}
                     draggable={!isEditing}
                     onDragStart={() => setDraggedPageId(page.id)}
                     onDragOver={(e) => {
@@ -1033,6 +1012,7 @@ export function Sidebar({
                     {isActive && (
                       <motion.div
                         layoutId="sidebar-active-page-pill"
+                        layoutDependency={activePageId}
                         aria-hidden="true"
                         transition={
                           resizing || prefersReduced ? { duration: 0 } : selectionSpring

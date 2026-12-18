@@ -18,42 +18,45 @@ async fn load_workspace(app: tauri::AppHandle) -> Result<WorkspaceSnapshot, Stri
 }
 
 #[tauri::command]
-fn seed_workspace(
-    state: State<'_, DbState>,
+async fn seed_workspace(
+    app: tauri::AppHandle,
     spaces: Vec<SpaceRecord>,
     pages: Vec<PageRecord>,
     cards: Vec<CardRecord>,
 ) -> Result<(), String> {
-    state.seed_workspace(&spaces, &pages, &cards)
+    run_db(app, move |db| db.seed_workspace(&spaces, &pages, &cards)).await
 }
 
 #[tauri::command]
-fn upsert_space(state: State<'_, DbState>, space: SpaceRecord) -> Result<(), String> {
-    state.upsert_space(&space)
+async fn upsert_space(app: tauri::AppHandle, space: SpaceRecord) -> Result<(), String> {
+    run_db(app, move |db| db.upsert_space(&space)).await
 }
 
 #[tauri::command]
-fn delete_space(state: State<'_, DbState>, space_id: String) -> Result<(), String> {
-    state.delete_space(&space_id)
+async fn delete_space(app: tauri::AppHandle, space_id: String) -> Result<(), String> {
+    run_db(app, move |db| db.delete_space(&space_id)).await
 }
 
 #[tauri::command]
-fn upsert_page(state: State<'_, DbState>, page: PageRecord) -> Result<(), String> {
-    state.upsert_page(&page)
+async fn upsert_page(app: tauri::AppHandle, page: PageRecord) -> Result<(), String> {
+    run_db(app, move |db| db.upsert_page(&page)).await
 }
 
 #[tauri::command]
-fn reorder_pages(
-    state: State<'_, DbState>,
+async fn reorder_pages(
+    app: tauri::AppHandle,
     space_id: String,
     ordered_page_ids: Vec<String>,
 ) -> Result<(), String> {
-    state.reorder_pages(&space_id, &ordered_page_ids)
+    run_db(app, move |db| {
+        db.reorder_pages(&space_id, &ordered_page_ids)
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_page(state: State<'_, DbState>, page_id: String) -> Result<(), String> {
-    state.delete_page(&page_id)
+async fn delete_page(app: tauri::AppHandle, page_id: String) -> Result<(), String> {
+    run_db(app, move |db| db.delete_page(&page_id)).await
 }
 
 #[tauri::command]
@@ -62,16 +65,16 @@ async fn upsert_card(app: tauri::AppHandle, card: CardRecord) -> Result<(), Stri
 }
 
 #[tauri::command]
-fn update_cards_layout(
-    state: State<'_, DbState>,
+async fn update_cards_layout(
+    app: tauri::AppHandle,
     patches: Vec<CardLayoutPatch>,
 ) -> Result<(), String> {
-    state.update_cards_layout(&patches)
+    run_db(app, move |db| db.update_cards_layout(&patches)).await
 }
 
 #[tauri::command]
-fn delete_card(state: State<'_, DbState>, card_id: String) -> Result<(), String> {
-    state.delete_card(&card_id)
+async fn delete_card(app: tauri::AppHandle, card_id: String) -> Result<(), String> {
+    run_db(app, move |db| db.delete_card(&card_id)).await
 }
 
 #[tauri::command]
@@ -101,12 +104,8 @@ fn open_data_folder(app: tauri::AppHandle, state: State<'_, DbState>) -> Result<
 }
 
 #[tauri::command]
-fn open_vault_file(
-    app: tauri::AppHandle,
-    state: State<'_, DbState>,
-    asset_id: String,
-) -> Result<(), String> {
-    let path = state.openable_asset_path(&asset_id)?;
+async fn open_vault_file(app: tauri::AppHandle, asset_id: String) -> Result<(), String> {
+    let path = run_db(app.clone(), move |db| db.openable_asset_path(&asset_id)).await?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|err| err.to_string())
@@ -117,7 +116,8 @@ async fn search_cards(app: tauri::AppHandle, query: String) -> Result<Vec<String
     run_db(app, move |db| db.search_cards(&query)).await
 }
 
-// Parsing documents and copying a vault can be slow. Keep them off the UI thread.
+// Even small writes can wait behind an index rebuild or a vault operation.
+// Resolve only after the worker finishes so the frontend SaveQueue stays ordered.
 async fn run_db<R: Send + 'static>(
     app: tauri::AppHandle,
     operation: impl FnOnce(&DbState) -> Result<R, String> + Send + 'static,
@@ -160,12 +160,13 @@ async fn import_vault_bytes(
 }
 
 #[tauri::command]
-fn save_config(state: State<'_, DbState>, config: AppConfig) -> Result<AppConfig, String> {
-    let _guard = state
-        .conn
-        .lock()
-        .map_err(|_| "Database lock poisoned".to_string())?;
-    state.save_config(&config)
+async fn save_config(app: tauri::AppHandle, config: AppConfig) -> Result<AppConfig, String> {
+    run_db(app, move |db| {
+        // Serialize the temporary file and rename with vault import and export.
+        let _guard = db.conn.lock().map_err(|_| "Database lock poisoned")?;
+        db.save_config(&config)
+    })
+    .await
 }
 
 #[tauri::command]

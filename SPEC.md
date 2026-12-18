@@ -54,17 +54,20 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 
 ### 2.4 Window Chrome & Layout Shell
 - **Topbar (`44px` height, integrated seamlessly into Sakura frame, draggable region)**:
-  - Left: Space for macOS traffic lights (`76px` left inset on macOS) + Sidebar collapse button (`Cmd+[`).
+  - Reserve 76 px for macOS traffic lights, reducing to 4 px in native fullscreen. With 8 px padding and a 6 px gap, the sidebar toggle (`Cmd+[`) starts at 90 px or 18 px. The toggle center is at y = 22 px. Tao and Wry add the configured vertical inset to the native button height, so a 14 pt button uses a 30 pt inset for a 44 pt title bar.
   - Right: Subtle Update pill (only shown when update available) + spring-expanding workspace search pill (`Search for…`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
 - **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with a 260 ms ease-out)**:
   - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents).
   - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
   - Blur and fade only the edges that have hidden rows. Keep the scrollbar and its pointer area clear. Collapse a deleted row smoothly and keep the adjacent selection in view.
+  - Slide the entire drawer with its divider. Keep the clipping container at zero horizontal scroll throughout the transition. Reveal the active Page by changing only the list's vertical scroll.
   - Show the First Bloom flower, a single note and petals on a staff that curves down at the right above Settings when at least 140 px remain below Pages. Keep it independent of the sample gallery. It must never receive input, cover a page or increase scroll height.
   - Bottom: Inset hairline divider + minimal `Settings` gear button.
 - **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page. Maintain a 640 px minimum grid width when cards are present. Allow horizontal scrolling inside the canvas at narrower sizes. Keep card positions synchronized with rail resizing.
 - **Right Lumen AI Island (`360px` default, resizable `300px-540px`, collapsible with unified animation)**:
   - Fully enclosed rounded frosted white island matching the main canvas height, featuring the luminous lightbulb mark (`Lumen`).
+- Round and clamp rail widths before saving. End resizing on mouse release or window blur. Delay configuration writes by 340 ms and run database and configuration writes off the UI thread.
+- The Card and Lumen model menus use wrapping arrow navigation, Home, End and Enter. Escape returns focus to the trigger.
 - **Desktop Background & Tray Lifecycle**:
   - Windows close asks whether to Minimize to System Tray or Quit (with optional "Remember my choice").
   - macOS hides cleanly to Dock / Tray and restores on Dock icon click (`RunEvent::Reopen`).
@@ -84,7 +87,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 ### 3.1 Tech Stack
 - **Desktop Runtime**: Tauri v2 (Rust backend).
 - **Frontend**: React 18/19 + TypeScript + Tailwind CSS v4 + Framer Motion (subtle spring transitions) + `lucide-react`.
-- **Grid Engine**: `react-grid-layout` (12-column responsive Bento grid, smooth drag & corner resize).
+- Use `react-grid-layout/core` for grid geometry and collisions. Resolve column boundaries in CSS so the grid follows rail motion within the same frame.
 - **Rich Text**: TipTap (Markdown shortcuts, slash menu, task lists, callouts, code blocks).
 - **Flowchart**: `@xyflow/react` (React Flow) for interactive node/edge diagrams.
 - **Local Database**: SQLite via `rusqlite` (bundled feature, with `fts5` enabled) in Rust.
@@ -120,7 +123,10 @@ Data rules:
 
 ### 4.1 Interaction Modes
 - **Default Mode (Calm Read Mode)**: Zero clutter, clean text selection and copy, interactive checkboxes, lightbox previews, and one-click directory copy without accidental edits or card drags.
-- **Edit Mode (`Edit` / `Done` in topbar)**: Subtle rose dot-grid appears on canvas; cards reveal clean drag handles, free 2D placement (`noCompactor`, no forced vertical snapping), corner/edge resize handles, card tint/title/duplicate/delete controls, and inline content editing across all card types. Changes auto-save debounced to SQLite.
+- **Edit Mode** (`Edit` / `Done` in the topbar) reveals handles, tint, title, duplicate, delete and inline editing controls. Debounce content saves to SQLite. Keep free placement and intentional gaps. Align the rose dots to the actual 12 column starts and the 20 px row pitch (4 px row plus 16 px gap). Minimum heights are 12 rows or 15 for flowcharts.
+- Keep the pointer-down layout immutable. Derive each preview from this snapshot. Snap the drop outline to the facing edge until the leading edge crosses 60% of the neighbor. Allow sliding along the edge and a 150 ms ease-out for displaced cards. Escape, lost capture and window blur cancel. Commit changed rectangles together on release. East, south and southeast resizing stop at neighbors.
+- SQLite `user_version` 3 and browser `gridScale` 3 mark the finer grid. Multiply only the outer card `y` and `h` by three when migrating legacy rows, including during restore. Preserve internal diagram coordinates and all existing pixel heights.
+- Anchor the rich note slash menu to the caret in a viewport-clamped portal. Dismiss on scroll, blur or Done. Apply external HTML changes as editor transactions outside the local undo history.
 - Animate handles, title spacing and toolbars in both directions, including narrow cards and hidden titles. Controls become inert immediately on Done. Honor reduced motion and allow the transition to reverse mid-flight.
 - Use one custom color picker for Space accents and card tints. Keep named presets and accept an opaque color via the palette, RGB triplet or hex input. Preview changes, restore the previous color on cancel and save valid custom values as `#RRGGBB` in the existing fields. Adapt card text contrast to the background.
 - **Page Templates**: When creating a new page, offer clean starter layouts (`Blank`, `Architecture Board`, `Comparison Sheet`, `Research Wall`).

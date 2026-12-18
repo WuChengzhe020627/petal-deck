@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { en } from "@/i18n/en";
 import { sampleArtwork } from "@/data/seed";
 import { detectHostPlatform, isTauriRuntime } from "./platform";
+import { railWidth } from "./railWidth";
 import type {
   AppConfig,
   AssetRecord,
@@ -66,8 +67,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   embeddingModel: "openai/text-embedding-3-small",
   embeddingModelNames: {},
   locale: "en",
-  sidebarWidth: 236,
-  aiPanelWidth: 360,
+  sidebarWidth: railWidth("left"),
+  aiPanelWidth: railWidth("right"),
   sidebarCollapsed: false,
   aiPanelCollapsed: true,
   closeBehavior: detectHostPlatform() === "macos" ? "minimize" : "ask",
@@ -75,6 +76,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
 
 function normalizeConfig(raw?: Partial<AppConfig>): AppConfig {
   const merged = { ...DEFAULT_APP_CONFIG, ...(raw ?? {}) };
+  merged.sidebarWidth = railWidth("left", merged.sidebarWidth);
+  merged.aiPanelWidth = railWidth("right", merged.aiPanelWidth);
   if (!Array.isArray(merged.chatModels) || merged.chatModels.length === 0) {
     merged.chatModels = DEFAULT_CHAT_MODELS;
   }
@@ -104,43 +107,30 @@ function readLocalSnapshot(): WorkspaceSnapshot {
       dataDir: en.storage.browser,
     };
   }
-  try {
-    const raw = window.localStorage.getItem(LS_WORKSPACE_KEY);
-    if (!raw) {
-      return {
-        spaces: [],
-        pages: [],
-        cards: [],
-        assets: [],
-        config: DEFAULT_APP_CONFIG,
-        dataDir: en.storage.browser,
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<WorkspaceSnapshot>;
-    return {
-      spaces: parsed.spaces ?? [],
-      pages: parsed.pages ?? [],
-      cards: parsed.cards ?? [],
-      assets: parsed.assets ?? [],
-      config: normalizeConfig({ ...parsed.config, openrouterApiKey: previewApiKey }),
-      dataDir: parsed.dataDir ?? en.storage.browser,
-    };
-  } catch {
-    return {
-      spaces: [],
-      pages: [],
-      cards: [],
-      assets: [],
-      config: DEFAULT_APP_CONFIG,
-      dataDir: en.storage.browser,
-    };
-  }
+  const raw = window.localStorage.getItem(LS_WORKSPACE_KEY);
+  // Keep the marker and the coordinates in one atomic write. A read or
+  // migration error must reach bootstrap instead of reseeding an empty vault.
+  const parsed: Partial<WorkspaceSnapshot> & { gridScale?: number } = raw ? JSON.parse(raw) : {};
+  const cards = parsed.cards ?? [];
+  const legacy = parsed.gridScale === undefined;
+  const snapshot = {
+    spaces: parsed.spaces ?? [],
+    pages: parsed.pages ?? [],
+    cards: legacy
+      ? cards.map((card) => ({ ...card, y: card.y * 3, h: card.h * 3 }))
+      : cards,
+    assets: parsed.assets ?? [],
+    config: normalizeConfig({ ...parsed.config, openrouterApiKey: previewApiKey }),
+    dataDir: parsed.dataDir ?? en.storage.browser,
+  };
+  if (raw && legacy) writeLocalSnapshot(snapshot);
+  return snapshot;
 }
 
 function writeLocalSnapshot(snapshot: WorkspaceSnapshot): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(LS_WORKSPACE_KEY, JSON.stringify({
-    ...snapshot, config: { ...snapshot.config, openrouterApiKey: "" },
+    ...snapshot, gridScale: 3, config: { ...snapshot.config, openrouterApiKey: "" },
   }));
 }
 

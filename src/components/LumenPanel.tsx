@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowUp,
@@ -8,7 +8,8 @@ import {
   Plus,
   SlidersHorizontal,
 } from "lucide-react";
-import { useDismissMenu } from "@/hooks/useDismissMenu";
+import { useButtonMenu } from "@/hooks/useButtonMenu";
+import { useRailResize } from "@/hooks/useRailResize";
 import { useI18n } from "@/i18n";
 import { railTransition, popoverMotion, selectionSpring } from "@/lib/motion";
 import type { SavedChatModel } from "@/types/workspace";
@@ -43,47 +44,18 @@ export function LumenPanel({
   const [scope, setScope] = useState<"page" | "global">("page");
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState(false);
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [resizing, setResizing] = useState(false);
-  const latestWidthRef = useRef(width);
-  const modelPickerRef = useRef<HTMLDivElement>(null);
+  const models = useButtonMenu();
+  const { startResize, resizing } = useRailResize({
+    side: "right", width, collapsed, onWidthChange, onWidthCommit,
+  });
 
   const activeModel =
     chatModels.find((m) => m.id === activeChatModelId) ?? chatModels[0];
 
+  const { setOpen } = models;
   useEffect(() => {
-    latestWidthRef.current = width;
-  }, [width]);
-
-  useDismissMenu(modelPickerOpen, modelPickerRef, setModelPickerOpen);
-
-  useEffect(() => {
-    if (collapsed) setModelPickerOpen(false);
-  }, [collapsed]);
-
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = width;
-    setResizing(true);
-
-    const onMove = (ev: MouseEvent) => {
-      const delta = startX - ev.clientX;
-      const clamped = Math.min(540, Math.max(300, startWidth + delta));
-      latestWidthRef.current = clamped;
-      onWidthChange(clamped);
-    };
-
-    const onUp = () => {
-      setResizing(false);
-      onWidthCommit(latestWidthRef.current);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
+    if (collapsed) setOpen(false);
+  }, [collapsed, setOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,7 +73,7 @@ export function LumenPanel({
       }}
       transition={resizing || prefersReduced ? { duration: 0 } : railTransition}
       inert={collapsed}
-      className="h-full shrink-0 overflow-hidden flex items-stretch"
+      className="h-full shrink-0 overflow-clip flex items-stretch"
       aria-hidden={collapsed}
     >
       {/* 8px concentric gap drag handle between Main Canvas and Lumen Island */}
@@ -232,12 +204,11 @@ export function LumenPanel({
 
               <div className="flex items-center justify-between pt-1.5 gap-2">
                 {/* Morphing Inline Chat Model Switcher */}
-                <div ref={modelPickerRef} className="relative min-w-0">
+                <div {...models.rootProps} className="relative min-w-0">
                   <PetalTooltip label={t("lumen.switchModel")} side="top">
                     <button
                       type="button"
-                      aria-expanded={modelPickerOpen}
-                      onClick={() => setModelPickerOpen((prev) => !prev)}
+                      {...models.triggerProps}
                       className="h-6 px-2.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) transition-colors max-w-[190px]"
                     >
                       <span key={activeModel?.id} className="petal-reveal truncate">
@@ -251,28 +222,27 @@ export function LumenPanel({
                   </PetalTooltip>
 
                   <AnimatePresence>
-                    {modelPickerOpen && (
+                    {models.open && (
                       <motion.div
                         {...popoverMotion(prefersReduced, 3)}
                         style={{ transformOrigin: "bottom left" }}
                         className="absolute left-0 bottom-8 w-64 rounded-[14px] petal-popover p-1.5 z-40"
                       >
-                        <div className="max-h-48 petal-scroll space-y-0.5">
+                        <div {...models.listProps} className="relative max-h-48 petal-scroll space-y-0.5">
                           {chatModels.map((model) => {
                             const selected = model.id === activeModel?.id;
                             return (
                               <button
                                 key={model.id}
                                 type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                {...models.itemProps}
                                 onClick={() => {
                                   onSelectChatModel(model.id);
-                                  setModelPickerOpen(false);
+                                  models.dismiss();
                                 }}
-                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left transition-colors ${
-                                  selected
-                                    ? "bg-[#FCE8EE]/75 text-(--ink-primary)"
-                                    : "hover:bg-[#FBF1F3] text-(--ink-primary)"
-                                }`}
+                                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left text-(--ink-primary) transition-colors focus:bg-[#FCE8EE]/75"
                               >
                                 <div className="min-w-0">
                                   <div className="text-[12px] font-medium truncate">

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
+import { testBento, testGridMigration } from "./bento.mjs";
+import { testRails } from "./rails.mjs";
+import { testPanels } from "./panels.mjs";
+import { testNote } from "./note.mjs";
 
 let server;
 before(async () => {
@@ -124,10 +128,16 @@ for (const engine of [chromium, webkit]) {
               throw new Error(cmd);
             },
           };
-        }, data);
+        }, {
+          ...data,
+          // The desktop command returns already migrated rows.
+          cards: data.cards.map((c) => ({ ...c, y: c.y * 3, h: c.h * 3 })),
+        });
       } else if (data) {
         await page.addInitScript((snap) => {
-          localStorage.setItem("petaldeck.workspace.v1", JSON.stringify(snap));
+          if (!localStorage.getItem("petaldeck.workspace.v1")) {
+            localStorage.setItem("petaldeck.workspace.v1", JSON.stringify(snap));
+          }
         }, data);
       }
       await page.route("https://openrouter.ai/**", (route) =>
@@ -139,6 +149,12 @@ for (const engine of [chromium, webkit]) {
       await page.locator(".petal-prosemirror").waitFor();
       return page;
     }
+
+    test("reversible drag, edge snapping, Esc, resize and persistence", async (t) => testBento(await open(t)));
+    test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));
+    test("sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
+    test("keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));
+    test("caret menu, external note changes and undo", async (t) => testNote(await open(t)));
 
     test("all nine cards, repeated text, inline marks and a cross-space jump", async (t) => {
       const page = await open(t, workspace());

@@ -83,7 +83,7 @@ export function createSampleWorkspaceSeed(): {
       x: 0,
       y: 0,
       w: 7,
-      h: 7,
+      h: 21,
       tint: "white",
       data: {
         html: [
@@ -109,7 +109,7 @@ export function createSampleWorkspaceSeed(): {
       x: 7,
       y: 0,
       w: 5,
-      h: 7,
+      h: 21,
       tint: "white",
       data: {
         entries: [
@@ -153,9 +153,9 @@ export function createSampleWorkspaceSeed(): {
       title: "System Comparison",
       showTitle: true,
       x: 0,
-      y: 7,
+      y: 21,
       w: 7,
-      h: 6,
+      h: 18,
       tint: "white",
       data: {
         columns: [
@@ -213,9 +213,9 @@ export function createSampleWorkspaceSeed(): {
       title: "Reference Vault",
       showTitle: true,
       x: 7,
-      y: 7,
+      y: 21,
       w: 5,
-      h: 6,
+      h: 18,
       tint: "white",
       data: {
         items: [
@@ -241,7 +241,7 @@ export function createSampleWorkspaceSeed(): {
       x: 0,
       y: 0,
       w: 5,
-      h: 7,
+      h: 21,
       tint: "rose",
       data: {
         html: `<h3>${en.sample.frame}</h3><p>${en.sample.corners}</p><p>${en.sample.tint}</p>`,
@@ -258,7 +258,7 @@ export function createSampleWorkspaceSeed(): {
       x: 5,
       y: 0,
       w: 7,
-      h: 7,
+      h: 21,
       tint: "white",
       data: {
         columns: [
@@ -321,7 +321,7 @@ export function createDefaultCardPayload(type: CardType): {
       return {
         title: en.defaults.newNote,
         w: 6,
-        h: 7,
+        h: 21,
         tint: "white",
         data: {
           html: "<p></p>",
@@ -334,7 +334,7 @@ export function createDefaultCardPayload(type: CardType): {
       return {
         title: en.defaults.matrix,
         w: 7,
-        h: 7,
+        h: 21,
         tint: "white",
         data: {
           columns: [
@@ -359,7 +359,7 @@ export function createDefaultCardPayload(type: CardType): {
       const source = crypto.randomUUID();
       const target = crypto.randomUUID();
       return {
-        title: en.cardTypes.flowchart, w: 8, h: 7, tint: "white",
+        title: en.cardTypes.flowchart, w: 8, h: 21, tint: "white",
         data: {
           nodes: [
             { id: source, x: 0, y: 0, label: en.defaults.start, tint: "rose" },
@@ -371,29 +371,29 @@ export function createDefaultCardPayload(type: CardType): {
     }
     case "timeline":
       return {
-        title: en.cardTypes.timeline, w: 5, h: 6, tint: "white",
+        title: en.cardTypes.timeline, w: 5, h: 18, tint: "white",
         data: { events: [{ id: crypto.randomUUID(), date: "", title: "", detail: "" }] },
       };
     case "accordion":
       return {
-        title: en.cardTypes.accordion, w: 6, h: 6, tint: "white",
+        title: en.cardTypes.accordion, w: 6, h: 18, tint: "white",
         data: { entries: [{ id: crypto.randomUUID(), category: "", title: "", detail: "", source: "" }] },
       };
     case "metric":
       return {
-        title: en.cardTypes.metric, w: 4, h: 5, tint: "sage",
+        title: en.cardTypes.metric, w: 4, h: 15, tint: "sage",
         data: { value: "", label: "", caption: "", citation: "" },
       };
     case "bookmark":
       return {
-        title: en.cardTypes.bookmark, w: 5, h: 5, tint: "lilac",
+        title: en.cardTypes.bookmark, w: 5, h: 15, tint: "lilac",
         data: { url: "", title: "", note: "" },
       };
     case "media":
       return {
         title: en.cardTypes.media,
         w: 5,
-        h: 7,
+        h: 21,
         tint: "cream",
         data: {
           items: [],
@@ -403,7 +403,7 @@ export function createDefaultCardPayload(type: CardType): {
       return {
         title: en.cardTypes.directoryShort,
         w: 5,
-        h: 7,
+        h: 21,
         tint: "rose",
         data: {
           entries: [
@@ -438,7 +438,7 @@ export function buildCardsFromTemplate(
     const table = createDefaultCardPayload("table");
     const media = createDefaultCardPayload("media");
     return [
-      starter("flowchart", 0, 14, 12, 7),
+      starter("flowchart", 0, 42, 12, 21),
       {
         id: crypto.randomUUID(),
         pageId,
@@ -448,7 +448,7 @@ export function buildCardsFromTemplate(
         x: 0,
         y: 0,
         w: 6,
-        h: 7,
+        h: 21,
         tint: "white",
         data: {
           html: `<h3>${en.defaults.scope}</h3><p>${en.defaults.capture}</p>`,
@@ -465,7 +465,7 @@ export function buildCardsFromTemplate(
         x: 6,
         y: 0,
         w: 6,
-        h: 7,
+        h: 21,
         tint: media.tint,
         data: media.data,
         createdAt: now,
@@ -478,9 +478,9 @@ export function buildCardsFromTemplate(
         title: en.defaults.components,
         showTitle: true,
         x: 0,
-        y: 7,
+        y: 21,
         w: 12,
-        h: 7,
+        h: 21,
         tint: table.tint,
         data: table.data,
         createdAt: now,
@@ -501,7 +501,7 @@ export function buildCardsFromTemplate(
         x: 0,
         y: 0,
         w: 4,
-        h: 4,
+        h: 12,
         tint: "rose",
         data: {
           html: `<p>${en.defaults.constraints}</p>`,
@@ -518,13 +518,13 @@ export function buildCardsFromTemplate(
         x: 4,
         y: 0,
         w: 8,
-        h: 8,
+        h: 24,
         tint: "white",
         data: table.data,
         createdAt: now,
         updatedAt: now,
       },
-      starter("metric", 0, 4, 4, 4),
+      starter("metric", 0, 12, 4, 12),
     ];
   }
 
@@ -541,7 +541,7 @@ export function buildCardsFromTemplate(
       x: 0,
       y: 0,
       w: 7,
-      h: 8,
+      h: 24,
       tint: "cream",
       data: media.data,
       createdAt: now,
@@ -556,13 +556,13 @@ export function buildCardsFromTemplate(
       x: 7,
       y: 0,
       w: 5,
-      h: 8,
+      h: 24,
       tint: directory.tint,
       data: directory.data,
       createdAt: now,
       updatedAt: now,
     },
-    starter("bookmark", 0, 8, 7, 5),
-    starter("timeline", 7, 8, 5, 5),
+    starter("bookmark", 0, 24, 7, 15),
+    starter("timeline", 7, 24, 5, 15),
   ];
 }

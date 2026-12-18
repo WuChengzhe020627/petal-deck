@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+
+export async function testNote(page) {
+  // A re-index refresh sends new props to the existing editor, unlike a vault
+  // restore, which deliberately remounts the entire canvas.
+  const snapshot = await page.evaluate(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1")));
+  const note = snapshot.cards.find((card) => card.id === "card-gs-brief");
+  snapshot.cards = [
+    { ...note, w: 6, h: 12, data: { html: "<p>Opening</p>" } },
+    { ...note, id: "lower", x: 6, y: 15, w: 6, h: 12, data: { html: "<p>Ending</p>" } },
+  ];
+  await page.addInitScript((snap) => {
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      transformCallback: () => 1,
+      unregisterCallback() {},
+      invoke: async (cmd, args) => {
+        if (cmd.startsWith("plugin:")) return 1;
+        if (cmd === "load_workspace") return structuredClone(snap);
+        if (cmd === "upsert_card") {
+          snap.cards = snap.cards.map((card) => card.id === args.card.id ? args.card : card);
+          return;
+        }
+        if (cmd === "reindex") {
+          snap.cards[1].data.html += "<p>External <strong>revision</strong></p>";
+          return;
+        }
+        throw new Error(cmd);
+      },
+    };
+  }, snapshot);
+  await page.reload();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const upper = page.locator('[data-card-id="card-gs-brief"] .petal-prosemirror');
+  const lower = page.locator('[data-card-id="lower"] .petal-prosemirror');
+  const menu = page.locator(".petal-popover").filter({ has: button("Heading 2") });
+  const openSlash = async (editor, above) => {
+    await editor.locator("p").first().click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" /");
+    await menu.waitFor();
+    const box = await menu.boundingBox();
+    const caret = await editor.evaluate((el) => el.editor.view.coordsAtPos(el.editor.state.selection.from));
+    assert.ok(await menu.evaluate((el) => el.parentElement === document.body));
+    assert.ok(box.x >= 8 && box.x + box.width <= page.viewportSize().width - 8);
+    assert.ok(box.y >= 8 && box.y + box.height <= page.viewportSize().height - 8);
+    const gap = above ? caret.top - box.y - box.height : box.y - caret.bottom;
+    assert.ok(gap > 0 && gap < 10, "menu should anchor to the caret");
+  };
+
+  await button("Edit").click();
+  await openSlash(upper, false);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("/");
+  await menu.waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await upper.locator("h3").waitFor();
+  await openSlash(lower, true);
+  await page.locator(".petal-canvas").evaluate((el) => { el.scrollTop = el.scrollTop ? 0 : 20; });
+  await menu.waitFor({ state: "detached" });
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("note");
+  assert.equal(await lower.textContent(), "Ending note");
+
+  await button("Settings").click();
+  await button("Data Folder").click();
+  await button("Re-index Knowledge Base").click();
+  await lower.locator("strong").waitFor();
+  await page.keyboard.press("Escape");
+  await lower.locator("p").first().click();
+  await page.keyboard.press("ControlOrMeta+z");
+  // The browser may group the first slash and the new text into one undo step.
+  assert.notEqual(await lower.locator("p").first().textContent(), "Ending note");
+  assert.equal(await lower.locator("strong").textContent(), "revision");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  assert.equal(await lower.locator("p").first().textContent(), "Ending note");
+  assert.equal(await lower.locator("strong").textContent(), "revision");
+}

@@ -149,7 +149,7 @@ export function App() {
   }, [saves, vaultBusy]);
 
   const persistConfigDebounced = useCallback((nextConfig: AppConfig) => {
-    saves.schedule("config", () => saveConfig(nextConfig), 220);
+    saves.schedule("config", () => saveConfig(nextConfig), 340);
   }, [saves]);
 
   const updateConfig = useCallback(

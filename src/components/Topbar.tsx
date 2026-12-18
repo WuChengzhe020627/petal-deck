@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -12,9 +12,9 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useDismissMenu } from "@/hooks/useDismissMenu";
+import { useButtonMenu } from "@/hooks/useButtonMenu";
 import { useI18n } from "@/i18n";
-import { popoverMotion } from "@/lib/motion";
+import { popoverMotion, railTransition } from "@/lib/motion";
 import { getModKeyLabel, isTauriRuntime, type HostPlatform } from "@/lib/platform";
 import type { CardType } from "@/types/workspace";
 import { cardMenu } from "./cardMenu";
@@ -57,29 +57,35 @@ export function Topbar({
   const { t } = useI18n();
   const prefersReduced = useReducedMotion();
   const modKey = getModKeyLabel(hostPlatform);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenu = useButtonMenu();
   const [isMaximized, setIsMaximized] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
-    if (!isTauriRuntime() || hostPlatform !== "windows") return;
+    if (!isTauriRuntime() || hostPlatform === "linux") return;
     const win = getCurrentWindow();
     let disposed = false;
-    const syncMaximized = async () => {
-      const maximized = await win.isMaximized();
-      if (disposed) return;
-      setIsMaximized(maximized);
-      onMaximizedChange?.(maximized);
+    let revision = 0;
+    const sync = () => {
+      const request = ++revision;
+      const mac = hostPlatform === "macos";
+      const state = mac ? win.isFullscreen() : win.isMaximized();
+      void state.then((active) => {
+        if (disposed || request !== revision) return;
+        if (mac) setIsFullscreen(active);
+        else {
+          setIsMaximized(active);
+          onMaximizedChange?.(active);
+        }
+      }).catch(() => {});
     };
-    void syncMaximized().catch(() => {});
-    const listener = win.onResized(() => void syncMaximized().catch(() => {}));
+    const listener = win.onResized(sync);
+    sync();
     return () => {
       disposed = true;
       void listener.then((unlisten) => unlisten());
     };
   }, [hostPlatform, onMaximizedChange]);
-
-  useDismissMenu(addMenuOpen, menuRef, setAddMenuOpen);
 
   const handleMinimize = async () => {
     if (!isTauriRuntime()) return;
@@ -104,11 +110,13 @@ export function Topbar({
     >
       {/* Left: Traffic-light clearance (macOS) + Sidebar Toggle */}
       <div data-tauri-drag-region className="flex items-center gap-1.5 shrink-0">
-        {hostPlatform === "macos" ? (
-          <div data-tauri-drag-region className="w-[70px] shrink-0 h-6" />
-        ) : (
-          <div data-tauri-drag-region className="w-1 shrink-0 h-6" />
-        )}
+        <motion.div
+          data-tauri-drag-region
+          className="shrink-0 h-6"
+          initial={false}
+          animate={{ width: hostPlatform === "macos" && !isFullscreen ? 76 : 4 }}
+          transition={prefersReduced ? { duration: 0 } : railTransition}
+        />
         <PetalTooltip label={t("topbar.toggleSidebar")} shortcut={`${modKey}+[`}>
           <button
             type="button"
@@ -163,24 +171,24 @@ export function Topbar({
         </button>
 
         {/* + Card Popover (Calm & Light across both modes) */}
-        <div ref={menuRef} className="relative">
+        <div {...addMenu.rootProps} className="relative">
           <button
             type="button"
-            onClick={() => setAddMenuOpen((prev) => !prev)}
-            aria-expanded={addMenuOpen}
+            {...addMenu.triggerProps}
             className="petal-tool"
           >
             <Plus
-              className={`w-3.5 h-3.5 transition-transform duration-200 ${addMenuOpen ? "rotate-45 text-(--accent)" : "text-(--ink-secondary)"}`}
+              className={`w-3.5 h-3.5 transition-transform duration-200 ${addMenu.open ? "rotate-45 text-(--accent)" : "text-(--ink-secondary)"}`}
               strokeWidth={1.9}
             />
             <span>{t("topbar.addCard")}</span>
           </button>
 
           <AnimatePresence>
-            {addMenuOpen && (
+            {addMenu.open && (
               <motion.div
                 {...popoverMotion(prefersReduced)}
+                {...addMenu.listProps}
                 style={{ transformOrigin: "top right" }}
                 className="absolute right-0 mt-1.5 w-60 rounded-[15px] petal-popover petal-scroll max-h-[calc(100vh-60px)] p-1.5 z-40"
               >
@@ -190,11 +198,13 @@ export function Topbar({
                     <button
                       key={item.type}
                       type="button"
+                      role="menuitem"
+                      {...addMenu.itemProps}
                       onClick={() => {
                         onAddCard(item.type);
-                        setAddMenuOpen(false);
+                        addMenu.dismiss();
                       }}
-                      className="w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[9px] hover:bg-(--accent-soft) transition-colors duration-120"
+                      className="w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[9px] focus:bg-(--accent-soft) transition-colors duration-120"
                     >
                       <div className="w-7 h-7 rounded-[8px] bg-(--accent-soft) text-(--accent) flex items-center justify-center shrink-0 mt-0.5">
                         <Icon className="w-3.5 h-3.5" strokeWidth={1.6} />

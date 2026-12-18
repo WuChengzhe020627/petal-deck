@@ -13,6 +13,7 @@
 7. **Preserve the M1 layout**. Keep the current arrangement of the toolbar, sidebar, grid, Lumen and Settings. Confirm substantial layout changes with the owner first. Follow SPEC §2.5 for local fonts, motion and reduced motion. The sidebar staff can occupy only unused space below Pages. Keep the artwork free of song excerpts.
 8. **Cross-platform checks**. Keep Vite and the Tauri development URL on `127.0.0.1`. Keep the WebKit scrollbar pseudo-elements and edge detection. Setting `scrollbar-width: thin` can restore arrow buttons on Windows. Check both Settings pickers for stable width in short windows and in WebKit.
 9. **Shared interactions**. Keep the topbar search local and workspace-wide. Check cross-space jumps and keyboard selection when adding card types. Use the shared color palette for Space accents and card tints. Keep both directions of Edit / Done and inline rename transitions, and disable input as soon as edit controls begin to leave.
+10. **Canvas and rails**. Follow SPEC §4.1 for 20 px rows and reversible previews. Test a shallow collision, a deliberate swap, a return before release, Escape and edge resizing with real pointer events. Keep rail widths integral, scroll only the page list when revealing a Page and route database writes through `run_db`.
 
 ## 1. Engineering Autonomy & Git Workflow
 - Read `SPEC.md` completely before writing code.
@@ -20,6 +21,7 @@
 - Before committing, always verify locally:
   - `npx tsc --noEmit`
   - `npm run build`
+  - `npm run test:ui` (Playwright Chromium and WebKit against that build)
   - `cargo check --manifest-path src-tauri/Cargo.toml`
   - `cargo test --manifest-path src-tauri/Cargo.toml`
 - Commit with clean conventional commit messages and push directly to `origin main` after completing each milestone (and after fixing any CI failure).
@@ -35,7 +37,7 @@
 - Implement Multi-Space switcher (top-left), iconless Page list (create/rename/delete/reorder), and 12-column Bento grid canvas with calm Read mode vs. full Edit mode (free 2D drag without vertical forced compaction, resize, card tint).
 - Implement the first 4 core card types: **Rich Note (TipTap)**, **Dynamic Matrix Table**, **Media & File Vault**, **Directory / Contacts**.
 - Search loaded Spaces, Pages and cards from the topbar with one-click and keyboard navigation. Support presets and custom RGB or hex colors for Space dots and card backgrounds.
-- Set up `.github/workflows/ci.yml` verifying the same four commands on `macos-latest` and `windows-latest`.
+- Keep the TypeScript check, production build and Rust checks in `.github/workflows/ci.yml` on `macos-latest` and `windows-latest`. Run browser regressions locally before pushing.
 - Seed 1 clean English sample workspace ("Getting Started") for initial inspection (removable before final production release).
 
 ### Milestone 2 (M2): Complete 9-Card Engine, Word-Style Local Find & Full SQLite Persistence

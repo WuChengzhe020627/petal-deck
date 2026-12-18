@@ -108,9 +108,12 @@ pub struct AppConfig {
     pub embedding_model_names: BTreeMap<String, String>,
     #[serde(default = "default_locale")]
     pub locale: String,
-    #[serde(default = "default_sidebar_width")]
+    #[serde(default = "default_sidebar_width", deserialize_with = "sidebar_width")]
     pub sidebar_width: i32,
-    #[serde(default = "default_ai_panel_width")]
+    #[serde(
+        default = "default_ai_panel_width",
+        deserialize_with = "ai_panel_width"
+    )]
     pub ai_panel_width: i32,
     #[serde(default)]
     pub sidebar_collapsed: bool,
@@ -158,6 +161,16 @@ fn default_embedding_model() -> String {
 
 fn default_locale() -> String {
     "en".to_string()
+}
+
+// A fractional width from an older webview must not invalidate the whole
+// config (including the API key) or leave an unretryable IPC write queued.
+fn sidebar_width<'de, D: serde::Deserializer<'de>>(value: D) -> Result<i32, D::Error> {
+    Ok(f64::deserialize(value)?.round().clamp(196.0, 340.0) as i32)
+}
+
+fn ai_panel_width<'de, D: serde::Deserializer<'de>>(value: D) -> Result<i32, D::Error> {
+    Ok(f64::deserialize(value)?.round().clamp(300.0, 540.0) as i32)
 }
 
 fn default_sidebar_width() -> i32 {
@@ -234,6 +247,18 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+// SQLite v3 uses a 20 px row pitch instead of 60 px. Only the outer card
+// rectangles use grid units. Embedded flowchart coordinates stay in pixels.
+pub(crate) const FINE_GRID_VERSION: i64 = 3;
+
+pub(crate) fn upgrade_grid(tx: &rusqlite::Transaction<'_>, version: i64) -> rusqlite::Result<()> {
+    if version < FINE_GRID_VERSION {
+        tx.execute("UPDATE cards SET y = y * 3, h = h * 3", [])?;
+        tx.pragma_update(None, "user_version", FINE_GRID_VERSION)?;
+    }
+    Ok(())
+}
+
 impl DbState {
     pub fn initialize(data_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&data_dir)
@@ -246,11 +271,13 @@ impl DbState {
         fs::create_dir_all(&files_dir)
             .map_err(|e| format!("Failed to create files directory: {e}"))?;
         Self::configure_and_migrate(&conn)?;
-        let version: i64 = conn
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let version: i64 = tx
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
         if version < 2 {
-            let tx = conn.transaction().map_err(|e| e.to_string())?;
             tx.execute_batch(
                 "DROP TABLE IF EXISTS fts_index;
                  CREATE VIRTUAL TABLE fts_index USING fts5(
@@ -261,10 +288,9 @@ impl DbState {
             .map_err(|e| e.to_string())?;
             media::recover_m1_assets(&tx, &data_dir).map_err(|e| e.to_string())?;
             rebuild_index(&tx, &data_dir)?;
-            tx.pragma_update(None, "user_version", 2)
-                .map_err(|e| e.to_string())?;
-            tx.commit().map_err(|e| e.to_string())?;
         }
+        upgrade_grid(&tx, version).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
 
         let config_path = data_dir.join("config.json");
         if !config_path.exists() {
@@ -897,6 +923,16 @@ mod tests {
 
         drop(state);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fractional_widths_do_not_discard_other_settings() {
+        let cfg: AppConfig = serde_json::from_value(serde_json::json!({
+            "sidebarWidth": 1000.25, "aiPanelWidth": 441.75, "locale": "test"
+        }))
+        .unwrap();
+        assert_eq!((cfg.sidebar_width, cfg.ai_panel_width), (340, 442));
+        assert_eq!(cfg.locale, "test");
     }
 
     #[test]

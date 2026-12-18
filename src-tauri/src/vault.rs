@@ -201,6 +201,10 @@ impl DbState {
         let mut install = || -> Result<()> {
             let tx = conn.transaction()?;
             replace_rows(&source, &tx)?;
+            // Restores copy rows only. Read the pitch from the source archive
+            // even when the live database has already upgraded its grid.
+            let version = source.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            crate::db::upgrade_grid(&tx, version)?;
             validate_content(&tx, root, false)?;
             rebuild_index(&tx, root)?;
             tx.execute("UPDATE vault_restore SET committed = 1", [])?;
