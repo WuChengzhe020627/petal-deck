@@ -55,11 +55,12 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 ### 2.4 Window Chrome & Layout Shell
 - **Topbar (`44px` height, integrated seamlessly into Sakura frame, draggable region)**:
   - Left: Space for macOS traffic lights (`76px` left inset on macOS) + Sidebar collapse button (`Cmd+[`).
-  - Right: Subtle Update pill (only shown when update available) + spring-expanding translucent pill Local Find bar (`Search for…`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
+  - Right: Subtle Update pill (only shown when update available) + spring-expanding workspace search pill (`Search for…`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
 - **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with a 260 ms ease-out)**:
   - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents).
   - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
-  - Show the decorative staff and petals above Settings in every workspace when at least 100 px remain below the list. It must never receive input, cover a page or increase scroll height.
+  - Blur and fade only the edges that have hidden rows. Keep the scrollbar and its pointer area clear. Collapse a deleted row smoothly and keep the adjacent selection in view.
+  - Show the First Bloom flower, a single note and petals on a staff that curves down at the right above Settings when at least 140 px remain below Pages. Keep it independent of the sample gallery. It must never receive input, cover a page or increase scroll height.
   - Bottom: Inset hairline divider + minimal `Settings` gear button.
 - **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page. Maintain a 640 px minimum grid width when cards are present. Allow horizontal scrolling inside the canvas at narrower sizes. Keep card positions synchronized with rail resizing.
 - **Right Lumen AI Island (`360px` default, resizable `300px-540px`, collapsible with unified animation)**:
@@ -72,7 +73,8 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer PingFang SC for Chinese on macOS and Microsoft YaHei UI on Windows. Use the same sans serif face at 11.5 px and regular weight for secondary model IDs in Settings and Lumen. Reserve monospace for paths, shortcuts and technical counters.
 - Bundle Latin variable WOFF2 files and their OFL notices in `public/fonts/`. The files come from the Latin standard normal builds of `@fontsource-variable/source-serif-4` and `@fontsource-variable/inter` 5.3.2. Keep text available offline.
 - Share selection and panel springs from `src/lib/motion.ts`. Slide the page dot with its background. Scale radio dots inside stationary rings. Use the same restrained selection motion for scope, search and future conversation switches. Respect reduced motion in CSS and Motion. Ignore shortcut keys while an input method is composing.
-- Play the three-petal splash once per cold launch. Mount the measured grid and editors underneath it, then fade the overlay with a single 1.2 s CSS timeline. Animate only transform and opacity. Remove the overlay on its own animation end and skip the sequence for reduced motion.
+- Draw a fine rose underline from left to right when editing names. Retract it toward the left on save or cancel. Space, Page and model rename controls offer a rose checkmark, Enter to confirm and Escape to cancel.
+- Play the three-petal splash once per cold launch. Balance a few falling petals above the logo with a wider staff below it. Mount the measured grid and editors underneath it, then fade the overlay with a single 1.2 s CSS timeline. Animate only transform and opacity. Remove the overlay on its own animation end and skip the sequence for reduced motion.
 - The Getting Started gallery contains First Bloom and First Phrase. Only seed empty workspaces. Resolve the bundled illustration previews without overwriting existing cards or files. Keep the staff decorative and free of song excerpts.
 
 ---
@@ -103,9 +105,9 @@ Data rules:
 - **Backup**: Settings provides `Open Data Folder`, `Export Vault (.zip)` (bundles `petal.db` + `files/`, excluding API key by default with optional toggle), and `Import Vault (.zip)`.
 
 ### 3.3 Core SQLite Schema
-- `spaces (id, name, icon, order_index, created_at, updated_at)`
+- `spaces (id, name, icon, accent, order_index, created_at, updated_at)`
 - `pages (id, space_id, title, icon, order_index, created_at, updated_at)`
-- `cards (id, page_id, type, title, x, y, w, h, tint, data_json, created_at, updated_at)`
+- `cards (id, page_id, type, title, show_title, x, y, w, h, tint, data_json, created_at, updated_at)`
 - `assets (id, space_id, page_id, card_id, original_name, mime_type, rel_path, extracted_text, created_at)`
 - `fts_index` (SQLite FTS5 virtual table indexing `card_id`, `page_id`, `space_id`, `title`, `plain_text`)
 - `chunks (id, space_id, page_id, card_id, asset_id, content, embedding_blob, model, updated_at)`
@@ -119,6 +121,8 @@ Data rules:
 ### 4.1 Interaction Modes
 - **Default Mode (Calm Read Mode)**: Zero clutter, clean text selection and copy, interactive checkboxes, lightbox previews, and one-click directory copy without accidental edits or card drags.
 - **Edit Mode (`Edit` / `Done` in topbar)**: Subtle rose dot-grid appears on canvas; cards reveal clean drag handles, free 2D placement (`noCompactor`, no forced vertical snapping), corner/edge resize handles, card tint/title/duplicate/delete controls, and inline content editing across all card types. Changes auto-save debounced to SQLite.
+- Animate handles, title spacing and toolbars in both directions, including narrow cards and hidden titles. Controls become inert immediately on Done. Honor reduced motion and allow the transition to reverse mid-flight.
+- Use one custom color picker for Space accents and card tints. Keep named presets and accept an opaque color via the palette, RGB triplet or hex input. Preview changes, restore the previous color on cancel and save valid custom values as `#RRGGBB` in the existing fields. Adapt card text contrast to the background.
 - **Page Templates**: When creating a new page, offer clean starter layouts (`Blank`, `Architecture Board`, `Comparison Sheet`, `Research Wall`).
 
 ### 4.2 The 9 Built-in Card Types
@@ -134,8 +138,14 @@ Data rules:
 
 ---
 
-## 5. Topbar Local Find (Word-Style, Free & Instant)
-- Triggered by clicking topbar search pill or pressing `Cmd/Ctrl + F`.
+## 5. Topbar Workspace Search
+
+### 5.1 M1 local navigation
+- Click the search pill or press `Cmd/Ctrl + F` to search all loaded Spaces, Pages, card titles and content, including file names and available extracted text. Search stays on the device.
+- Show a path and a highlighted match for each result. Count matching items once each. Prioritize titles and prefer the current page for ties.
+- Click or use the arrow keys and Enter to jump. After the target page mounts, scroll the canvas and the card's own viewport to reveal the match. Keep highlighting separate from the editor's document. Escape clears the search.
+
+### 5.2 M2 indexed search and per-occurrence navigation
 - **In-Page Mode**:
   - Highlights every matching substring inside the current page's cards using soft rose mark (`#FCE8EE` background, `#2D2226` text) and marks the active occurrence with a crisp `#D96B88` outline.
   - Displays `3 / 12` counter + `Up` / `Down` buttons (`Enter` / `Shift+Enter` cycles matches and smoothly scrolls the matching card into view).

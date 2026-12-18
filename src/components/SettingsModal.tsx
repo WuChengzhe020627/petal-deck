@@ -72,6 +72,7 @@ export function SettingsModal({
   const { t } = useI18n();
   const prefersReduced = useReducedMotion();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const renameButtonRef = useRef<HTMLButtonElement>(null);
   const [picker, setPicker] = useState<"chat" | "embedding" | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [confirmDeleteModelId, setConfirmDeleteModelId] = useState<
@@ -174,10 +175,10 @@ export function SettingsModal({
     });
   };
 
-  const commitModelRename = (id: string) => {
+  const commitModelRename = (model: SavedChatModel) => {
     const trimmed = editingNameDraft.trim();
-    if (trimmed) {
-      handleRenameModel(id, trimmed);
+    if (trimmed && trimmed !== model.displayName) {
+      handleRenameModel(model.id, trimmed);
     }
     setEditingModelId(null);
   };
@@ -357,6 +358,9 @@ export function SettingsModal({
                           config.activeChatModelId;
                         const isConfirming = confirmDeleteModelId === model.id;
                         const isEditing = editingModelId === model.id;
+                        const renameLabel = isEditing
+                          ? t("settings.saveName")
+                          : t("settings.renameModel");
                         return (
                           <motion.div
                             key={model.id}
@@ -383,6 +387,34 @@ export function SettingsModal({
                               />
                             )}
                             <div
+                              onBlur={(event) => {
+                                if (
+                                  isEditing &&
+                                  !event.currentTarget.contains(
+                                    event.relatedTarget,
+                                  )
+                                ) {
+                                  commitModelRename(model);
+                                }
+                              }}
+                              onKeyDown={(event) => {
+                                if (
+                                  !isEditing ||
+                                  event.nativeEvent.isComposing ||
+                                  event.keyCode === 229 ||
+                                  (event.key !== "Enter" &&
+                                    event.key !== "Escape")
+                                )
+                                  return;
+                                event.stopPropagation();
+                                event.preventDefault();
+                                if (event.key === "Enter")
+                                  commitModelRename(model);
+                                else setEditingModelId(null);
+                                renameButtonRef.current?.focus({
+                                  preventScroll: true,
+                                });
+                              }}
                               className={`relative group flex items-center gap-2 h-12 px-2.5 rounded-[10px] transition-colors ${
                                 isActive ? "" : "hover:bg-(--card-tint-rose)"
                               }`}
@@ -437,49 +469,44 @@ export function SettingsModal({
                                 </span>
 
                                 <div className="min-w-0 flex-1">
-                                  {isEditing ? (
-                                    <input
-                                      autoFocus
-                                      type="text"
-                                      value={editingNameDraft}
-                                      onChange={(e) =>
-                                        setEditingNameDraft(e.target.value)
-                                      }
-                                      onKeyDown={(e) => {
-                                        if (
-                                          e.nativeEvent.isComposing ||
-                                          e.keyCode === 229
-                                        )
-                                          return;
-                                        if (e.key === "Enter") {
-                                          e.preventDefault();
-                                          commitModelRename(model.id);
-                                        } else if (e.key === "Escape") {
-                                          e.stopPropagation();
-                                          e.preventDefault();
-                                          setEditingModelId(null);
-                                        }
-                                      }}
-                                      onBlur={() => commitModelRename(model.id)}
-                                      placeholder={t(
-                                        "settings.displayNamePlaceholder",
-                                      )}
-                                      aria-label={t(
-                                        "settings.displayNamePlaceholder",
-                                      )}
-                                      className="pointer-events-auto block h-5 w-full rounded-[6px] border border-(--accent) bg-white px-1.5 text-[13px] font-medium text-(--ink-primary) outline-none"
-                                    />
-                                  ) : (
-                                    <div
-                                      className={`text-[13px] leading-[18px] font-medium truncate ${
-                                        isActive
+                                  {/* Only the name lifts. The ID and radio stay on their original baselines. */}
+                                  <div
+                                    data-editing={isEditing}
+                                    className={`petal-name-line h-[18px] text-[13px] leading-[18px] font-medium transition-[translate,color] duration-150 ease-out ${
+                                      isEditing
+                                        ? "-translate-y-px text-(--ink-primary)"
+                                        : isActive
                                           ? "text-(--accent-hover)"
                                           : "text-(--ink-primary)"
-                                      }`}
-                                    >
-                                      {model.displayName}
-                                    </div>
-                                  )}
+                                    }`}
+                                  >
+                                    {isEditing ? (
+                                      <input
+                                        autoFocus
+                                        type="text"
+                                        value={editingNameDraft}
+                                        onFocus={(event) =>
+                                          event.currentTarget.select()
+                                        }
+                                        onChange={(event) =>
+                                          setEditingNameDraft(
+                                            event.target.value,
+                                          )
+                                        }
+                                        placeholder={t(
+                                          "settings.displayNamePlaceholder",
+                                        )}
+                                        aria-label={t(
+                                          "settings.displayNamePlaceholder",
+                                        )}
+                                        className="pointer-events-auto block h-full w-full appearance-none bg-transparent outline-none"
+                                      />
+                                    ) : (
+                                      <div className="truncate">
+                                        {model.displayName}
+                                      </div>
+                                    )}
+                                  </div>
                                   <div className="petal-model-id truncate">
                                     {model.modelId}
                                   </div>
@@ -508,71 +535,80 @@ export function SettingsModal({
                                       {t("settings.confirmDeleteModel")}
                                     </button>
                                   </>
-                                ) : isEditing ? (
-                                  <PetalTooltip label={t("settings.saveName")}>
-                                    <button
-                                      type="button"
-                                      onMouseDown={(e) => e.preventDefault()}
-                                      onClick={() => {
-                                        commitModelRename(model.id);
-                                      }}
-                                      aria-label={t("settings.saveName")}
-                                      className="w-6 h-6 rounded-[7px] flex items-center justify-center text-(--accent) bg-white border border-[#F3CCD9] hover:bg-(--accent-soft)"
-                                    >
-                                      <Check
-                                        className="w-3.5 h-3.5"
-                                        strokeWidth={1.5}
-                                      />
-                                    </button>
-                                  </PetalTooltip>
                                 ) : (
-                                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
-                                    <PetalTooltip
-                                      label={t("settings.renameModel")}
-                                    >
+                                  <div
+                                    className={`flex items-center transition-opacity duration-150 ${
+                                      isEditing
+                                        ? "opacity-100"
+                                        : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                                    }`}
+                                  >
+                                    <PetalTooltip label={renameLabel}>
                                       <button
+                                        ref={isEditing ? renameButtonRef : null}
                                         type="button"
+                                        onMouseDown={(event) => {
+                                          if (isEditing) event.preventDefault();
+                                        }}
                                         onClick={() => {
+                                          if (isEditing) {
+                                            commitModelRename(model);
+                                            return;
+                                          }
                                           setConfirmDeleteModelId(null);
                                           setEditingModelId(model.id);
                                           setEditingNameDraft(
                                             model.displayName,
                                           );
                                         }}
-                                        aria-label={t("settings.renameModel")}
-                                        className="w-6 h-6 rounded-[7px] flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary) hover:bg-white/95 transition-colors"
+                                        aria-label={renameLabel}
+                                        className={`relative w-6 h-6 rounded-[7px] grid place-items-center border transition-colors ${
+                                          isEditing
+                                            ? "text-(--accent) bg-white border-(--accent)/20 hover:bg-(--accent-soft)"
+                                            : "text-(--ink-muted) border-transparent hover:text-(--ink-primary) hover:bg-white/95"
+                                        }`}
                                       >
                                         <Pencil
-                                          className="w-3.5 h-3.5"
+                                          className={`col-start-1 row-start-1 w-3.5 h-3.5 transition-[scale,opacity] duration-150 ${isEditing ? "scale-75 opacity-0" : "scale-100 opacity-100"}`}
+                                          strokeWidth={1.5}
+                                        />
+                                        <Check
+                                          className={`col-start-1 row-start-1 w-3.5 h-3.5 transition-[scale,opacity] duration-150 ${isEditing ? "scale-100 opacity-100" : "scale-75 opacity-0"}`}
                                           strokeWidth={1.5}
                                         />
                                       </button>
                                     </PetalTooltip>
-                                    {config.chatModels.length > 1 ? (
-                                      <PetalTooltip
-                                        label={t("settings.deleteModel")}
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setEditingModelId(null);
-                                            setConfirmDeleteModelId(model.id);
-                                          }}
-                                          aria-label={t("settings.deleteModel")}
-                                          className="w-6 h-6 rounded-[7px] flex items-center justify-center text-(--ink-muted) hover:text-(--danger) hover:bg-[#FFF0F3] transition-colors"
+                                    <div
+                                      inert={isEditing}
+                                      className={`flex justify-end overflow-hidden transition-[width,opacity] duration-200 ease-out ${
+                                        isEditing
+                                          ? "w-0 opacity-0"
+                                          : "w-[26px] opacity-100"
+                                      }`}
+                                    >
+                                      {config.chatModels.length > 1 && (
+                                        <PetalTooltip
+                                          label={t("settings.deleteModel")}
                                         >
-                                          <Trash2
-                                            className="w-3.5 h-3.5"
-                                            strokeWidth={1.5}
-                                          />
-                                        </button>
-                                      </PetalTooltip>
-                                    ) : (
-                                      <span
-                                        className="w-6 h-6 inline-block"
-                                        aria-hidden="true"
-                                      />
-                                    )}
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingModelId(null);
+                                              setConfirmDeleteModelId(model.id);
+                                            }}
+                                            aria-label={t(
+                                              "settings.deleteModel",
+                                            )}
+                                            className="w-6 h-6 rounded-[7px] flex items-center justify-center text-(--ink-muted) hover:text-(--danger) hover:bg-[#FFF0F3] transition-colors"
+                                          >
+                                            <Trash2
+                                              className="w-3.5 h-3.5"
+                                              strokeWidth={1.5}
+                                            />
+                                          </button>
+                                        </PetalTooltip>
+                                      )}
+                                    </div>
                                   </div>
                                 )}
                               </div>

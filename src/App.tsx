@@ -15,6 +15,7 @@ import {
   createDefaultCardPayload,
   createSampleWorkspaceSeed,
 } from "@/data/seed";
+import { searchWorkspace, type SearchJump } from "@/lib/workspaceSearch";
 import { I18nProvider } from "@/i18n";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import {
@@ -38,44 +39,12 @@ import type {
   CardLayoutPatch,
   CardRecord,
   CardType,
-  DirectoryCardData,
-  MediaCardData,
   MediaItem,
-  NoteCardData,
   PageRecord,
   PageTemplateId,
   SpaceAccent,
   SpaceRecord,
-  TableCardData,
 } from "@/types/workspace";
-
-function getCardSearchText(card: CardRecord): string {
-  const parts: string[] = [card.title];
-  if (card.type === "note") {
-    const html = (card.data as NoteCardData).html ?? "";
-    parts.push(html.replace(/<[^>]+>/g, " "));
-  } else if (card.type === "table") {
-    const table = card.data as TableCardData;
-    table.columns.forEach((c) => parts.push(c.label));
-    table.rows.forEach((r) => {
-      Object.values(r.cells).forEach((v) => parts.push(v));
-    });
-  } else if (card.type === "media") {
-    const media = card.data as MediaCardData;
-    media.items.forEach((item) => parts.push(item.name));
-  } else if (card.type === "directory") {
-    const dir = card.data as DirectoryCardData;
-    dir.entries.forEach((entry) => {
-      parts.push(
-        entry.label,
-        entry.primary,
-        entry.secondary ?? "",
-        entry.tag ?? "",
-      );
-    });
-  }
-  return parts.join(" ").toLowerCase();
-}
 
 export function App() {
   const hostPlatform = useMemo(() => detectHostPlatform(), []);
@@ -92,6 +61,7 @@ export function App() {
   const [activePageId, setActivePageId] = useState<string>("");
   const [editMode, setEditMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -228,17 +198,34 @@ export function App() {
     [cards, activePage],
   );
 
-  const matchedCardIds = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return new Set<string>();
-    const ids = new Set<string>();
-    for (const card of pageCards) {
-      if (getCardSearchText(card).includes(q)) {
-        ids.add(card.id);
+  const term = searchQuery.trim().replace(/\s+/g, " ");
+  const results = useMemo(
+    () => searchWorkspace(spaces, pages, cards, term, activePageId),
+    [spaces, pages, cards, term, activePageId],
+  );
+  const matchedCardIds = useMemo(
+    () => new Set(results.flatMap((hit) => hit.cardId ? [hit.cardId] : [])),
+    [results],
+  );
+
+  const changeSearch = (value: string) => {
+    setSearchQuery(value);
+    setSearchJump(null);
+  };
+
+  // A debounced rename or edit must never upsert an item after deletion.
+  const cancelPageSaves = (pageIds: Set<string>) => {
+    for (const id of pageIds) {
+      window.clearTimeout(pageSaveTimers.current[id]);
+      delete pageSaveTimers.current[id];
+    }
+    for (const card of cards) {
+      if (pageIds.has(card.pageId)) {
+        window.clearTimeout(cardSaveTimers.current[card.id]);
+        delete cardSaveTimers.current[card.id];
       }
     }
-    return ids;
-  }, [pageCards, searchQuery]);
+  };
 
   // Space handlers
   const handleSelectSpace = (spaceId: string) => {
@@ -247,7 +234,7 @@ export function App() {
       .filter((p) => p.spaceId === spaceId)
       .sort((a, b) => a.orderIndex - b.orderIndex)[0];
     setActivePageId(firstPage?.id ?? "");
-    setSearchQuery("");
+    changeSearch("");
   };
 
   const handleCreateSpace = async (
@@ -284,10 +271,10 @@ export function App() {
     await upsertPage(defaultPage);
   };
 
-  const handleRenameSpace = async (spaceId: string, name: string) => {
+  const handleUpdateSpace = async (spaceId: string, patch: Partial<Pick<SpaceRecord, "name" | "accent">>) => {
     const target = spaces.find((s) => s.id === spaceId);
     if (!target) return;
-    const updated: SpaceRecord = { ...target, name, updatedAt: Date.now() };
+    const updated: SpaceRecord = { ...target, ...patch, updatedAt: Date.now() };
     setSpaces((prev) => prev.map((s) => (s.id === spaceId ? updated : s)));
     await upsertSpace(updated);
   };
@@ -300,6 +287,7 @@ export function App() {
     );
     const remainingPages = pages.filter((p) => p.spaceId !== spaceId);
 
+    cancelPageSaves(removedPageIds);
     setSpaces(remainingSpaces);
     setPages(remainingPages);
     setCards((prev) => prev.filter((c) => !removedPageIds.has(c.pageId)));
@@ -357,14 +345,14 @@ export function App() {
 
   const handleDeletePage = async (pageId: string) => {
     if (spacePages.length <= 1) return;
+    cancelPageSaves(new Set([pageId]));
     const nextPages = pages.filter((p) => p.id !== pageId);
     setPages(nextPages);
     setCards((prev) => prev.filter((c) => c.pageId !== pageId));
 
     if (activePageId === pageId) {
-      const fallback = nextPages
-        .filter((p) => p.spaceId === activeSpaceId)
-        .sort((a, b) => a.orderIndex - b.orderIndex)[0];
+      const index = spacePages.findIndex((page) => page.id === pageId);
+      const fallback = spacePages[index + 1] ?? spacePages[index - 1];
       setActivePageId(fallback?.id ?? "");
     }
 
@@ -451,6 +439,8 @@ export function App() {
   };
 
   const handleDeleteCard = async (cardId: string) => {
+    window.clearTimeout(cardSaveTimers.current[cardId]);
+    delete cardSaveTimers.current[cardId];
     setCards((prev) => prev.filter((c) => c.id !== cardId));
     await deleteCard(cardId);
   };
@@ -503,7 +493,12 @@ export function App() {
           aiPanelCollapsed={config.aiPanelCollapsed}
           editMode={editMode}
           searchQuery={searchQuery}
-          matchCount={matchedCardIds.size}
+          results={results}
+          onSelectResult={({ spaceId, pageId, cardId, mediaId }) => {
+            setActiveSpaceId(spaceId);
+            setActivePageId(pageId);
+            setSearchJump({ spaceId, pageId, cardId, mediaId, query: term });
+          }}
           searchInputRef={searchInputRef}
           onToggleSidebar={() =>
             updateConfig({
@@ -518,7 +513,7 @@ export function App() {
             })
           }
           onToggleEditMode={() => setEditMode((prev) => !prev)}
-          onSearchChange={setSearchQuery}
+          onSearchChange={changeSearch}
           onAddCard={(type) => void handleAddCard(type)}
           onMaximizedChange={setIsMaximized}
         />
@@ -543,11 +538,12 @@ export function App() {
                 onCreateSpace={(name, icon, accent) =>
                   void handleCreateSpace(name, icon, accent)
                 }
-                onRenameSpace={(id, name) => void handleRenameSpace(id, name)}
+                onRenameSpace={(id, name) => void handleUpdateSpace(id, { name })}
+                onChangeSpaceAccent={(id, accent) => void handleUpdateSpace(id, { accent })}
                 onDeleteSpace={(id) => void handleDeleteSpace(id)}
                 onSelectPage={(pageId) => {
                   setActivePageId(pageId);
-                  setSearchQuery("");
+                  changeSearch("");
                 }}
                 onCreatePage={(title, tpl) => void handleCreatePage(title, tpl)}
                 onRenamePage={handleRenamePage}
@@ -562,6 +558,7 @@ export function App() {
                 cards={pageCards}
                 editMode={editMode}
                 matchedCardIds={matchedCardIds}
+                searchJump={searchJump}
                 onRenamePage={handleRenamePage}
                 onAddCard={(type) => void handleAddCard(type)}
                 onUpdateCard={handleUpdateCard}

@@ -16,6 +16,28 @@ import type {
 
 const LS_WORKSPACE_KEY = "petaldeck.workspace.v1";
 
+// Keep extracted text out of the serialized card payload.
+const assetText = new Map<string, string>();
+
+function isTextFile(name: string, mimeType: string) {
+  return mimeType.startsWith("text/") || /\.(md|txt|csv|tsv|json)$/i.test(name);
+}
+
+export function mediaSearchText(item: MediaItem): string {
+  const saved = assetText.get(item.assetId ?? item.id);
+  if (saved !== undefined) return saved;
+  // Browser-only workspaces keep the original file in a data URL.
+  if (!item.previewUrl || !isTextFile(item.name, item.mimeType)) return "";
+  const base64 = item.previewUrl.split(";base64,")[1];
+  if (!base64) return "";
+  try {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return "";
+  }
+}
+
 export const DEFAULT_CHAT_MODELS: SavedChatModel[] = [
   {
     id: "preset-gemini-flash",
@@ -125,6 +147,10 @@ function writeLocalSnapshot(snapshot: WorkspaceSnapshot): void {
 export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
   if (isTauriRuntime()) {
     const snap = await invoke<WorkspaceSnapshot>("load_workspace");
+    assetText.clear();
+    for (const asset of snap.assets) {
+      if (asset.extractedText) assetText.set(asset.id, asset.extractedText);
+    }
     return {
       ...snap,
       config: normalizeConfig(snap.config),
@@ -281,13 +307,8 @@ export async function storeMediaFile(params: {
 }): Promise<MediaItem> {
   const { spaceId, pageId, cardId, file } = params;
   const base64Data = await readFileAsBase64(file);
-  const extractedText =
-    file.type.startsWith("text/") ||
-    /\.(md|txt|csv|tsv|json)$/i.test(file.name)
-      ? await file.text()
-      : "";
-
   if (isTauriRuntime()) {
+    const extractedText = isTextFile(file.name, file.type) ? await file.text() : "";
     const record = await invoke<AssetRecord>("store_asset", {
       input: {
         spaceId,
@@ -299,6 +320,7 @@ export async function storeMediaFile(params: {
         extractedText,
       },
     });
+    if (extractedText) assetText.set(record.id, extractedText);
     return {
       id: record.id,
       assetId: record.id,
@@ -326,6 +348,7 @@ export async function deleteStoredAsset(assetId?: string): Promise<void> {
   if (!assetId) return;
   if (isTauriRuntime()) {
     await invoke("delete_asset", { assetId });
+    assetText.delete(assetId);
   }
 }
 

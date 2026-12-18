@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
@@ -18,6 +19,7 @@ import {
 import { useI18n } from "@/i18n";
 import type { NoteCardData } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
+import { EditPopover, EditTools } from "./EditTools";
 import { CalloutExtension } from "./tiptapCallout";
 
 interface NoteCardProps {
@@ -159,7 +161,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
         class: "petal-prosemirror min-h-full",
       },
       handleKeyDown: (_view, event) => {
-        if (event.isComposing || event.keyCode === 229) return false;
+        if (!editorRef.current?.isEditable || event.isComposing || event.keyCode === 229) return false;
         if (!slashStateRef.current.open || filteredSlashRef.current.length === 0) {
           return false;
         }
@@ -197,10 +199,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     },
     onFocus: () => setFocused(true),
     onBlur: () => {
-      window.setTimeout(() => {
-        setFocused(false);
-        setSlashState((prev) => ({ ...prev, open: false }));
-      }, 150);
+      setFocused(false);
+      setSlashState((prev) => (prev.open ? { ...prev, open: false } : prev));
     },
     onUpdate: ({ editor: ed }) => {
       onChangeRef.current({ html: ed.getHTML() });
@@ -215,7 +215,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     editorRef.current = editor;
   }, [editor]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editor) return;
     editor.setEditable(editMode, false);
     if (!editMode) {
@@ -225,6 +225,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   }, [editor, editMode]);
 
   function detectSlashTrigger(ed: NonNullable<typeof editor>) {
+    if (!ed.isEditable) return;
     const { selection } = ed.state;
     if (!selection.empty) {
       setSlashState((prev) => (prev.open ? { ...prev, open: false } : prev));
@@ -254,7 +255,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     cmd: SlashCommandOption,
     targetEditor: NonNullable<typeof editor> | null = editorRef.current,
   ) {
-    if (!targetEditor) return;
+    if (!targetEditor?.isEditable) return;
     const { from, to } = slashStateRef.current;
     targetEditor.chain().focus().deleteRange({ from, to }).run();
     cmd.run(targetEditor);
@@ -262,12 +263,14 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   }
 
   if (!editor) return null;
+  const toolbarOpen = editMode && focused;
+  const activeFormat = (name: string) => toolbarOpen && editor.isActive(name);
 
   return (
     <div className="relative h-full flex flex-col">
       {/* Subtle formatting bar shown only while focused in Edit mode */}
-      {editMode && focused && (
-        <div className="petal-reveal mb-2 flex flex-wrap max-w-full items-center gap-0.5 px-1.5 py-1 rounded-[8px] bg-(--card-tint-rose) border border-(--card-border) w-fit shrink-0">
+      <EditTools open={toolbarOpen}>
+        <div className="petal-fixed-ink mb-2 flex flex-wrap max-w-full items-center gap-0.5 px-1.5 py-1 rounded-[8px] bg-(--card-tint-rose) border border-(--card-border) w-fit">
           <PetalTooltip label={t("noteCard.toolbarBold")}>
             <button
               type="button"
@@ -276,7 +279,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                 editor.chain().focus().toggleBold().run();
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                editor.isActive("bold")
+                activeFormat("bold")
                   ? "bg-(--accent) text-white"
                   : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
               }`}
@@ -292,7 +295,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                 editor.chain().focus().toggleItalic().run();
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                editor.isActive("italic")
+                activeFormat("italic")
                   ? "bg-(--accent) text-white"
                   : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
               }`}
@@ -308,7 +311,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                 editor.chain().focus().toggleCode().run();
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                editor.isActive("code")
+                activeFormat("code")
                   ? "bg-(--accent) text-white"
                   : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
               }`}
@@ -324,7 +327,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                 editor.chain().focus().toggleBulletList().run();
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                editor.isActive("bulletList")
+                activeFormat("bulletList")
                   ? "bg-(--accent) text-white"
                   : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
               }`}
@@ -340,7 +343,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                 editor.chain().focus().toggleTaskList().run();
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                editor.isActive("taskList")
+                activeFormat("taskList")
                   ? "bg-(--accent) text-white"
                   : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
               }`}
@@ -356,7 +359,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                 editor.chain().focus().toggleCallout().run();
               }}
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                editor.isActive("callout")
+                activeFormat("callout")
                   ? "bg-(--accent) text-white"
                   : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
               }`}
@@ -365,7 +368,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
             </button>
           </PetalTooltip>
         </div>
-      )}
+      </EditTools>
 
       {/* Editor Body */}
       <div
@@ -377,33 +380,35 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       </div>
 
       {/* Slash Command Menu */}
-      {editMode && slashState.open && filteredSlash.length > 0 && (
-        <div className="petal-reveal petal-scroll absolute left-0 bottom-1 w-52 max-w-full max-h-full rounded-[12px] petal-popover p-1 z-30">
-          {filteredSlash.map((cmd, idx) => {
-            const Icon = cmd.icon;
-            const active = idx === slashIndex;
-            return (
-              <button
-                ref={active ? selectedCommand : undefined}
-                key={cmd.id}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  executeSlashCommand(cmd);
-                }}
-                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-[12.5px] transition-colors ${
-                  active
-                    ? "bg-(--accent-soft) text-(--ink-primary) font-medium"
-                    : "text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary)"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 text-(--accent)" strokeWidth={1.7} />
-                <span>{t(cmd.labelKey)}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <AnimatePresence>
+        {editMode && slashState.open && filteredSlash.length > 0 && (
+          <EditPopover className="petal-fixed-ink petal-scroll absolute left-0 bottom-1 w-52 max-w-full max-h-full rounded-[12px] petal-popover p-1 z-30">
+            {filteredSlash.map((cmd, idx) => {
+              const Icon = cmd.icon;
+              const active = idx === slashIndex;
+              return (
+                <button
+                  ref={active ? selectedCommand : undefined}
+                  key={cmd.id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    executeSlashCommand(cmd);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-[12.5px] transition-colors ${
+                    active
+                      ? "bg-(--accent-soft) text-(--ink-primary) font-medium"
+                      : "text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary)"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 text-(--accent)" strokeWidth={1.7} />
+                  <span>{t(cmd.labelKey)}</span>
+                </button>
+              );
+            })}
+          </EditPopover>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import {
   fetchOpenRouterEmbeddingModels,
 } from "@/lib/openrouter";
 import type { OpenRouterModelOption } from "@/types/workspace";
+import { InlineRename } from "./InlineRename";
 import { PetalTooltip } from "./PetalTooltip";
 
 interface MorphingModelPickerProps {
@@ -54,7 +55,7 @@ export function MorphingModelPicker({
   const listRef = useRef<HTMLDivElement>(null);
   const listId = `${mode}-options`;
   const [query, setQuery] = useState("");
-  const [draft, setDraft] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   const [fetching, setFetching] = useState(false);
   const [fetchStatus, setFetchStatus] = useState<"idle" | "ok" | "fallback">(
@@ -144,12 +145,6 @@ export function MorphingModelPicker({
     dismiss();
   };
 
-  const finishRename = () => {
-    const name = draft?.trim();
-    if (name && name !== triggerLabel) onRename?.(name);
-    setDraft(null);
-  };
-
   const handleSearchKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (
       event.nativeEvent.isComposing ||
@@ -182,7 +177,8 @@ export function MorphingModelPicker({
     <div
       ref={open ? ref : undefined}
       data-model-picker={mode}
-      className="petal-field relative w-full rounded-[11px] overflow-hidden"
+      data-editing={renaming}
+      className="petal-field petal-name-line petal-embedding-name relative w-full rounded-[11px] overflow-hidden"
       onKeyDown={(event) => {
         if (
           open &&
@@ -196,41 +192,16 @@ export function MorphingModelPicker({
         }
       }}
     >
-      {draft !== null ? (
-        <div className="h-[34px] pl-3 pr-2 flex items-center gap-2">
-          <input
+      {renaming && onRename ? (
+        <div className="h-[34px] pl-3 pr-2 flex items-center text-[13px] font-medium">
+          <InlineRename
             id={`${mode}-trigger`}
-            autoFocus
-            aria-label={t("settings.displayNamePlaceholder")}
-            value={draft}
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={finishRename}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229)
-                return;
-              if (event.key !== "Enter" && event.key !== "Escape") return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (event.key === "Enter") finishRename();
-              else setDraft(null);
-              requestAnimationFrame(() =>
-                triggerRef.current?.focus({ preventScroll: true }),
-              );
-            }}
-            className="min-w-0 flex-1 text-[13px] font-medium outline-none"
+            label={t("settings.displayNamePlaceholder")}
+            name={triggerLabel}
+            onSave={onRename}
+            onClose={() => setRenaming(false)}
+            returnFocus={triggerRef}
           />
-          <PetalTooltip label={t("settings.saveName")}>
-            <button
-              type="button"
-              aria-label={t("settings.saveName")}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={finishRename}
-              className="w-6 h-6 rounded-[7px] flex items-center justify-center text-(--accent) hover:bg-(--accent-soft)"
-            >
-              <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-          </PetalTooltip>
         </div>
       ) : (
         <button
@@ -274,7 +245,7 @@ export function MorphingModelPicker({
           </motion.span>
         </button>
       )}
-      {onRename && draft === null && (
+      {onRename && !renaming && (
         <div className="absolute right-8 top-[5px] flex">
           <PetalTooltip label={t("settings.renameEmbedding")}>
             <button
@@ -282,7 +253,7 @@ export function MorphingModelPicker({
               aria-label={t("settings.renameEmbedding")}
               onClick={() => {
                 onOpenChange(false);
-                setDraft(triggerLabel);
+                setRenaming(true);
               }}
               className="w-6 h-6 rounded-[7px] inline-flex items-center justify-center text-(--ink-muted) hover:text-(--accent) hover:bg-(--accent-soft) transition-colors"
             >

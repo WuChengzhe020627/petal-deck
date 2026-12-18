@@ -3,6 +3,7 @@ import { Check, Copy, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import type { DirectoryCardData, DirectoryEntry } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
+import { EditTools, useEditSurface } from "./EditTools";
 
 interface DirectoryCardProps {
   data: DirectoryCardData;
@@ -16,6 +17,7 @@ export function DirectoryCard({
   onChange,
 }: DirectoryCardProps) {
   const { t } = useI18n();
+  const surface = useEditSurface(editMode);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const updateEntry = (entryId: string, patch: Partial<DirectoryEntry>) => {
@@ -60,7 +62,7 @@ export function DirectoryCard({
   return (
     <div className="h-full flex flex-col @container">
       {/* Borderless De-boxified Structured Rows separated by Hairline Dividers */}
-      <div className="flex-1 petal-scroll pr-0.5 divide-y divide-[#EFE6E9]">
+      <div ref={surface} className="flex-1 petal-scroll pr-0.5 divide-y divide-[#EFE6E9]">
         {data.entries.map((entry) => {
           const isCopied = copiedId === entry.id;
           return (
@@ -161,8 +163,8 @@ export function DirectoryCard({
         })}
       </div>
 
-      {editMode && (
-        <div className="pt-2 shrink-0">
+      <EditTools open={editMode}>
+        <div className="pt-2">
           <button
             type="button"
             onClick={addEntry}
@@ -172,7 +174,7 @@ export function DirectoryCard({
             <span>{t("directoryCard.addItem")}</span>
           </button>
         </div>
-      )}
+      </EditTools>
     </div>
   );
 }

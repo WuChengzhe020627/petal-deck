@@ -1,0 +1,69 @@
+.petal-color-plane,
+.petal-color-hue {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.petal-color-plane {
+  height: 80px;
+  border-radius: 9px;
+  background-image:
+    linear-gradient(#0000, #000), linear-gradient(to right, #fff, #fff0);
+  box-shadow: inset 0 0 0 1px #30242d1f;
+  cursor: crosshair;
+}
+
+.petal-color-hue {
+  height: 20px;
+  cursor: pointer;
+}
+
+.petal-color-hue::before {
+  content: "";
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 99px;
+  background: linear-gradient(
+    to right,
+    #f00,
+    #ff0,
+    #0f0,
+    #0ff,
+    #00f,
+    #f0f,
+    #f00
+  );
+  box-shadow: inset 0 0 0 1px #30242d14;
+}
+
+.petal-color-plane [role="slider"]:focus-visible {
+  outline: none;
+  background-color: #ffffffb3;
+  box-shadow: 0 0 0 1px #30242d59;
+}
+
+.petal-color-hue [role="slider"]:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.petal-color-thumb {
+  pointer-events: none;
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border-radius: 100%;
+  border: 2px solid white;
+  box-shadow:
+    0 0 0 1px #30242d40,
+    0 1px 4px #30242d55;
+  transform: translate(-50%, -50%);
+  transition: scale 120ms ease;
+  transform-origin: 0 0;
+}
+
+.petal-color-plane:active .petal-color-thumb,
+.petal-color-hue:active .petal-color-thumb {
+  scale: 1.12;
+}

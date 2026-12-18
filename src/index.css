@@ -30,6 +30,9 @@
   --card-tint-cream: #FFFBF5;
   --card-tint-lilac: #F8F6FC;
   --card-tint-sage: #F5FAF7;
+}
+
+:root, .petal-fixed-ink {
   --accent: #C2436B;
   --accent-hover: #AD355B;
   --accent-soft: #FEF1F5;
@@ -38,7 +41,9 @@
   --ink-secondary: #71636D;
   --ink-muted: #897780;
   --danger: #D1435B;
+}
 
+:root {
   --shadow-island:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
     0 0 0 1px rgba(127, 56, 83, 0.055),
@@ -86,6 +91,36 @@ body,
   font-family: "Source Serif 4", "PingFang SC", "Microsoft YaHei UI", Georgia, serif;
   letter-spacing: -0.025em;
 }
+
+/* Custom tints retain the exact chosen color. Light tool surfaces keep their own ink. */
+[data-ink="deep"] {
+  --ink-body: #30242d;
+  --ink-secondary: #241d22;
+  --ink-muted: #362832;
+}
+
+[data-ink="black"] {
+  --ink-primary: #000;
+  --ink-body: #000;
+  --ink-secondary: #000;
+  --ink-muted: #000;
+  --accent-hover: #240814;
+}
+
+[data-ink="light"] {
+  --ink-primary: #fff;
+  --ink-body: #fff;
+  --ink-secondary: #fff;
+  --ink-muted: #fff;
+  --accent-soft: #321e2c;
+  --accent-hover: #fff;
+  --accent: #ffcfdf;
+  --danger: #ffd6d7;
+}
+
+[data-ink] input::placeholder { color: var(--ink-muted); }
+[data-ink] .petal-prosemirror pre { background-color: var(--accent-soft); }
+[data-ink="light"] .petal-prosemirror input[type="checkbox"]:checked { --accent: #c2436b; }
 
 .petal-card-title {
   color: var(--ink-primary);
@@ -187,18 +222,18 @@ input, textarea, [contenteditable] {
 .petal-staff-space::before {
   content: "";
   position: absolute;
-  bottom: 9px;
+  bottom: 7px;
   left: 0;
-  width: min(90%, 188px);
-  aspect-ratio: 188 / 76;
+  width: min(100%, 264px);
+  aspect-ratio: 236 / 108;
   background: url("./data/petal-staff.svg") no-repeat center / contain;
   opacity: 0;
   transition: opacity 180ms ease;
 }
 
-@container (min-height: 100px) {
+@container (min-height: 140px) {
   .petal-staff-space::before {
-    opacity: 0.78;
+    opacity: 0.86;
   }
 }
 
@@ -221,6 +256,37 @@ input, textarea, [contenteditable] {
   line-height: 16px;
   font-weight: 400;
 }
+
+.petal-name-line {
+  position: relative;
+}
+
+.petal-name-line::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 1px;
+  pointer-events: none;
+  background: var(--accent);
+  transform-origin: left;
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 200ms ease-out, opacity 200ms ease-out;
+}
+
+.petal-name-line:not([data-editing]):focus-within::after,
+.petal-name-line[data-editing="true"]::after {
+  transform: scaleX(1);
+  opacity: .65;
+}
+
+/* The line belongs to the persistent row so it can retract after the input unmounts. */
+.petal-name-line:is(.petal-page-name, .petal-space-name, .petal-embedding-name)::after {
+  z-index: 10;
+  inset: calc(50% + 10px) 34px auto 26px;
+}
+.petal-name-line.petal-space-name::after { left: 24px; }
+.petal-name-line.petal-embedding-name::after { left: 12px; top: 27px; }
 
 .font-mono-petal {
   font-family: "SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace;
@@ -274,6 +340,26 @@ input, textarea, [contenteditable] {
   isolation: isolate;
 }
 
+::highlight(petal-find) {
+  color: #39202c;
+  background: #facddd;
+}
+
+[data-search-current]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px rgba(194, 67, 107, 0.52), inset 0 0 22px #f8b0c980;
+  opacity: 0;
+  animation: petalFindPulse 1.3s ease-out;
+}
+
+@keyframes petalFindPulse {
+  18%, 38% { opacity: 1; }
+}
+
 .petal-canvas > div::before {
   content: "";
   position: absolute;
@@ -292,6 +378,56 @@ input, textarea, [contenteditable] {
 @keyframes petalReveal {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+.petal-card-head {
+  height: 47px;
+  overflow: hidden;
+  transition: height 200ms ease-out, opacity 160ms ease-out;
+}
+
+.petal-card-grip {
+  opacity: 0;
+  transform: translateX(-5px) scale(.8);
+  transition: transform 190ms ease-out, opacity 150ms ease-out;
+}
+
+.petal-card-label {
+  transition: margin 200ms cubic-bezier(.25, .72, .28, 1);
+}
+
+article[data-editing="true"] .petal-card-grip {
+  opacity: 1;
+  transform: none;
+}
+
+article[data-editing="true"] .petal-card-label {
+  margin-inline: 22px 112px;
+}
+
+article[data-editing="true"] .petal-card-label.petal-confirming {
+  margin-right: 144px;
+}
+
+@container card (width < 310px) {
+  article[data-editing="true"] .petal-card-head { height: 81px; }
+  article[data-editing="true"] .petal-card-label,
+  article[data-editing="true"] .petal-card-label.petal-confirming { margin-right: 0; }
+}
+
+article[data-titled="false"][data-editing="false"] .petal-card-head {
+  height: 0;
+  opacity: 0;
+}
+
+.petal-edit-badge {
+  transition: opacity 150ms ease-out, transform 180ms ease-out;
+}
+
+.petal-edit-badge[aria-hidden="true"] {
+  opacity: 0;
+  transform: translateX(4px) scale(.95);
+  pointer-events: none;
 }
 
 .petal-page-enter {
@@ -582,6 +718,50 @@ input, textarea, [contenteditable] {
 .petal-prosemirror .petal-callout > :last-child { margin-bottom: 0; }
 
 /* Hardware-composited 60/120fps Cold Splash Keyframes (transform + opacity only) */
+.petal-splash-staff {
+  position: absolute;
+  top: 65%;
+  width: min(70vw, 825px);
+  aspect-ratio: 760 / 148;
+  background: url("./data/splash-staff.svg") center / contain no-repeat;
+  opacity: 0;
+}
+
+.petal-splash-drift span {
+  position: absolute;
+  width: 20px;
+  aspect-ratio: 3 / 4;
+  background: url("./data/drifting-petal.svg") center / contain no-repeat;
+  opacity: 0;
+}
+
+.petal-splash-drift span:nth-child(1) { left: 19%; top: 32%; --angle: 42deg; --drift: -25px; }
+.petal-splash-drift span:nth-child(2) { left: 34%; top: 15%; --angle: -63deg; --drift: 22px; width: 13px; }
+.petal-splash-drift span:nth-child(3) { left: 57%; top: 23%; --angle: 85deg; --drift: -29px; width: 17px; }
+.petal-splash-drift span:nth-child(4) { left: 72%; top: 9%; --angle: 15deg; --drift: 14px; width: 11px; }
+.petal-splash-drift span:nth-child(5) { left: 81%; top: 39%; --angle: -42deg; --drift: 26px; width: 24px; }
+
+.petal-splash-playing .petal-splash-drift span {
+  animation: petalDrift 1.2s ease-in-out both;
+}
+
+.petal-splash-playing .petal-splash-staff {
+  animation: petalStaff 1.2s ease-out both;
+}
+
+@keyframes petalDrift {
+  0% { opacity: 0; transform: translate3d(0,-38px,0) rotate(var(--angle)) scaleX(.6); }
+  42% { opacity: .54; }
+  55% { transform: translate3d(var(--drift),0,0) rotate(calc(var(--angle) + 36deg)); }
+  96%, 100% { opacity: 0; transform: translate3d(0,56px,0) rotate(calc(var(--angle) + 98deg)) scaleX(.6); }
+}
+
+@keyframes petalStaff {
+  0% { opacity: 0; transform: translate3d(-25px,10px,0); }
+  45% { opacity: .6; }
+  95%, 100% { opacity: 0; transform: translate3d(18px,-8px,0); }
+}
+
 @keyframes petalSplashOverlay {
   0%,
   61% {

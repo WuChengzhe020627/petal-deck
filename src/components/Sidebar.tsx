@@ -1,22 +1,40 @@
-import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AnimatePresence,
+  LayoutGroup,
+  motion,
+  useIsPresent,
+  useReducedMotion,
+} from "framer-motion";
 import {
   Check,
   ChevronsUpDown,
   Pencil,
+  Pipette,
   Plus,
   Settings,
   Trash2,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { panelSpring, popoverMotion, railTransition, selectionSpring } from "@/lib/motion";
+import { isHexColor } from "@/lib/color";
+import {
+  panelSpring,
+  popoverMotion,
+  railTransition,
+  selectionSpring,
+} from "@/lib/motion";
 import type {
+  HexColor,
   PageRecord,
   PageTemplateId,
+  PresetAccent,
   SpaceAccent,
   SpaceRecord,
 } from "@/types/workspace";
+import { ColorPalette } from "./ui/ColorPalette";
+import { InlineRename } from "./ui/InlineRename";
 import { PetalTooltip } from "./ui/PetalTooltip";
+import "./Sidebar.css";
 
 interface SidebarProps {
   collapsed: boolean;
@@ -29,6 +47,7 @@ interface SidebarProps {
   onWidthCommit: (finalWidth: number) => void;
   onSelectSpace: (spaceId: string) => void;
   onCreateSpace: (name: string, icon: string, accent: SpaceAccent) => void;
+  onChangeSpaceAccent: (id: string, accent: SpaceAccent) => void;
   onRenameSpace: (spaceId: string, name: string) => void;
   onDeleteSpace: (spaceId: string) => void;
   onSelectPage: (pageId: string) => void;
@@ -39,12 +58,138 @@ interface SidebarProps {
   onOpenSettings: () => void;
 }
 
-const ACCENT_DOT_COLORS: Record<SpaceAccent, string> = {
-  rose: "var(--accent)",
+const ACCENT_DOT_COLORS: Record<PresetAccent, HexColor> = {
+  rose: "#C2436B",
   plum: "#8C5B82",
   amber: "#BD824C",
   sage: "#568A6B",
 };
+
+function readAccent(value: string): SpaceAccent {
+  if (isHexColor(value)) return value;
+  return Object.hasOwn(ACCENT_DOT_COLORS, value)
+    ? (value as PresetAccent)
+    : "rose";
+}
+
+function accentHex(value: string): HexColor {
+  const accent = readAccent(value);
+  return isHexColor(accent) ? accent : ACCENT_DOT_COLORS[accent];
+}
+
+function AccentPresets({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (accent: PresetAccent) => void;
+}) {
+  const { t } = useI18n();
+  return (Object.keys(ACCENT_DOT_COLORS) as PresetAccent[]).map((accent) => (
+    <button
+      key={accent}
+      type="button"
+      onClick={() => onChange(accent)}
+      aria-label={t(`spaceAccents.${accent}`)}
+      aria-pressed={value === accent}
+      className="relative size-3.5 @min-[186px]:size-4 rounded-full transition-transform before:absolute before:-inset-0.5 hover:scale-110 aria-pressed:ring-2 aria-pressed:ring-offset-1 aria-pressed:ring-(--accent)"
+      style={{ backgroundColor: ACCENT_DOT_COLORS[accent] }}
+    />
+  ));
+}
+
+// Keep pointer-driven color updates local to the small editor. The workspace
+// and its page list only need to update after an explicit Apply.
+function SpaceColorEditor({
+  space,
+  initial,
+  onApply,
+  onCancel,
+}: {
+  space: SpaceRecord | null;
+  initial: SpaceAccent;
+  onApply: (accent: SpaceAccent) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState<SpaceAccent>(initial);
+  const [valid, setValid] = useState(true);
+  const [reset, setReset] = useState(0);
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  const editorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (document.activeElement?.matches(":focus-visible")) {
+      editorRef.current
+        ?.querySelector<HTMLElement>('[role="slider"]')
+        ?.focus({ preventScroll: true });
+    }
+  }, []);
+
+  return (
+    <motion.div
+      ref={editorRef}
+      inert={!present}
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: "auto", opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || isComposing(event.nativeEvent)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
+      transition={{ duration: reduced ? 0 : 0.19, ease: [0.22, 1, 0.36, 1] }}
+      className="overflow-hidden"
+    >
+      <div className="mx-auto max-w-[220px] px-0.5 py-2 space-y-2">
+        {space && (
+          <div className="flex items-center gap-1.5 px-0.5">
+            <span className="flex-1 min-w-0 truncate text-[12px] font-medium">
+              {space.name}
+            </span>
+            <AccentPresets
+              value={draft}
+              onChange={(accent) => {
+                setDraft(accent);
+                // Discard any unparseable text still in the palette's input.
+                if (!valid) setReset((revision) => revision + 1);
+                setValid(true);
+              }}
+            />
+          </div>
+        )}
+        <ColorPalette
+          key={reset}
+          value={accentHex(draft)}
+          onChange={(hex) => {
+            if (isHexColor(hex)) setDraft(hex);
+          }}
+          onValidityChange={setValid}
+        />
+        <div className="flex items-center justify-end gap-1">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="h-6 px-2 rounded-[7px] text-[11.5px] text-(--ink-secondary) hover:bg-(--accent-soft)"
+          >
+            {t("sidebar.cancel")}
+          </button>
+          <button
+            type="button"
+            disabled={!valid}
+            onClick={() => onApply(draft)}
+            className="h-6 px-2.5 rounded-[7px] text-[11.5px] font-medium bg-(--accent) hover:bg-(--accent-hover) text-white disabled:opacity-40"
+          >
+            {t("palette.apply")}
+          </button>
+        </div>
+      </div>
+      {space && <div className="petal-divider mx-1" />}
+    </motion.div>
+  );
+}
 
 function SidebarLabel({ children }: { children: string }) {
   const [clipped, setClipped] = useState(false);
@@ -66,6 +211,157 @@ function SidebarLabel({ children }: { children: string }) {
 function isComposing(event: KeyboardEvent) {
   // WebKit can end composition just before the keydown that accepts a candidate.
   return event.isComposing || event.keyCode === 229;
+}
+
+// Track both the viewport and its rows. Expanding or deleting a page can change
+// the scroll range without firing a scroll event or resizing the viewport.
+function observePageEdges(rows: HTMLDivElement | null) {
+  const viewport = rows?.parentElement;
+  const area = viewport?.parentElement;
+  if (!rows || !viewport || !area) return;
+
+  const strength = (distance: number) => String(Math.min(1, distance / 18));
+  const update = () => {
+    const { scrollTop, scrollHeight, clientHeight } = viewport;
+    const range = Math.max(0, scrollHeight - clientHeight);
+    // Ignore trackpad overscroll in WKWebView.
+    const offset = Math.min(range, Math.max(0, scrollTop));
+    area.style.setProperty("--pages-above", strength(offset));
+    area.style.setProperty("--pages-below", strength(range - offset));
+  };
+  const observer = new ResizeObserver(() => {
+    const gutter = viewport.offsetWidth - viewport.clientWidth;
+    area.style.setProperty("--pages-gutter", `${gutter}px`);
+    update();
+  });
+  observer.observe(viewport);
+  observer.observe(rows);
+  viewport.addEventListener("scroll", update, { passive: true });
+  return () => {
+    observer.disconnect();
+    viewport.removeEventListener("scroll", update);
+  };
+}
+
+function revealConfirmation(panel: HTMLDivElement | null) {
+  if (!panel) return;
+  let lastHeight = 0;
+  const observer = new ResizeObserver(([entry]) => {
+    const height = entry.contentRect.height;
+    if (height > lastHeight) panel.scrollIntoView({ block: "nearest" });
+    lastHeight = height;
+  });
+  observer.observe(panel);
+  return () => observer.disconnect();
+}
+
+function PageList({
+  children,
+  spaceId,
+}: {
+  children: React.ReactNode;
+  spaceId: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <LayoutGroup id="sidebar-pages">
+      <div className="petal-pages relative isolate flex-1 min-h-0">
+        <motion.nav
+          layoutScroll
+          aria-label={t("sidebar.pages")}
+          className="relative isolate flex flex-col h-full petal-scroll pr-0.5 py-1"
+        >
+          <div ref={observePageEdges} className="shrink-0">
+            <AnimatePresence key={spaceId} initial={false}>
+              {children}
+            </AnimatePresence>
+          </div>
+          <span aria-hidden="true" className="petal-staff-space" />
+        </motion.nav>
+      </div>
+    </LayoutGroup>
+  );
+}
+
+function PageRow({
+  children,
+  title,
+  confirming,
+  onCancel,
+  onDelete,
+}: {
+  children: React.ReactNode;
+  title: string;
+  confirming: boolean;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const reduced = useReducedMotion();
+  const present = useIsPresent();
+  const transition = reduced
+    ? { duration: 0 }
+    : { ...panelSpring, opacity: { duration: 0.13 } };
+
+  return (
+    <motion.div
+      inert={!present}
+      className={`petal-page-row flow-root ${present ? "" : "overflow-clip"}`}
+      initial={false}
+      exit={{ height: 0, opacity: 0 }}
+      transition={transition}
+    >
+      {/* Share a single grid cell so the confirmation can grow from the row
+          height without stretching the text or displacing the active dot. */}
+      <div className="grid grid-cols-1 items-start">
+        <div
+          inert={confirming}
+          className={`col-start-1 row-start-1 transition-opacity duration-150 ${
+            confirming ? "opacity-0" : ""
+          }`}
+        >
+          {children}
+        </div>
+        <div inert={!confirming} className="col-start-1 row-start-1 relative z-20">
+          <AnimatePresence initial={false}>
+            {confirming && (
+              <motion.div
+                ref={revealConfirmation}
+                initial={{ height: 34, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 34, opacity: 0 }}
+                transition={transition}
+                className="overflow-clip rounded-[12px]"
+              >
+                <div className="rounded-[12px] bg-white/95 border border-[#F3CCD9] px-2.5 py-2 space-y-1.5">
+                  <div className="text-[12px] text-(--ink-primary) line-clamp-3 [overflow-wrap:anywhere]">
+                    {t("sidebar.confirmDeletePage", { name: title })}
+                  </div>
+                  <div className="flex items-center justify-end gap-1">
+                    <button
+                      autoFocus
+                      type="button"
+                      onClick={onCancel}
+                      className="px-2 py-0.5 rounded-[6px] text-[11px] text-(--ink-secondary) hover:bg-(--accent-soft)"
+                    >
+                      {t("sidebar.cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDelete}
+                      className="px-2 py-0.5 rounded-[6px] text-[11px] font-medium bg-(--danger) text-white hover:opacity-90"
+                    >
+                      {t("sidebar.delete")}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    </motion.div>
+  );
 }
 
 const TEMPLATE_OPTIONS: Array<{
@@ -110,6 +406,7 @@ export function Sidebar({
   onWidthCommit,
   onSelectSpace,
   onCreateSpace,
+  onChangeSpaceAccent,
   onRenameSpace,
   onDeleteSpace,
   onSelectPage,
@@ -130,8 +427,13 @@ export function Sidebar({
   const [spaceMenuOpen, setSpaceMenuOpen] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState("");
   const [newSpaceAccent, setNewSpaceAccent] = useState<SpaceAccent>("rose");
+  const paletteRevision = useRef(0);
+  const [palette, setPalette] = useState<{
+    revision: number;
+    space: SpaceRecord | null;
+    trigger: HTMLButtonElement;
+  } | null>(null);
   const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
-  const [renamingSpaceName, setRenamingSpaceName] = useState("");
   const [confirmDeleteSpaceId, setConfirmDeleteSpaceId] = useState<string | null>(
     null,
   );
@@ -139,7 +441,6 @@ export function Sidebar({
   const [newPagePopoverOpen, setNewPagePopoverOpen] = useState(false);
   const [newPageTitle, setNewPageTitle] = useState("");
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
-  const [editingPageTitle, setEditingPageTitle] = useState("");
   const [confirmDeletePageId, setConfirmDeletePageId] = useState<string | null>(
     null,
   );
@@ -153,13 +454,31 @@ export function Sidebar({
   const newPageButtonRef = useRef<HTMLButtonElement>(null);
   const activePageRef = useRef<HTMLDivElement>(null);
 
+  const closePalette = useCallback(() => {
+    setPalette(null);
+    palette?.trigger.focus({ preventScroll: true });
+  }, [palette]);
+
+  const togglePalette = (trigger: HTMLButtonElement, space: SpaceRecord | null) => {
+    setConfirmDeleteSpaceId(null);
+    // Reopening during the exit animation must discard a cancelled draft.
+    const revision = ++paletteRevision.current;
+    setPalette((current) =>
+      current?.trigger === trigger ? null : { revision, trigger, space },
+    );
+  };
+
   useEffect(() => {
     latestWidthRef.current = width;
   }, [width]);
 
   useEffect(() => {
     activePageRef.current?.scrollIntoView({ block: "nearest" });
-  }, [activePageId]);
+  }, [activePageId, collapsed]);
+
+  useEffect(() => {
+    setConfirmDeletePageId(null);
+  }, [activeSpaceId]);
 
   useEffect(() => {
     if (!collapsed) return;
@@ -170,6 +489,7 @@ export function Sidebar({
 
   useEffect(() => {
     if (spaceMenuOpen) return;
+    setPalette(null);
     setConfirmDeleteSpaceId(null);
     setRenamingSpaceId(null);
   }, [spaceMenuOpen]);
@@ -177,6 +497,8 @@ export function Sidebar({
   useEffect(() => {
     if (!spaceMenuOpen && !newPagePopoverOpen && !confirmDeletePageId) return;
     const onPointerDown = (e: PointerEvent) => {
+      // The editing context menu lives in a portal outside the sidebar.
+      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       if (
         spaceMenuOpen &&
         spacePopoverRef.current &&
@@ -197,7 +519,10 @@ export function Sidebar({
         return;
       }
       if (spaceMenuOpen) {
-        if (confirmDeleteSpaceId) {
+        if (palette) {
+          event.preventDefault();
+          closePalette();
+        } else if (confirmDeleteSpaceId) {
           setConfirmDeleteSpaceId(null);
         } else {
           setSpaceMenuOpen(false);
@@ -216,7 +541,7 @@ export function Sidebar({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [spaceMenuOpen, newPagePopoverOpen, confirmDeletePageId, confirmDeleteSpaceId]);
+  }, [spaceMenuOpen, newPagePopoverOpen, confirmDeletePageId, confirmDeleteSpaceId, palette, closePalette]);
 
   const startResize = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -248,29 +573,11 @@ export function Sidebar({
 
   const handleCreateSpaceSubmit = () => {
     const trimmed = newSpaceName.trim();
-    if (!trimmed) return;
+    if (!trimmed || palette) return;
     onCreateSpace(trimmed, "sparkles", newSpaceAccent);
     setNewSpaceName("");
     setSpaceMenuOpen(false);
     spaceButtonRef.current?.focus();
-  };
-
-  const commitSpaceRename = () => {
-    if (!renamingSpaceId) return;
-    const trimmed = renamingSpaceName.trim();
-    if (trimmed) {
-      onRenameSpace(renamingSpaceId, trimmed);
-    }
-    setRenamingSpaceId(null);
-  };
-
-  const commitPageRename = () => {
-    if (!editingPageId) return;
-    const trimmed = editingPageTitle.trim();
-    if (trimmed) {
-      onRenamePage(editingPageId, trimmed);
-    }
-    setEditingPageId(null);
   };
 
   const handleDropPage = (targetId: string) => {
@@ -326,13 +633,8 @@ export function Sidebar({
               >
                 <span className="flex items-center gap-2.5 min-w-0 text-[14px] font-semibold text-(--ink-primary)">
                   <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-(--accent-soft)"
-                    style={{
-                      backgroundColor:
-                        ACCENT_DOT_COLORS[
-                          (activeSpace?.accent as SpaceAccent) ?? "rose"
-                        ] ?? "var(--accent)",
-                    }}
+                    className="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-(--accent-soft) border border-black/5 transition-colors"
+                    style={{ backgroundColor: accentHex(activeSpace?.accent ?? "rose") }}
                   />
                   <SidebarLabel>
                     {activeSpace?.name ?? t("sidebar.spaces")}
@@ -355,7 +657,7 @@ export function Sidebar({
                   >
                     <div className="petal-divider mx-3" />
 
-                    <div className="p-2 space-y-2">
+                    <div className="@container petal-scroll max-h-[calc(100vh-100px)] overscroll-contain p-2 space-y-2">
                       <div className="text-[11.5px] font-semibold text-(--ink-secondary) px-1.5">
                         {t("sidebar.spaces")}
                       </div>
@@ -402,57 +704,59 @@ export function Sidebar({
                             );
                           }
 
+                          const dot = (
+                            <span
+                              className="size-2 rounded-full shrink-0 border border-black/10 transition-colors"
+                              style={{ backgroundColor: accentHex(space.accent) }}
+                            />
+                          );
                           return (
                             <div
                               key={space.id}
-                              className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[9px] transition-colors ${
+                              data-editing={isRenaming}
+                              className={`petal-name-line petal-space-name group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[9px] transition-colors ${
                                 isActive
                                   ? "bg-(--accent-soft)"
                                   : "hover:bg-(--card-tint-rose)"
                               }`}
                             >
                               {isRenaming ? (
-                                <input
-                                  autoFocus
-                                  aria-label={t("sidebar.renameSpace")}
-                                  onFocus={(e) => e.currentTarget.select()}
-                                  value={renamingSpaceName}
-                                  onChange={(e) =>
-                                    setRenamingSpaceName(e.target.value)
-                                  }
-                                  onBlur={commitSpaceRename}
-                                  onKeyDown={(e) => {
-                                    if (isComposing(e.nativeEvent)) return;
-                                    if (e.key === "Enter") commitSpaceRename();
-                                    if (e.key === "Escape") {
-                                      e.preventDefault();
-                                      setRenamingSpaceId(null);
-                                    }
-                                  }}
-                                  className="petal-field w-full min-w-0 px-1.5 py-0.5 rounded-[8px] text-[13px]"
-                                />
-                              ) : (
-                                <button
-                                  type="button"
-                                  aria-pressed={isActive}
-                                  onClick={() => {
-                                    onSelectSpace(space.id);
-                                    setSpaceMenuOpen(false);
-                                    spaceButtonRef.current?.focus();
-                                  }}
-                                  className="flex-1 flex items-center gap-2 min-w-0 text-left text-[13px] font-medium text-(--ink-primary)"
-                                >
-                                  <span
-                                    className="w-2 h-2 rounded-full shrink-0"
-                                    style={{
-                                      backgroundColor:
-                                        ACCENT_DOT_COLORS[
-                                          (space.accent as SpaceAccent) ?? "rose"
-                                        ] ?? "var(--accent)",
-                                    }}
+                                <div className="flex flex-1 items-center gap-2 min-w-0 text-[13px] font-medium">
+                                  {dot}
+                                  <InlineRename
+                                    label={t("sidebar.renameSpace")}
+                                    name={space.name}
+                                    onSave={(name) => onRenameSpace(space.id, name)}
+                                    onClose={() => setRenamingSpaceId(null)}
                                   />
-                                  <SidebarLabel>{space.name}</SidebarLabel>
-                                </button>
+                                </div>
+                              ) : (
+                                <div className="flex flex-1 items-center gap-2 min-w-0">
+                                  <PetalTooltip label={t("palette.changeSpace")}>
+                                    <button
+                                      type="button"
+                                      aria-label={t("palette.changeSpace")}
+                                      aria-description={space.name}
+                                      aria-expanded={palette?.space?.id === space.id}
+                                      onClick={(event) => togglePalette(event.currentTarget, space)}
+                                      className="relative grid place-items-center size-2 rounded-full before:absolute before:-inset-1.5 hover:ring-2 hover:ring-white aria-expanded:ring-1 aria-expanded:ring-offset-2 aria-expanded:ring-(--accent)"
+                                    >
+                                      {dot}
+                                    </button>
+                                  </PetalTooltip>
+                                  <button
+                                    type="button"
+                                    aria-pressed={isActive}
+                                    onClick={() => {
+                                      onSelectSpace(space.id);
+                                      setSpaceMenuOpen(false);
+                                      spaceButtonRef.current?.focus();
+                                    }}
+                                    className="flex-1 flex items-center min-w-0 text-left text-[13px] font-medium text-(--ink-primary)"
+                                  >
+                                    <SidebarLabel>{space.name}</SidebarLabel>
+                                  </button>
+                                </div>
                               )}
 
                               {!isRenaming && (
@@ -462,8 +766,8 @@ export function Sidebar({
                                       type="button"
                                       aria-label={t("sidebar.renameSpace")}
                                       onClick={() => {
+                                        setPalette(null);
                                         setRenamingSpaceId(space.id);
-                                        setRenamingSpaceName(space.name);
                                       }}
                                       className="w-5 h-5 rounded-[6px] flex items-center justify-center text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
                                     >
@@ -475,9 +779,10 @@ export function Sidebar({
                                       <button
                                         type="button"
                                         aria-label={t("sidebar.deleteSpace")}
-                                        onClick={() =>
-                                          setConfirmDeleteSpaceId(space.id)
-                                        }
+                                        onClick={() => {
+                                          setPalette(null);
+                                          setConfirmDeleteSpaceId(space.id);
+                                        }}
                                         className="w-5 h-5 rounded-[6px] flex items-center justify-center text-(--ink-secondary) hover:bg-white hover:text-(--danger)"
                                       >
                                         <Trash2
@@ -500,7 +805,25 @@ export function Sidebar({
                         })}
                       </div>
 
-                      <div className="petal-divider mx-1" />
+                      <div>
+                        <div className="petal-divider mx-1" />
+                        <AnimatePresence initial={false} mode="wait">
+                          {palette?.space && (
+                            <SpaceColorEditor
+                              key={palette.revision}
+                              space={palette.space}
+                              initial={readAccent(palette.space.accent)}
+                              onCancel={closePalette}
+                              onApply={(accent) => {
+                                if (palette.space && palette.space.accent !== accent) {
+                                  onChangeSpaceAccent(palette.space.id, accent);
+                                }
+                                closePalette();
+                              }}
+                            />
+                          )}
+                        </AnimatePresence>
+                      </div>
 
                       <div className="space-y-2 pt-0.5">
                         <input
@@ -516,38 +839,53 @@ export function Sidebar({
                           placeholder={t("sidebar.spaceNamePlaceholder")}
                           className="petal-field w-full h-8 px-2.5 rounded-[9px] text-[12.5px]"
                         />
-                        <div className="flex items-center justify-between gap-2 px-0.5">
-                          <div className="flex items-center gap-2">
-                            {(Object.keys(ACCENT_DOT_COLORS) as SpaceAccent[]).map(
-                              (acc) => (
-                                <button
-                                  key={acc}
-                                  type="button"
-                                  onClick={() => setNewSpaceAccent(acc)}
-                                  aria-label={t(`spaceAccents.${acc}`)}
-                                  aria-pressed={newSpaceAccent === acc}
-                                  className={`w-4 h-4 rounded-full transition-transform ${
-                                    newSpaceAccent === acc
-                                      ? "ring-2 ring-offset-1 ring-(--accent) scale-110"
-                                      : "opacity-75 hover:opacity-100"
-                                  }`}
-                                  style={{
-                                    backgroundColor: ACCENT_DOT_COLORS[acc],
-                                  }}
-                                />
-                              ),
-                            )}
+                        <div className="flex items-center justify-between gap-1.5 px-0.5">
+                          <div className="flex items-center gap-1.5 @min-[186px]:gap-2">
+                            <AccentPresets
+                              value={newSpaceAccent}
+                              onChange={(accent) => {
+                                setNewSpaceAccent(accent);
+                                setPalette(null);
+                              }}
+                            />
+                            <PetalTooltip label={t("palette.custom")}>
+                              <button
+                                type="button"
+                                aria-label={t("palette.custom")}
+                                aria-expanded={palette?.space === null}
+                                aria-pressed={isHexColor(newSpaceAccent)}
+                                onClick={(event) => togglePalette(event.currentTarget, null)}
+                                style={isHexColor(newSpaceAccent) ? { backgroundColor: newSpaceAccent } : undefined}
+                                className="size-[18px] grid place-items-center rounded-full border border-(--card-border) text-(--ink-secondary) hover:text-(--accent) aria-expanded:border-(--accent) aria-pressed:ring-2 aria-pressed:ring-offset-1 aria-pressed:ring-(--accent)"
+                              >
+                                {!isHexColor(newSpaceAccent) && <Pipette className="size-3" strokeWidth={1.5} />}
+                              </button>
+                            </PetalTooltip>
                           </div>
                           <button
                             type="button"
                             onClick={handleCreateSpaceSubmit}
-                            disabled={!newSpaceName.trim()}
-                            className="h-7 px-3 rounded-[8px] bg-(--accent) hover:bg-(--accent-hover) disabled:opacity-40 text-white text-[12px] font-medium transition-colors"
+                            disabled={!newSpaceName.trim() || !!palette}
+                            className="h-7 px-2 @min-[186px]:px-3 rounded-[8px] bg-(--accent) hover:bg-(--accent-hover) disabled:opacity-40 text-white text-[12px] font-medium transition-colors"
                           >
                             {t("sidebar.createSpace")}
                           </button>
                         </div>
                       </div>
+                      <AnimatePresence initial={false} mode="wait">
+                        {palette?.space === null && (
+                          <SpaceColorEditor
+                            key={palette.revision}
+                            space={null}
+                            initial={newSpaceAccent}
+                            onCancel={closePalette}
+                            onApply={(accent) => {
+                              setNewSpaceAccent(accent);
+                              closePalette();
+                            }}
+                          />
+                        )}
+                      </AnimatePresence>
                     </div>
                   </motion.div>
                 )}
@@ -637,58 +975,29 @@ export function Sidebar({
           </div>
 
           {/* One shared selection surface keeps the dot in sync on rapid changes. */}
-          <LayoutGroup id="sidebar-pages">
-            <motion.nav
-              layoutScroll
-              aria-label={t("sidebar.pages")}
-              className="relative isolate flex flex-col flex-1 petal-scroll [&>div]:shrink-0 [&>div+div]:mt-0.5 pr-0.5 py-1"
-            >
-              {pages.map((page) => {
-                const isActive = page.id === activePageId;
-                const isEditing = editingPageId === page.id;
-                const isConfirming = confirmDeletePageId === page.id;
-                const isDragTarget =
-                  draggedPageId &&
-                  dragOverPageId === page.id &&
-                  draggedPageId !== page.id;
-                const title = page.title || t("canvas.untitledPage");
+          <PageList spaceId={activeSpaceId}>
+            {pages.map((page) => {
+              const isActive = page.id === activePageId;
+              const isEditing = editingPageId === page.id;
+              const isConfirming = confirmDeletePageId === page.id;
+              const isDragTarget =
+                draggedPageId &&
+                dragOverPageId === page.id &&
+                draggedPageId !== page.id;
+              const title = page.title || t("canvas.untitledPage");
 
-                if (isConfirming) {
-                  return (
-                    <div
-                      key={page.id}
-                      className="rounded-[12px] bg-white/95 border border-[#F3CCD9] px-2.5 py-2 space-y-1.5"
-                    >
-                      <div className="text-[12px] text-(--ink-primary) line-clamp-3 [overflow-wrap:anywhere]">
-                        {t("sidebar.confirmDeletePage", { name: title })}
-                      </div>
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          autoFocus
-                          type="button"
-                          onClick={() => setConfirmDeletePageId(null)}
-                          className="px-2 py-0.5 rounded-[6px] text-[11px] text-(--ink-secondary) hover:bg-(--accent-soft)"
-                        >
-                          {t("sidebar.cancel")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeletePage(page.id);
-                            setConfirmDeletePageId(null);
-                          }}
-                          className="px-2 py-0.5 rounded-[6px] text-[11px] font-medium bg-(--danger) text-white hover:opacity-90"
-                        >
-                          {t("sidebar.delete")}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
+              return (
+                <PageRow
+                  key={page.id}
+                  title={title}
+                  confirming={isConfirming}
+                  onCancel={() => setConfirmDeletePageId(null)}
+                  onDelete={() => {
+                    onDeletePage(page.id);
+                    setConfirmDeletePageId(null);
+                  }}
+                >
                   <div
-                    key={page.id}
                     ref={isActive && !collapsed ? activePageRef : undefined}
                     draggable={!isEditing}
                     onDragStart={() => setDraggedPageId(page.id)}
@@ -712,7 +1021,8 @@ export function Sidebar({
                       setDraggedPageId(null);
                       setDragOverPageId(null);
                     }}
-                    className={`group relative flex items-center h-[34px] rounded-full text-[13.5px] transition-colors duration-150 ${
+                    data-editing={isEditing}
+                    className={`petal-name-line petal-page-name group relative flex items-center h-[34px] rounded-full text-[13.5px] transition-colors duration-150 ${
                       isDragTarget ? "ring-1 ring-inset ring-(--accent)" : ""
                     } ${
                       isActive
@@ -734,23 +1044,14 @@ export function Sidebar({
                     )}
 
                     {isEditing ? (
-                      <input
-                        autoFocus
-                        aria-label={t("sidebar.renamePage")}
-                        onFocus={(e) => e.currentTarget.select()}
-                        value={editingPageTitle}
-                        onChange={(e) => setEditingPageTitle(e.target.value)}
-                        onBlur={commitPageRename}
-                        onKeyDown={(e) => {
-                          if (isComposing(e.nativeEvent)) return;
-                          if (e.key === "Enter") commitPageRename();
-                          if (e.key === "Escape") {
-                            e.preventDefault();
-                            setEditingPageId(null);
-                          }
-                        }}
-                        className="relative z-10 flex-1 min-w-0 ml-[26px] mr-3 bg-transparent text-(--ink-primary) outline-none border-b border-(--accent)"
-                      />
+                      <div className="relative z-10 flex w-full min-w-0 pl-[26px] pr-2">
+                        <InlineRename
+                          label={t("sidebar.renamePage")}
+                          name={page.title}
+                          onSave={(name) => onRenamePage(page.id, name)}
+                          onClose={() => setEditingPageId(null)}
+                        />
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -758,7 +1059,6 @@ export function Sidebar({
                         onClick={() => onSelectPage(page.id)}
                         onDoubleClick={() => {
                           setEditingPageId(page.id);
-                          setEditingPageTitle(page.title);
                         }}
                         className={`relative z-10 flex items-center w-full h-full min-w-0 pl-[26px] pr-3 text-left rounded-full ${
                           pages.length > 1
@@ -778,7 +1078,6 @@ export function Sidebar({
                             aria-label={t("sidebar.renamePage")}
                             onClick={() => {
                               setEditingPageId(page.id);
-                              setEditingPageTitle(page.title);
                             }}
                             className="w-5 h-5 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary) hover:bg-(--accent-soft)"
                           >
@@ -800,11 +1099,10 @@ export function Sidebar({
                       </div>
                     )}
                   </div>
-                );
-              })}
-              <span aria-hidden="true" className="petal-staff-space" />
-            </motion.nav>
-          </LayoutGroup>
+                </PageRow>
+              );
+            })}
+          </PageList>
         </div>
 
         {/* Bottom Inset Divider + Settings Trigger */}

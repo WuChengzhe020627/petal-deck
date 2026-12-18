@@ -12,6 +12,7 @@
 6. **Zero Native OS Popups / Concentric Rounded UI Everywhere**: NEVER use native HTML `title="..."` tooltips, native `<select>`, native `<datalist>` dropdowns, or native browser right-click context menus. Every tooltip, dropdown, select menu, popover, context menu, and dialog MUST be custom-crafted with Apple concentric rounded corners (`8px`/`12px`/`18px`), Sakura Porcelain palette tokens, inset non-touching dividers, and fluid spring transitions. Custom context menus stay clean and text-only for editable controls (`Cut`, `Copy`, `Paste`, `Select All` with disabled muted `Paste` on empty clipboard) and text selection (`Copy`); right-click is cleanly suppressed on non-interactive chrome (such as sidebar/topbar).
 7. **Preserve the M1 layout**. Keep the current arrangement of the toolbar, sidebar, grid, Lumen and Settings. Confirm substantial layout changes with the owner first. Follow SPEC §2.5 for local fonts, motion and reduced motion. The sidebar staff can occupy only unused space below Pages. Keep the artwork free of song excerpts.
 8. **Cross-platform checks**. Keep Vite and the Tauri development URL on `127.0.0.1`. Keep the WebKit scrollbar pseudo-elements and edge detection. Setting `scrollbar-width: thin` can restore arrow buttons on Windows. Check both Settings pickers for stable width in short windows and in WebKit.
+9. **Shared interactions**. Keep the topbar search local and workspace-wide. Check cross-space jumps and keyboard selection when adding card types. Use the shared color palette for Space accents and card tints. Keep both directions of Edit / Done and inline rename transitions, and disable input as soon as edit controls begin to leave.
 
 ## 1. Engineering Autonomy & Git Workflow
 - Read `SPEC.md` completely before writing code.
@@ -33,13 +34,14 @@
 - Implement macOS `Overlay` titlebar + custom minimal Windows window controls + system tray background lifecycle (Windows minimize/quit confirmation + remember choice; macOS hide-to-Dock & Reopen).
 - Implement Multi-Space switcher (top-left), iconless Page list (create/rename/delete/reorder), and 12-column Bento grid canvas with calm Read mode vs. full Edit mode (free 2D drag without vertical forced compaction, resize, card tint).
 - Implement the first 4 core card types: **Rich Note (TipTap)**, **Dynamic Matrix Table**, **Media & File Vault**, **Directory / Contacts**.
+- Search loaded Spaces, Pages and cards from the topbar with one-click and keyboard navigation. Support presets and custom RGB or hex colors for Space dots and card backgrounds.
 - Set up `.github/workflows/ci.yml` verifying the same four commands on `macos-latest` and `windows-latest`.
 - Seed 1 clean English sample workspace ("Getting Started") for initial inspection (removable before final production release).
 
 ### Milestone 2 (M2): Complete 9-Card Engine, Word-Style Local Find & Full SQLite Persistence
 - Complete the remaining 5 card types: **Interactive Flowchart (React Flow)**, **Timeline**, **Accordion Handbook**, **Metric Tile**, **Bookmark**.
 - Implement full SQLite persistence in native OS `app_data_dir()` (`petal.db` + `files/` + `config.json`) with SQLite FTS5 indexing across all card content and extracted text.
-- Implement Topbar **Word-Style Local Find (`Cmd/Ctrl+F`)**: instant in-page keyword highlighting across all card types with `current / total` counter, `↑/↓` & Enter navigation, smooth scroll-to-match, plus instant FTS5 cross-page jump dropdown.
+- Extend M1 search with SQLite FTS5 results and **Word-Style Local Find**. Keep the global jump menu and add per-occurrence highlighting, a `current / total` counter and navigation through all matches on the current page.
 - Implement Settings modal: OpenRouter configuration fields (API Key, LLM Model, Embedding Model, Test Connection), Open Data Folder button, and Full Vault `.zip` Export/Import backup.
 - Push to `main` and ensure dual-OS CI is green.
 

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 148">
+  <defs>
+    <linearGradient id="trail">
+      <stop stop-color="#c05679" stop-opacity="0"/>
+      <stop offset=".34" stop-color="#c05679" stop-opacity=".34"/>
+      <stop offset=".62" stop-color="#cd6381" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#cd6381" stop-opacity="0"/>
+    </linearGradient>
+    <path id="line" d="M0 32C204-8 245 134 468 68S662 13 760 35"/>
+    <linearGradient id="blush" x1="0" x2=".7" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#db7591"/>
+    </linearGradient>
+    <path id="petal" d="M0 0C-12-6-10-22-2-20L0-17L2-20C10-22 13-7 0 0Z" fill="url(#blush)"/>
+  </defs>
+  <g fill="none" stroke="url(#trail)" stroke-width="1.2">
+    <use href="#line"/><use href="#line" y="8"/><use href="#line" y="16"/>
+    <use href="#line" y="24"/><use href="#line" y="32"/>
+  </g>
+  <g fill="#c15c7b" transform="translate(464 92) rotate(5) scale(1.4)">
+    <ellipse rx="5.6" ry="3.7" transform="rotate(-28)"/>
+    <ellipse rx="5.6" ry="3.7" transform="translate(19 -9) rotate(-28)"/>
+    <path d="M3.9-1V-23L24.1-31V-10H22.8V-26L5.2-19V-1Z"/>
+  </g>
+  <use href="#petal" transform="translate(182 65) rotate(-49) scale(.7 1)"/>
+  <use href="#petal" transform="translate(286 84) rotate(49) scale(1 1.45)"/>
+  <use href="#petal" transform="translate(374 112) rotate(68) scale(.6 .82)"/>
+  <use href="#petal" transform="translate(573 47) rotate(-24) scale(.7 .95)"/>
+</svg>

@@ -11,7 +11,6 @@ import {
   PanelLeft,
   Pencil,
   Plus,
-  Search,
   Square,
   Table2,
   Users,
@@ -19,23 +18,20 @@ import {
 } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
-import { popoverMotion, selectionSpring } from "@/lib/motion";
+import { popoverMotion } from "@/lib/motion";
 import { getModKeyLabel, isTauriRuntime, type HostPlatform } from "@/lib/platform";
 import type { CardType } from "@/types/workspace";
 import { PetalTooltip } from "./ui/PetalTooltip";
+import { WorkspaceSearch, type WorkspaceSearchProps } from "./WorkspaceSearch";
 
-interface TopbarProps {
+interface TopbarProps extends WorkspaceSearchProps {
   hostPlatform: HostPlatform;
   sidebarCollapsed: boolean;
   aiPanelCollapsed: boolean;
   editMode: boolean;
-  searchQuery: string;
-  matchCount: number;
-  searchInputRef: React.RefObject<HTMLInputElement | null>;
   onToggleSidebar: () => void;
   onToggleAiPanel: () => void;
   onToggleEditMode: () => void;
-  onSearchChange: (q: string) => void;
   onAddCard: (type: CardType) => void;
   onMaximizedChange?: (maximized: boolean) => void;
 }
@@ -86,7 +82,8 @@ export function Topbar({
   aiPanelCollapsed,
   editMode,
   searchQuery,
-  matchCount,
+  results,
+  onSelectResult,
   searchInputRef,
   onToggleSidebar,
   onToggleAiPanel,
@@ -99,10 +96,8 @@ export function Topbar({
   const prefersReduced = useReducedMotion();
   const modKey = getModKeyLabel(hostPlatform);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [searchFocused, setSearchFocused] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const searchContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isTauriRuntime() || hostPlatform !== "windows") return;
@@ -124,29 +119,6 @@ export function Topbar({
 
   useDismissMenu(addMenuOpen, menuRef, setAddMenuOpen);
 
-  // Collapse search pill cleanly whenever user clicks ANYWHERE outside it (including drag regions)
-  useEffect(() => {
-    if (!searchFocused) return;
-    const collapseSearch = () => {
-      searchInputRef.current?.blur();
-      setSearchFocused(false);
-    };
-    const onOutsidePointerDown = (e: PointerEvent) => {
-      if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(e.target as Node)
-      ) {
-        collapseSearch();
-      }
-    };
-    window.addEventListener("pointerdown", onOutsidePointerDown, true);
-    window.addEventListener("blur", collapseSearch);
-    return () => {
-      window.removeEventListener("pointerdown", onOutsidePointerDown, true);
-      window.removeEventListener("blur", collapseSearch);
-    };
-  }, [searchFocused, searchInputRef]);
-
   const handleMinimize = async () => {
     if (!isTauriRuntime()) return;
     await getCurrentWindow().minimize();
@@ -161,8 +133,6 @@ export function Topbar({
     if (!isTauriRuntime()) return;
     await getCurrentWindow().close();
   };
-
-  const searchExpanded = searchFocused || searchQuery.trim() !== "";
 
   return (
     <header
@@ -198,57 +168,13 @@ export function Topbar({
 
       {/* Right: Spring Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {/* Expanding Translucent Search Pill */}
-        <motion.div
-          ref={searchContainerRef}
-          initial={false}
-          animate={{ width: searchExpanded ? 240 : 152 }}
-          transition={prefersReduced ? { duration: 0 } : selectionSpring}
-          onClick={() => searchInputRef.current?.focus()}
-          className="petal-field relative flex items-center h-[30px] rounded-full px-3 cursor-text"
-        >
-          <Search
-            className="w-3.5 h-3.5 text-(--ink-muted) shrink-0 mr-2"
-            strokeWidth={1.6}
-          />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            onChange={(e) => onSearchChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                onSearchChange("");
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label={t("topbar.findPlaceholder")}
-            placeholder={t("topbar.findPlaceholder")}
-            className="w-full min-w-0 bg-transparent text-[12.5px] text-(--ink-primary) placeholder:text-(--ink-secondary) outline-none"
-          />
-          {searchQuery.trim() !== "" && (
-            <div className="petal-reveal flex items-center gap-1 ml-1 shrink-0">
-              <span className="text-[10.5px] font-mono-petal text-(--accent-hover) bg-(--accent-soft) px-1.5 py-0.2 rounded-full">
-                {matchCount}
-              </span>
-              <PetalTooltip label={t("topbar.clearFind")}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSearchChange("");
-                  }}
-                  aria-label={t("topbar.clearFind")}
-                  className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary) hover:bg-[#FBECF0]"
-                >
-                  <X className="w-3 h-3" strokeWidth={1.75} />
-                </button>
-              </PetalTooltip>
-            </div>
-          )}
-        </motion.div>
+        <WorkspaceSearch
+          searchQuery={searchQuery}
+          results={results}
+          searchInputRef={searchInputRef}
+          onSearchChange={onSearchChange}
+          onSelectResult={onSelectResult}
+        />
 
         {/* Edit / Done Pill */}
         <button

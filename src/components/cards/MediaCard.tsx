@@ -17,6 +17,7 @@ import {
 } from "@/lib/storage";
 import type { MediaCardData, MediaItem } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
+import { EditTools } from "./EditTools";
 
 interface MediaCardProps {
   spaceId: string;
@@ -89,7 +90,7 @@ export function MediaCard({
         void ingestFiles(e.dataTransfer.files);
       }}
       className={`h-full flex flex-col rounded-[10px] transition-colors ${
-        dragActive
+        editMode && dragActive
           ? "bg-(--accent-soft)/70 ring-1.5 ring-dashed ring-(--accent)"
           : ""
       }`}
@@ -97,6 +98,7 @@ export function MediaCard({
       <input
         ref={inputRef}
         type="file"
+        disabled={!editMode}
         multiple
         className="hidden"
         onChange={(e) => {
@@ -112,7 +114,7 @@ export function MediaCard({
             {images.map((img, idx) => {
               const src = resolveMediaSrc(img);
               return (
-                <div key={img.id} className="group/img min-w-0">
+                <div key={img.id} data-media-id={img.id} className="group/img min-w-0">
                   <div className="relative aspect-[16/10] rounded-[10px] overflow-hidden border border-(--card-border) bg-[#FAF3F5]">
                     <button
                       type="button"
@@ -139,7 +141,7 @@ export function MediaCard({
                             e.stopPropagation();
                             void removeItem(img);
                           }}
-                          className="opacity-0 group-hover/img:opacity-100 focus-visible:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/92 border border-(--card-border) text-(--ink-secondary) hover:text-(--danger) flex items-center justify-center shadow-sm transition-opacity"
+                          className="petal-fixed-ink opacity-0 group-hover/img:opacity-100 focus-visible:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/92 border border-(--card-border) text-(--ink-secondary) hover:text-(--danger) flex items-center justify-center shadow-sm transition-opacity"
                         >
                           <Trash2 className="w-3 h-3" strokeWidth={1.7} />
                         </button>
@@ -168,6 +170,7 @@ export function MediaCard({
               return (
                 <div
                   key={doc.id}
+                  data-media-id={doc.id}
                   className="group/doc flex items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0.5"
                 >
                   <button
@@ -187,7 +190,7 @@ export function MediaCard({
                     </span>
                   </button>
 
-                  <div className="flex items-center gap-0.5 opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                  <div className={`flex items-center gap-0.5 opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 transition-[width,opacity] duration-150 ease-out shrink-0 ${editMode ? "w-[50px]" : "w-6"}`}>
                     <PetalTooltip label={t("mediaCard.openFile")}>
                       <button
                         type="button"
@@ -216,12 +219,14 @@ export function MediaCard({
         )}
 
         {/* Minimal Empty State */}
-        {data.items.length === 0 &&
-          (editMode ? (
+        {data.items.length === 0 && (
+          <div className={`relative transition-[height] duration-200 ease-out ${editMode ? "h-36" : "h-28"}`}>
             <button
               type="button"
+              inert={!editMode}
+              disabled={!editMode}
               onClick={() => inputRef.current?.click()}
-              className="w-full h-36 rounded-[10px] border border-dashed border-[#DFC7CE] hover:border-(--accent) bg-white/55 hover:bg-white/85 flex flex-col items-center justify-center gap-1.5 text-center transition-colors px-4"
+              className={`petal-fixed-ink absolute inset-0 w-full h-full rounded-[10px] border border-dashed border-[#DFC7CE] hover:border-(--accent) bg-white/55 hover:bg-white/85 flex flex-col items-center justify-center gap-1.5 text-center transition-[opacity,border-color,background-color] px-4 ${editMode ? "" : "opacity-0"}`}
             >
               <Upload className="w-4 h-4 text-(--accent)" strokeWidth={1.6} />
               <span className="text-[12.5px] font-medium text-(--ink-primary)">
@@ -231,15 +236,18 @@ export function MediaCard({
                 {t("mediaCard.emptyVault")}
               </span>
             </button>
-          ) : (
-            <div className="w-full h-28 flex items-center justify-center text-[12px] text-(--ink-muted)">
+            <div
+              inert={editMode}
+              className={`h-full flex items-center justify-center text-[12px] text-(--ink-muted) transition-opacity ${editMode ? "opacity-0" : ""}`}
+            >
               {t("mediaCard.emptyVault")}
             </div>
-          ))}
+          </div>
+        )}
       </div>
 
-      {editMode && data.items.length > 0 && (
-        <div className="pt-2 flex items-center justify-between shrink-0">
+      <EditTools open={editMode && data.items.length > 0}>
+        <div className="pt-2 flex items-center justify-between">
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
@@ -252,7 +260,7 @@ export function MediaCard({
             {t("mediaCard.dropZone")}
           </span>
         </div>
-      )}
+      </EditTools>
     </div>
   );
 }

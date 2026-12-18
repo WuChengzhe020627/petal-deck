@@ -1,10 +1,12 @@
-export type CardTint = "white" | "rose" | "cream" | "lilac" | "sage";
+export type HexColor = `#${string}`;
+export type CardTint = "white" | "rose" | "cream" | "lilac" | "sage" | HexColor;
 
 export type CardType = "note" | "table" | "media" | "directory";
 
 export type PageTemplateId = "blank" | "architecture" | "comparison" | "research";
 
-export type SpaceAccent = "rose" | "plum" | "amber" | "sage";
+export type PresetAccent = "rose" | "plum" | "amber" | "sage";
+export type SpaceAccent = PresetAccent | HexColor;
 
 export type CloseBehavior = "ask" | "minimize" | "quit";
 

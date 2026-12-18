@@ -1000,6 +1000,25 @@ mod tests {
         assert_eq!(snapshot.pages.len(), 1);
         assert_eq!(snapshot.cards.len(), 1);
         assert_eq!(snapshot.cards[0].title, "Workspace Brief");
+        assert_eq!(snapshot.spaces[0].accent, "rose");
+        assert_eq!(snapshot.cards[0].tint, "white");
+
+        // Custom colors share the existing preset fields.
+        state
+            .upsert_space(&SpaceRecord {
+                accent: "#1B59A3".into(),
+                ..space
+            })
+            .expect("update space accent");
+        state
+            .upsert_card(&CardRecord {
+                tint: "#34375F".into(),
+                ..card
+            })
+            .expect("update card tint");
+        let colored = state.load_workspace().expect("reload custom colors");
+        assert_eq!(colored.spaces[0].accent, "#1B59A3");
+        assert_eq!(colored.cards[0].tint, "#34375F");
 
         // Verify FTS5 indexing works cleanly
         {

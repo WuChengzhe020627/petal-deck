@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,31 +9,22 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { popoverMotion } from "@/lib/motion";
+import { STATUS_VALUES, tableStatus } from "@/lib/tableStatus";
 import { useI18n } from "@/i18n";
 import type {
   TableCardData,
   TableColumnDef,
   TableColumnKind,
   TableRowItem,
-  TableStatusValue,
 } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
+import { EditPopover, EditTools, useEditSurface } from "./EditTools";
 
 interface TableCardProps {
   data: TableCardData;
   editMode: boolean;
   onChange: (next: TableCardData) => void;
 }
-
-const STATUS_VALUES: TableStatusValue[] = [
-  "Active",
-  "Ready",
-  "Complete",
-  "In Review",
-  "Planned",
-  "Paused",
-];
 
 const STATUS_DOT_MAP: Record<string, { dot: string; text: string }> = {
   Active: { dot: "#29755D", text: "var(--ink-primary)" },
@@ -87,7 +78,7 @@ function parseDelimitedText(raw: string): string[][] {
 
 export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const { t } = useI18n();
-  const prefersReduced = useReducedMotion();
+  const surface = useEditSurface(editMode);
   const [statusPopover, setStatusPopover] = useState<{
     rowId: string;
     colId: string;
@@ -251,7 +242,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   return (
     <div className="h-full flex flex-col">
       {/* Open Borderless Editorial Table (Horizontal Hairlines Only) */}
-      <div className="flex-1 petal-scroll">
+      <div ref={surface} className="flex-1 petal-scroll">
         <table className="w-full border-collapse text-left">
           <thead className="sticky top-0 z-10 bg-(--card-surface) shadow-[0_1px_var(--card-border)] transition-colors duration-200">
             <tr>
@@ -262,16 +253,18 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                 >
                   {editMode ? (
                     <div className="flex items-center">
-                      <input
-                        type="text"
-                        value={col.label}
-                        onChange={(e) =>
-                          updateColumn(col.id, { label: e.target.value })
-                        }
-                        placeholder={t("tableCard.columnNamePlaceholder")}
-                        className="w-full min-w-[60px] bg-transparent text-[12px] font-medium text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
-                      />
-                      <div className="opacity-0 group-hover/th:opacity-100 focus-within:opacity-100 absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 bg-white/95 backdrop-blur-sm border border-(--card-border) rounded-full px-1 py-0.5 shadow-sm transition-opacity">
+                      <div className="petal-name-line w-full min-w-[60px]">
+                        <input
+                          type="text"
+                          value={col.label}
+                          onChange={(e) =>
+                            updateColumn(col.id, { label: e.target.value })
+                          }
+                          placeholder={t("tableCard.columnNamePlaceholder")}
+                          className="block w-full bg-transparent text-[12px] font-medium text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
+                        />
+                      </div>
+                      <div className="petal-fixed-ink opacity-0 group-hover/th:opacity-100 focus-within:opacity-100 absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 bg-white/95 backdrop-blur-sm border border-(--card-border) rounded-full px-1 py-0.5 shadow-sm transition-opacity">
                         <button
                           type="button"
                           onClick={() => cycleColumnKind(col)}
@@ -338,11 +331,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                 {data.columns.map((col, colIdx) => {
                   const val = row.cells[col.id] ?? "";
                   if (col.kind === "status") {
-                    const normalizedStatus = STATUS_VALUES.includes(
-                      val as TableStatusValue,
-                    )
-                      ? (val as TableStatusValue)
-                      : "Planned";
+                    const normalizedStatus = tableStatus(val);
                     const dotTheme = STATUS_DOT_MAP[normalizedStatus] ?? {
                       dot: "#8F8289",
                       text: "var(--ink-body)",
@@ -460,10 +449,9 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
       {typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
-            {statusPopover && (
-              <motion.div
+            {editMode && statusPopover && (
+              <EditPopover
                 ref={popoverRef}
-                {...popoverMotion(prefersReduced)}
                 style={{
                   position: "fixed",
                   left: statusPopover.left,
@@ -514,15 +502,15 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                     </button>
                   );
                 })}
-              </motion.div>
+              </EditPopover>
             )}
           </AnimatePresence>,
           document.body,
         )}
 
       {/* Action Footer (Edit Mode Only) */}
-      {editMode && (
-        <div className="pt-2 flex items-center justify-between gap-2 shrink-0 @container">
+      <EditTools open={editMode}>
+        <div className="pt-2 flex items-center justify-between gap-2 @container">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -545,7 +533,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
             {t("tableCard.pasteHint")}
           </span>
         </div>
-      )}
+      </EditTools>
     </div>
   );
 }

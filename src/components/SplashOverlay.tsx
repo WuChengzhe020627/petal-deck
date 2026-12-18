@@ -43,6 +43,14 @@ export function SplashOverlay({ ready }: { ready: boolean }) {
       }}
       aria-hidden="true"
     >
+      <div className="petal-splash-staff" />
+      <div className="petal-splash-drift">
+        <span />
+        <span />
+        <span />
+        <span />
+        <span />
+      </div>
       <div className="relative w-44 h-44 flex items-center justify-center">
         {/* Whisper-soft Radial Sakura Aura (no animated box-shadow rasterization) */}
         <div

@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { useReducedMotion } from "framer-motion";
 import { useI18n } from "@/i18n";
+import { revealSearchResult } from "@/lib/revealSearchResult";
+import type { SearchJump } from "@/lib/workspaceSearch";
 import type {
   CardLayoutPatch,
   CardRecord,
@@ -36,6 +38,7 @@ interface MainCanvasProps {
   cards: CardRecord[];
   editMode: boolean;
   matchedCardIds: Set<string>;
+  searchJump: SearchJump | null;
   onRenamePage: (pageId: string, title: string) => void;
   onAddCard: (type: CardType) => void;
   onUpdateCard: (cardId: string, patch: Partial<CardRecord>) => void;
@@ -66,6 +69,7 @@ export function MainCanvas({
   cards,
   editMode,
   matchedCardIds,
+  searchJump,
   onRenamePage,
   onAddCard,
   onUpdateCard,
@@ -112,6 +116,11 @@ export function MainCanvas({
     return () => observer.disconnect();
   }, [page?.id, cards.length, prefersReduced]);
 
+  useLayoutEffect(() => {
+    if (!viewportRef.current || !searchJump || searchJump.pageId !== page?.id) return;
+    return revealSearchResult(viewportRef.current, searchJump, prefersReduced);
+  }, [searchJump, page?.id, prefersReduced]);
+
   const layout = useMemo<Layout>(
     () =>
       cards.map((card) => ({
@@ -141,17 +150,19 @@ export function MainCanvas({
     <main className="flex-1 min-w-0 h-full rounded-[20px] petal-island flex flex-col overflow-hidden">
       {/* Editorial Page Header + Inset Non-Touching Divider */}
       <div key={page?.id} className="petal-page-enter shrink-0">
-        <div className="px-6 pt-4 pb-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="relative px-6 pt-4 pb-3 flex items-center justify-between gap-3">
+          <div className={`flex items-center min-w-0 flex-1 ${editMode ? "pr-24" : ""}`}>
             {page ? (
               editMode ? (
-                <input
-                  type="text"
-                  value={page.title}
-                  onChange={(e) => onRenamePage(page.id, e.target.value)}
-                  placeholder={t("canvas.untitledPage")}
-                  className="w-full max-w-[460px] bg-transparent font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
-                />
+                <div className="petal-name-line w-full max-w-[460px]">
+                  <input
+                    type="text"
+                    value={page.title}
+                    onChange={(e) => onRenamePage(page.id, e.target.value)}
+                    placeholder={t("canvas.untitledPage")}
+                    className="block w-full bg-transparent font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
+                  />
+                </div>
               ) : (
                 <h1 className="font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) truncate m-0">
                   {page.title || t("canvas.untitledPage")}
@@ -160,12 +171,10 @@ export function MainCanvas({
             ) : null}
           </div>
 
-          {editMode && (
-            <span className="petal-reveal h-6 px-2.5 rounded-full bg-(--accent-soft) border border-[#F3CCD9] text-(--accent-hover) text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0">
-              <Pencil className="w-3 h-3" strokeWidth={1.8} />
-              <span>{t("canvas.editBadge")}</span>
-            </span>
-          )}
+          <span aria-hidden={!editMode} className="petal-edit-badge absolute right-6 h-6 px-2.5 rounded-full bg-(--accent-soft) border border-[#F3CCD9] text-(--accent-hover) text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0">
+            <Pencil className="w-3 h-3" strokeWidth={1.8} />
+            <span>{t("canvas.editBadge")}</span>
+          </span>
         </div>
         <div className="petal-divider mx-6" />
       </div>

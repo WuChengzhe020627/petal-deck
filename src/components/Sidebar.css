@@ -1,0 +1,45 @@
+/* The second mask leaves the scrollbar track and its hit area untouched. */
+.petal-pages > nav {
+  --fade-in: calc(var(--pages-above, 0) * 18px);
+  --fade-out: calc(var(--pages-below, 0) * 18px);
+  --pages-mask: linear-gradient(to bottom,
+    transparent, #000 var(--fade-in),
+    #000 calc(100% - var(--fade-out)), transparent) no-repeat,
+    linear-gradient(#000 0 0) right / var(--pages-gutter, 5px) 100% no-repeat;
+  -webkit-mask: var(--pages-mask);
+  mask: var(--pages-mask);
+  scroll-padding-block: 18px;
+  overflow-anchor: none;
+}
+
+/* Only the narrow strips above hidden rows sample a blurred backdrop. */
+.petal-pages::before,
+.petal-pages::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: var(--pages-gutter, 5px);
+  height: 18px;
+  pointer-events: none;
+  z-index: 1;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  -webkit-mask-image: linear-gradient(var(--fade-direction), #000, transparent);
+  mask-image: linear-gradient(var(--fade-direction), #000, transparent);
+}
+
+.petal-pages::before {
+  --fade-direction: to bottom;
+  top: 0;
+  opacity: var(--pages-above, 0);
+}
+
+.petal-pages::after {
+  --fade-direction: to top;
+  bottom: 0;
+  opacity: var(--pages-below, 0);
+}
+
+.petal-page-row + .petal-page-row > div {
+  margin-top: 2px;
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 40">
+  <defs>
+    <linearGradient id="blush" x1=".3" y1="1" x2=".7" y2="0">
+      <stop stop-color="#ce426b"/><stop offset=".65" stop-color="#f39ab2"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#blush)" d="M15 39C-7 27-2 1 10 1Q13 1 15 5Q17 1 20 1C32 1 37 27 15 39Z"/>
+  <path fill="#fff" opacity=".35" d="M15 39Q11 24 15 5Q17 1 20 1C32 1 37 27 15 39Z"/>
+</svg>
