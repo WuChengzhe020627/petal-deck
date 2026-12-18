@@ -101,8 +101,8 @@ export function dragLayout(layout: Layout, start: LayoutItem, x: number, y: numb
   }
 }
 
-// For each admissible width find the tallest clear rectangle. In particular
-// a diagonal resize can continue along the unobstructed edge of a neighbor.
+// Follow the pointer between grid lines. The closest clear rectangle ends
+// either at the pointer or at a neighbor's (whole-column) edge.
 export function resizeLayout(
   layout: Layout, start: LayoutItem, action: Exclude<Action, "drag">,
   dx: number, dy: number, columnStep: number,
@@ -113,10 +113,10 @@ export function resizeLayout(
   let best = start;
   let distance = Infinity;
   // A corner pulled outward must never shrink along the other axis.
-  const minW = Math.min(start.w, Math.round(wantedW));
-  const minH = Math.min(start.h, Math.round(wantedH));
-  for (let w = minW; w <= Math.round(wantedW); w++) {
-    let h = Math.round(wantedH);
+  const minW = Math.min(start.w, wantedW);
+  const minH = Math.min(start.h, wantedH);
+  for (let w = wantedW; w >= minW; w = Math.ceil(w) - 1) {
+    let h = wantedH;
     for (const item of layout) {
       if (collides(item, { ...start, w, h })) h = item.y - start.y;
     }

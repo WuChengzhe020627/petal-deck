@@ -36,8 +36,8 @@ interface Preview {
 const boundary = (n: number) => `calc((100% + ${gap}px) * ${n} / ${columns})`;
 const position = ({ x, y, w, h }: LayoutItem) => ({
   "--grid-left": boundary(x),
-  "--grid-right": boundary(x + w),
-  height: h * rowStep - gap,
+  "--grid-span": boundary(w),
+  "--grid-height": `${h * rowStep - gap}px`,
   top: y * rowStep,
 } as CSSProperties);
 
@@ -69,6 +69,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
   const grid = useRef<HTMLDivElement>(null);
   const active = useRef<Gesture | null>(null);
   const [preview, show] = useState<Preview | null>(null);
+  const [releasedResize, setReleasedResize] = useState<string | null>(null);
 
   function start(event: PointerEvent<HTMLDivElement>) {
     const root = event.currentTarget;
@@ -81,6 +82,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     const index = Number(item.dataset.gridIndex);
     const rect = root.getBoundingClientRect();
     root.setPointerCapture(event.pointerId);
+    setReleasedResize(null);
     active.current = {
       action: (handle.dataset.resize ?? "drag") as Action,
       pointer: event.pointerId, start: layout[index], snapshot: layout, index,
@@ -142,11 +144,23 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     if (!state || event.pointerId !== state.pointer) return;
     move(event);
     cancel();
-    const patches = state.preview?.items.flatMap((item, index) => {
+    if (!state.preview) return;
+    if (state.action !== "drag") {
+      // Only ease a release. Cancelling must restore the snapshot immediately.
+      setReleasedResize(state.start.i);
+      const { i: id, x, y, w, h } = state.preview.items[state.index];
+      const width = Math.round(w);
+      const height = Math.round(h);
+      if (width !== state.start.w || height !== state.start.h) {
+        onCommit([{ id, x, y, w: width, h: height }]);
+      }
+      return;
+    }
+    const patches = state.preview.items.flatMap((item, index) => {
       const { i: id, x, y, w, h } = item;
       return changed(item, state.snapshot[index]) ? [{ id, x, y, w, h }] : [];
     });
-    if (patches?.length) onCommit(patches);
+    if (patches.length) onCommit(patches);
   }
 
   useLayoutEffect(() => {
@@ -199,6 +213,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
           <div
             key={item.i}
             data-grid-index={index}
+            data-resize-snap={releasedResize === item.i || undefined}
             className={`react-grid-item ${current ? dragging ? "react-draggable-dragging" : "resizing" : ""}`}
             style={style}
           >

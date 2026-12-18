@@ -466,7 +466,20 @@ article[data-titled="false"][data-editing="false"] .petal-card-head {
   animation: petalReveal 150ms ease-out;
 }
 
-/* Width and position must update together while either rail changes width. */
+/* Animate both dimensions as typed properties so WebKit interpolates them
+   together. The relative span also follows rail changes in the same frame. */
+@property --grid-span {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --grid-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .react-grid-layout {
   overflow-anchor: none;
   transition: none;
@@ -474,6 +487,7 @@ article[data-titled="false"][data-editing="false"] .petal-card-head {
 
 .petal-grid-dots > span,
 .react-grid-item {
+  --grid-right: calc(var(--grid-left) + var(--grid-span));
   --start: var(--grid-left);
   --end: var(--grid-right);
   left: var(--start);
@@ -490,7 +504,14 @@ article[data-titled="false"][data-editing="false"] .petal-card-head {
 .react-grid-item {
   position: absolute;
   width: calc(var(--end) - var(--start) - 16px);
+  height: var(--grid-height);
   transition: none;
+}
+
+/* The active handle follows the pointer directly. Ease the last fraction on release. */
+.arrange-active [data-resize-snap] {
+  transition: --grid-span 130ms cubic-bezier(.2, .75, .25, 1),
+              --grid-height 130ms cubic-bezier(.2, .75, .25, 1);
 }
 
 .bento-drag-handle,

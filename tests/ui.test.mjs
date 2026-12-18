@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
-import { testBento, testGridMigration } from "./bento.mjs";
+import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
 import { testRails } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
@@ -151,6 +151,7 @@ for (const engine of [chromium, webkit]) {
     }
 
     test("reversible drag, edge snapping, Esc, resize and persistence", async (t) => testBento(await open(t)));
+    test("corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
     test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));
     test("sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
     test("keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));

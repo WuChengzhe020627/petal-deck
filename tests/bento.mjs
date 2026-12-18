@@ -130,6 +130,59 @@ export async function testBento(page) {
   assert.deepEqual(await boxes(page), committed);
 }
 
+export async function testResizeMotion(page) {
+  await page.setViewportSize({ width: 1360, height: 1080 });
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const grid = page.locator(".react-grid-layout");
+  await grid.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const card = grid.locator("[data-grid-index]").first();
+  const before = await boxes(page);
+  const [, , w, h] = before[0];
+  const move = await start(page, card.locator('[data-resize="se"]'));
+  // Even motion smaller than half a grid step must move the live corner.
+  for (const [dx, dy] of [[-18, -6], [-57, -53]]) {
+    await move(dx, dy);
+    const live = await boxes(page);
+    assert.deepEqual(live[0], [0, 0, w + dx, h + dy]);
+    assert.deepEqual(live.slice(1), before.slice(1));
+  }
+
+  // Sample real rendered sizes from release, including a fast first frame.
+  await card.evaluate((el) => {
+    el.samples = new Promise((resolve) => {
+      window.addEventListener("pointerup", () => {
+        const frames = [];
+        const start = performance.now();
+        function sample() {
+          const rect = el.getBoundingClientRect();
+          frames.push([rect.width, rect.height]);
+          if (performance.now() - start < 250) requestAnimationFrame(sample);
+          else resolve(frames);
+        }
+        requestAnimationFrame(sample);
+      }, { once: true });
+    });
+  });
+  await page.mouse.up();
+  const frames = await card.evaluate((el) => el.samples);
+  const [width, height] = frames.at(-1);
+  const pitch = await grid.evaluate((el) => (el.clientWidth + 16) / 12);
+  assert.equal(width, Math.round(6 * pitch) - 16);
+  assert.equal(height, h - 60);
+  assert.ok(frames.some(([x, y]) => x > width && x < w - 57 && y > height && y < h - 53),
+    "both dimensions must ease into the final cell together");
+  const expand = await start(page, card.locator('[data-resize="se"]'));
+  await expand(23, 13);
+  assert.deepEqual((await boxes(page))[0].slice(2), [width + 23, height + 13]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual((await boxes(page))[0].slice(2), [width, height]);
+  await page.reload();
+  await card.waitFor();
+  assert.deepEqual((await boxes(page))[0].slice(2), [width, height]);
+}
+
 export async function testGridMigration(page) {
   // This fixture intentionally predates the 20 px pitch.
   const read = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k)), key);
