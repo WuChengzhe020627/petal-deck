@@ -103,7 +103,8 @@ export function SettingsModal({
     };
   }, [open]);
 
-  useEffect(() => {
+  // Keep Escape in sync with the dialog's inert state on the first frame after a vault operation.
+  useLayoutEffect(() => {
     if (!open) return;
     const handleDialogKey = (event: KeyboardEvent) => {
       const dialog = dialogRef.current;

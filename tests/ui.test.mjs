@@ -95,7 +95,7 @@ for (const engine of [chromium, webkit]) {
     });
     after(() => browser?.close());
 
-    async function open(t, data) {
+    async function open(t, data, desktop = false) {
       const page = await browser.newPage({
         viewport: { width: 1000, height: 640 },
         reducedMotion: "reduce",
@@ -107,7 +107,25 @@ for (const engine of [chromium, webkit]) {
         assert.deepEqual(errors, []);
       });
       page.setDefaultTimeout(8000);
-      if (data) {
+      if (desktop) {
+        await page.addInitScript((snap) => {
+          window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+          window.__TAURI_INTERNALS__ = {
+            metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+            transformCallback: () => 1,
+            unregisterCallback() {},
+            invoke: async (cmd, args) => {
+              if (cmd === "load_workspace") return { ...snap, assets: [], dataDir: "/vault" };
+              if (cmd === "export_vault") {
+                window.exportOptions = args;
+                return new Promise((resolve) => { window.finishExport = resolve; });
+              }
+              if (cmd.startsWith("plugin:")) return 1;
+              throw new Error(cmd);
+            },
+          };
+        }, data);
+      } else if (data) {
         await page.addInitScript((snap) => {
           localStorage.setItem("petaldeck.workspace.v1", JSON.stringify(snap));
         }, data);
@@ -162,6 +180,29 @@ for (const engine of [chromium, webkit]) {
       await search.press("Escape");
       await page.locator(".petal-find-layer").waitFor({ state: "detached" });
       assert.equal(await page.locator("[title],select,datalist").count(), 0);
+    });
+
+    test("Escape stays locked during export and works as soon as the result appears", async (t) => {
+      const page = await open(t, workspace(), true);
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Data Folder" }).click();
+      await dialog.getByText("Export Vault (.zip)").click();
+      await page.waitForFunction(() => !!window.finishExport);
+      assert.deepEqual(await page.evaluate(() => window.exportOptions), { includeKey: false });
+      await page.keyboard.press("Escape");
+      assert.equal(await dialog.getAttribute("aria-busy"), "true");
+      await dialog.evaluate((element) => {
+        // Dispatch at the first observable completion, before another animation frame.
+        const observer = new MutationObserver(() => {
+          if (!element.textContent.includes("Saved to backups/test.zip")) return;
+          observer.disconnect();
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        observer.observe(element, { subtree: true, childList: true, characterData: true });
+        window.finishExport("test.zip");
+      });
+      await dialog.waitFor({ state: "detached" });
     });
 
     test("read-mode tasks persist and short settings pickers stay inside the dialog", async (t) => {
