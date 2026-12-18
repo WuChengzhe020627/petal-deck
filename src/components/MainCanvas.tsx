@@ -1,21 +1,25 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import GridLayout, {
   noCompactor,
   useContainerWidth,
   type Layout,
 } from "react-grid-layout";
-import {
-  FileText,
-  Image as ImageIcon,
-  Pencil,
-  Table2,
-  Users,
-} from "lucide-react";
+import { Pencil } from "lucide-react";
 import { useReducedMotion } from "framer-motion";
 import { useI18n } from "@/i18n";
-import { revealSearchResult } from "@/lib/revealSearchResult";
+import { usePageFind } from "@/hooks/usePageFind";
+import { cardMenu } from "./cardMenu";
+import { TimelineCard } from "./cards/TimelineCard";
+import { AccordionCard } from "./cards/AccordionCard";
+import { MetricCard } from "./cards/MetricCard";
+import { BookmarkCard } from "./cards/BookmarkCard";
 import type { SearchJump } from "@/lib/workspaceSearch";
 import type {
+  TimelineCardData,
+  AccordionCardData,
+  MetricCardData,
+  BookmarkCardData,
+  FlowchartCardData,
   CardLayoutPatch,
   CardRecord,
   CardType,
@@ -33,12 +37,15 @@ import { NoteCard } from "./cards/NoteCard";
 import { TableCard } from "./cards/TableCard";
 
 interface MainCanvasProps {
-  spaceId: string;
   page: PageRecord | undefined;
   cards: CardRecord[];
   editMode: boolean;
   matchedCardIds: Set<string>;
   searchJump: SearchJump | null;
+  findQuery: string;
+  onFind: (count: { current: number; total: number }) => void;
+  uploads: Record<string, "busy" | "failed">;
+  onUpload: (cardId: string, files: (File | string)[]) => void;
   onRenamePage: (pageId: string, title: string) => void;
   onAddCard: (type: CardType) => void;
   onUpdateCard: (cardId: string, patch: Partial<CardRecord>) => void;
@@ -48,28 +55,20 @@ interface MainCanvasProps {
   onOpenLightbox: (images: MediaItem[], index: number) => void;
 }
 
-const EMPTY_QUICK_CARDS: Array<{
-  type: CardType;
-  icon: typeof FileText;
-  labelKey:
-    | "cardTypes.note"
-    | "cardTypes.table"
-    | "cardTypes.media"
-    | "cardTypes.directory";
-}> = [
-  { type: "note", icon: FileText, labelKey: "cardTypes.note" },
-  { type: "table", icon: Table2, labelKey: "cardTypes.table" },
-  { type: "media", icon: ImageIcon, labelKey: "cardTypes.media" },
-  { type: "directory", icon: Users, labelKey: "cardTypes.directory" },
-];
+const FlowchartCard = lazy(async () => ({
+  default: (await import("./cards/FlowchartCard")).FlowchartCard,
+}));
 
 export function MainCanvas({
-  spaceId,
   page,
   cards,
   editMode,
   matchedCardIds,
   searchJump,
+  findQuery,
+  onFind,
+  uploads,
+  onUpload,
   onRenamePage,
   onAddCard,
   onUpdateCard,
@@ -116,10 +115,7 @@ export function MainCanvas({
     return () => observer.disconnect();
   }, [page?.id, cards.length, prefersReduced]);
 
-  useLayoutEffect(() => {
-    if (!viewportRef.current || !searchJump || searchJump.pageId !== page?.id) return;
-    return revealSearchResult(viewportRef.current, searchJump, prefersReduced);
-  }, [searchJump, page?.id, prefersReduced]);
+  usePageFind(viewportRef, cards, page?.id, editMode, findQuery, searchJump, onFind, prefersReduced);
 
   const layout = useMemo<Layout>(
     () =>
@@ -129,8 +125,8 @@ export function MainCanvas({
         y: card.y,
         w: card.w,
         h: card.h,
-        minW: 3,
-        minH: 4,
+        minW: card.type === "flowchart" ? 5 : 3,
+        minH: card.type === "flowchart" ? 5 : 4,
       })),
     [cards],
   );
@@ -195,8 +191,8 @@ export function MainCanvas({
               <div className="mt-1 text-[12.5px] text-(--ink-secondary)">
                 {t("canvas.emptyActionHint")}
               </div>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {EMPTY_QUICK_CARDS.map((item) => {
+              <div className="mt-4 max-w-[560px] flex flex-wrap items-center justify-center gap-2">
+                {cardMenu.map((item) => {
                   const Icon = item.icon;
                   return (
                     <button
@@ -252,6 +248,7 @@ export function MainCanvas({
                       card={card}
                       editMode={editMode}
                       isSearchMatch={matchedCardIds.has(card.id)}
+                      findQuery={findQuery}
                       onUpdateCard={(patch) => onUpdateCard(card.id, patch)}
                       onDuplicate={() => onDuplicateCard(card.id)}
                       onDelete={() => onDeleteCard(card.id)}
@@ -272,15 +269,57 @@ export function MainCanvas({
                       )}
                       {card.type === "media" && (
                         <MediaCard
-                          spaceId={spaceId}
-                          pageId={card.pageId}
-                          cardId={card.id}
+                          findQuery={findQuery}
+                          upload={uploads[card.id]}
+                          onUpload={(files) => onUpload(card.id, files)}
                           data={card.data as MediaCardData}
                           editMode={editMode}
                           onChange={(data) => onUpdateCard(card.id, { data })}
                           onOpenLightbox={onOpenLightbox}
                         />
                       )}
+                      {card.type === "timeline" && (
+                        <TimelineCard
+                          data={card.data as TimelineCardData}
+                          editMode={editMode}
+                          findQuery={findQuery}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                        />
+                      )}
+                      {card.type === "accordion" && (
+                        <AccordionCard
+                          data={card.data as AccordionCardData}
+                          editMode={editMode}
+                          findQuery={findQuery}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                        />
+                      )}
+                      {card.type === "metric" && (
+                        <MetricCard
+                          data={card.data as MetricCardData}
+                          editMode={editMode}
+                          findQuery={findQuery}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                        />
+                      )}
+                      {card.type === "bookmark" && (
+                        <BookmarkCard
+                          data={card.data as BookmarkCardData}
+                          editMode={editMode}
+                          findQuery={findQuery}
+                          onChange={(data) => onUpdateCard(card.id, { data })}
+                        />
+                      )}
+                      <Suspense fallback={null}>
+                        {card.type === "flowchart" && (
+                          <FlowchartCard
+                            data={card.data as FlowchartCardData}
+                            editMode={editMode}
+                            findQuery={findQuery}
+                            onChange={(data) => onUpdateCard(card.id, { data })}
+                          />
+                        )}
+                      </Suspense>
                       {card.type === "directory" && (
                         <DirectoryCard
                           data={card.data as DirectoryCardData}

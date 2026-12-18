@@ -1,4 +1,6 @@
 mod db;
+mod vault;
+use tauri_plugin_opener::OpenerExt;
 
 use db::{
     AppConfig, AssetRecord, CardLayoutPatch, CardRecord, DbState, PageRecord, SpaceRecord,
@@ -11,8 +13,8 @@ use tauri::{
 };
 
 #[tauri::command]
-fn load_workspace(state: State<'_, DbState>) -> Result<WorkspaceSnapshot, String> {
-    state.load_workspace()
+async fn load_workspace(app: tauri::AppHandle) -> Result<WorkspaceSnapshot, String> {
+    run_db(app, DbState::load_workspace).await
 }
 
 #[tauri::command]
@@ -55,8 +57,8 @@ fn delete_page(state: State<'_, DbState>, page_id: String) -> Result<(), String>
 }
 
 #[tauri::command]
-fn upsert_card(state: State<'_, DbState>, card: CardRecord) -> Result<(), String> {
-    state.upsert_card(&card)
+async fn upsert_card(app: tauri::AppHandle, card: CardRecord) -> Result<(), String> {
+    run_db(app, move |db| db.upsert_card(&card)).await
 }
 
 #[tauri::command]
@@ -73,17 +75,96 @@ fn delete_card(state: State<'_, DbState>, card_id: String) -> Result<(), String>
 }
 
 #[tauri::command]
-fn store_asset(state: State<'_, DbState>, input: StoreAssetInput) -> Result<AssetRecord, String> {
-    state.store_asset(input)
+async fn store_asset(app: tauri::AppHandle, input: StoreAssetInput) -> Result<AssetRecord, String> {
+    run_db(app, move |db| db.store_asset(input)).await
 }
 
 #[tauri::command]
-fn delete_asset(state: State<'_, DbState>, asset_id: String) -> Result<(), String> {
-    state.delete_asset(&asset_id)
+async fn store_asset_path(
+    app: tauri::AppHandle,
+    path: String,
+    space_id: String,
+    page_id: String,
+    card_id: String,
+) -> Result<AssetRecord, String> {
+    run_db(app, move |db| {
+        db.store_asset_path(&path, space_id, page_id, card_id)
+    })
+    .await
+}
+
+#[tauri::command]
+fn open_data_folder(app: tauri::AppHandle, state: State<'_, DbState>) -> Result<(), String> {
+    app.opener()
+        .open_path(state.data_dir.to_string_lossy(), None::<&str>)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn open_vault_file(
+    app: tauri::AppHandle,
+    state: State<'_, DbState>,
+    asset_id: String,
+) -> Result<(), String> {
+    let path = state.openable_asset_path(&asset_id)?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn search_cards(app: tauri::AppHandle, query: String) -> Result<Vec<String>, String> {
+    run_db(app, move |db| db.search_cards(&query)).await
+}
+
+// Parsing documents and copying a vault can be slow. Keep them off the UI thread.
+async fn run_db<R: Send + 'static>(
+    app: tauri::AppHandle,
+    operation: impl FnOnce(&DbState) -> Result<R, String> + Send + 'static,
+) -> Result<R, String> {
+    tauri::async_runtime::spawn_blocking(move || operation(&app.state::<DbState>()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn reindex(app: tauri::AppHandle) -> Result<(), String> {
+    run_db(app, DbState::reindex).await
+}
+
+#[tauri::command]
+async fn export_vault(app: tauri::AppHandle, include_key: bool) -> Result<String, String> {
+    run_db(app, move |db| db.export_vault(include_key)).await
+}
+
+#[tauri::command]
+async fn list_backups(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    run_db(app, DbState::list_backups).await
+}
+
+#[tauri::command]
+async fn import_vault(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    run_db(app, move |db| db.import_vault(&path)).await
+}
+
+#[tauri::command]
+async fn import_vault_bytes(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected a ZIP file".into());
+    };
+    let bytes = bytes.clone();
+    run_db(app, move |db| db.import_vault_bytes(&bytes)).await
 }
 
 #[tauri::command]
 fn save_config(state: State<'_, DbState>, config: AppConfig) -> Result<AppConfig, String> {
+    let _guard = state
+        .conn
+        .lock()
+        .map_err(|_| "Database lock poisoned".to_string())?;
     state.save_config(&config)
 }
 
@@ -114,7 +195,6 @@ fn reveal_main_window(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .setup(|app| {
             let data_dir = app
@@ -124,10 +204,8 @@ pub fn run() {
             let db_state = DbState::initialize(data_dir)?;
             app.manage(db_state);
 
-            let open_item =
-                MenuItemBuilder::with_id("open", "Open PetalDeck").build(app)?;
-            let quit_item =
-                MenuItemBuilder::with_id("quit", "Quit PetalDeck").build(app)?;
+            let open_item = MenuItemBuilder::with_id("open", "Open PetalDeck").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit PetalDeck").build(app)?;
             let tray_menu = MenuBuilder::new(app)
                 .items(&[&open_item, &quit_item])
                 .build()?;
@@ -138,7 +216,9 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => reveal_main_window(app),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let _ = app.emit("petal:quit-requested", ());
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -180,7 +260,9 @@ pub fn run() {
                     .unwrap_or_else(|| "ask".to_string());
 
                 match behavior.as_str() {
-                    "quit" => window.app_handle().exit(0),
+                    "quit" => {
+                        let _ = window.emit("petal:quit-requested", ());
+                    }
                     "minimize" => {
                         let _ = window.hide();
                     }
@@ -202,7 +284,15 @@ pub fn run() {
             update_cards_layout,
             delete_card,
             store_asset,
-            delete_asset,
+            store_asset_path,
+            open_data_folder,
+            open_vault_file,
+            search_cards,
+            reindex,
+            export_vault,
+            import_vault,
+            import_vault_bytes,
+            list_backups,
             save_config,
             get_data_dir,
             hide_to_tray,
@@ -211,6 +301,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building PetalDeck")
         .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::ExitRequested {
+                code: None,
+                ref api,
+                ..
+            } = event
+            {
+                // Cmd+Q and Dock Quit must drain pending edits just like tray Quit.
+                api.prevent_exit();
+                let _ = app_handle.emit("petal:quit-requested", ());
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen {
                 has_visible_windows: false,

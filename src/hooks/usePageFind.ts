@@ -1,0 +1,174 @@
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  collectOccurrences,
+  outlineHit,
+  revealSearchResult,
+  type Occurrence,
+} from "@/lib/revealSearchResult";
+import type { SearchJump } from "@/lib/workspaceSearch";
+import type { CardRecord } from "@/types/workspace";
+
+export function usePageFind(
+  ref: RefObject<HTMLElement | null>,
+  cards: CardRecord[],
+  pageId: string | undefined,
+  editing: boolean,
+  term: string,
+  jump: SearchJump | null,
+  onFind: (count: { current: number; total: number }) => void,
+  reduced: boolean | null,
+) {
+  const cursor = useRef({ term: "", pageId, index: 0, handled: null as SearchJump | null });
+  useLayoutEffect(() => {
+    const viewport = ref.current;
+    if (!viewport) return;
+    const state = cursor.current;
+    const reset = state.term !== term || state.pageId !== pageId;
+    if (reset) Object.assign(state, { term, pageId, index: 0, handled: null });
+    if (!term) {
+      if (reset) onFind({ current: 0, total: 0 });
+      return;
+    }
+
+    const layer = document.createElement("div");
+    layer.setAttribute("aria-hidden", "true");
+    layer.inert = true;
+    layer.className = "petal-find-layer";
+    document.body.append(layer);
+    const outline = document.createElement("div");
+    outline.className = "petal-find-outline";
+    let current: Occurrence | undefined;
+    let mirrors: Array<() => void> = [];
+    let frame = 0;
+    let rebuildFrame = 0;
+    let settle = 0;
+    let followUntil = 0;
+    let initial = reset;
+
+    function paint() {
+      frame = 0;
+      mirrors.forEach((position) => position());
+      if (current) outlineHit(current, outline);
+      if (performance.now() < followUntil) frame = requestAnimationFrame(paint);
+    }
+    const reposition = () => {
+      if (!frame) frame = requestAnimationFrame(paint);
+    };
+    const follow = () => {
+      followUntil = performance.now() + 350;
+      reposition();
+    };
+
+    function scan() {
+      const matches: Occurrence[] = [];
+      mirrors = [];
+      layer.replaceChildren(outline);
+      const articles = Array.from(viewport!.querySelectorAll<HTMLElement>("article[data-card-id]"));
+      const byId = new Map(articles.map((el) => [el.dataset.cardId, el]));
+      for (const card of [...cards].sort((a, b) => a.y - b.y || a.x - b.x)) {
+        const article = byId.get(card.id);
+        if (!article) continue;
+        const result = collectOccurrences(article, term, layer);
+        for (const match of result.matches) matches.push(match);
+        mirrors.push(...result.mirrors);
+      }
+      if (CSS.highlights) {
+        const highlight = new Highlight();
+        for (const match of matches) if (match.range) highlight.add(match.range);
+        CSS.highlights.set("petal-find", highlight);
+      }
+      // A file excerpt represents all matches in the document. Keep just one
+      // target per file, even for a very common word in a large PDF.
+      const total = matches.reduce((sum, match) => sum + (match.fileCount ?? 1), 0);
+      const pending = jump && jump.pageId === pageId && jump !== state.handled;
+      let reveal = initial;
+      if (pending && jump.step && total) {
+        state.index = (state.index + jump.step + total) % total;
+        state.handled = jump;
+        reveal = true;
+      } else if (pending && jump.cardId) {
+        const index = matches.findIndex(
+          (hit) =>
+            hit.card.dataset.cardId === jump.cardId &&
+            (!jump.mediaId ||
+              hit.target.closest<HTMLElement>("[data-media-id]")?.dataset.mediaId === jump.mediaId),
+        );
+        if (index !== -1) {
+          state.index = matches
+            .slice(0, index)
+            .reduce((sum, match) => sum + (match.fileCount ?? 1), 0);
+          state.handled = jump;
+          reveal = true;
+        }
+      } else if (pending && !jump.step) {
+        viewport!.scrollTo({ top: 0, left: 0, behavior: reduced ? "instant" : "smooth" });
+        state.handled = jump;
+        reveal = false;
+      }
+
+      state.index = Math.max(0, Math.min(state.index, total - 1));
+      let relative = state.index;
+      current = matches.find((match) => {
+        if (relative < (match.fileCount ?? 1)) return true;
+        relative -= match.fileCount ?? 1;
+        return false;
+      });
+      onFind({ current: current ? state.index + 1 : 0, total });
+      if (current) {
+        initial = false;
+        if (current.fileCount !== undefined) {
+          current.target.dataset.fileActive = "true";
+          current.target.dispatchEvent(new CustomEvent("petal:excerpt", { detail: relative }));
+        }
+        if (reveal) {
+          revealSearchResult(viewport!, current, reduced);
+          // A disclosure may still be opening or a diagram measuring its nodes.
+          if (!reduced && current.target.closest("li, [data-file-matches]")) {
+            clearTimeout(settle);
+            settle = window.setTimeout(() => {
+              if (current) revealSearchResult(viewport!, current, reduced);
+            }, 230);
+          }
+        }
+      } else {
+        outline.hidden = true;
+      }
+      follow();
+    }
+
+    // React Flow and TipTap mount asynchronously. Only observe content, never
+    // the highlight layer or transient transform changes.
+    const observer = new MutationObserver(() => {
+      if (!rebuildFrame)
+        rebuildFrame = requestAnimationFrame(() => {
+          rebuildFrame = 0;
+          scan();
+        });
+    });
+    observer.observe(viewport, { childList: true, characterData: true, subtree: true });
+    const resize = new ResizeObserver(follow);
+    resize.observe(viewport);
+    window.addEventListener("scroll", reposition, true);
+    viewport.addEventListener("transitionrun", follow);
+    viewport.addEventListener("pointermove", reposition);
+    scan();
+    return () => {
+      observer.disconnect();
+      resize.disconnect();
+      window.removeEventListener("scroll", reposition, true);
+      viewport.removeEventListener("transitionrun", follow);
+      viewport.removeEventListener("pointermove", reposition);
+      window.clearTimeout(settle);
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(rebuildFrame);
+      CSS.highlights?.delete("petal-find");
+      viewport
+        .querySelectorAll<HTMLElement>("[data-file-active]")
+        .forEach((node) => delete node.dataset.fileActive);
+      layer.remove();
+      viewport.querySelectorAll<HTMLElement>(".truncate").forEach((node) => {
+        if (node.scrollLeft) node.scrollLeft = 0;
+      });
+    };
+  }, [ref, cards, pageId, editing, term, jump, onFind, reduced]);
+}

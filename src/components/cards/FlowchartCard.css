@@ -1,0 +1,37 @@
+/* Only the renderer geometry comes from React Flow. */
+@import "@xyflow/react/base.css";
+
+.petal-diagram .react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: color-mix(in srgb, var(--ink-secondary) 75%, var(--accent));
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-edge-stroke-width: 1.5;
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 1.5;
+  --xy-attribution-background-color: transparent;
+}
+
+.petal-diagram .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #ffffff;
+  border-radius: 50%;
+  background: #d96b88;
+  transition: background 150ms, box-shadow 150ms, opacity 150ms;
+}
+
+.petal-diagram .react-flow__handle:is(:hover, .connectingfrom, .valid) {
+  background: #c2436b;
+  box-shadow: 0 0 0 4px #c2436b22;
+}
+
+.petal-diagram .react-flow__attribution a {
+  color: var(--ink-muted);
+}
+
+.petal-diagram .react-flow__node:focus-visible,
+.petal-diagram .react-flow__edge:focus-visible {
+  border-radius: 12px;
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}

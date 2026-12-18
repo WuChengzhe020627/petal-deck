@@ -16,7 +16,9 @@ import {
   createSampleWorkspaceSeed,
 } from "@/data/seed";
 import { searchWorkspace, type SearchJump } from "@/lib/workspaceSearch";
-import { I18nProvider } from "@/i18n";
+import { I18nProvider, translate } from "@/i18n";
+import { SaveQueue } from "@/lib/saveQueue";
+import { useIndexedMatches } from "@/hooks/useIndexedMatches";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import {
   DEFAULT_APP_CONFIG,
@@ -28,6 +30,7 @@ import {
   quitApp,
   reorderPages,
   saveConfig,
+  storeMediaFile,
   seedWorkspace,
   updateCardsLayout,
   upsertCard,
@@ -40,6 +43,8 @@ import type {
   CardRecord,
   CardType,
   MediaItem,
+  MediaCardData,
+  WorkspaceSnapshot,
   PageRecord,
   PageTemplateId,
   SpaceAccent,
@@ -52,7 +57,19 @@ export function App() {
 
   const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
   const [pages, setPages] = useState<PageRecord[]>([]);
-  const [cards, setCards] = useState<CardRecord[]>([]);
+  const [cards, renderCards] = useState<CardRecord[]>([]);
+  const liveCards = useRef(cards);
+  // Asynchronous attachment writes can outlive the page that started them.
+  const setCards = (next: CardRecord[] | ((prev: CardRecord[]) => CardRecord[])) => {
+    liveCards.current = typeof next === "function" ? next(liveCards.current) : next;
+    renderCards(liveCards.current);
+  };
+  const [saveError, setSaveError] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [saves] = useState(() => new SaveQueue(setSaveError));
+  const [uploads, setUploads] = useState<Record<string, "busy" | "failed">>({});
+  const [vaultVersion, setVaultVersion] = useState(0);
+  const [vaultBusy, setVaultBusy] = useState(false);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
@@ -62,6 +79,7 @@ export function App() {
   const [editMode, setEditMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
+  const [find, setFind] = useState({ current: 0, total: 0 });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -72,9 +90,8 @@ export function App() {
   }>({ items: [], index: null });
 
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const cardSaveTimers = useRef<Record<string, number>>({});
-  const pageSaveTimers = useRef<Record<string, number>>({});
-  const configSaveTimer = useRef<number | null>(null);
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string>) =>
+    translate(config.locale, key, params);
 
   useEffect(() => {
     let active = true;
@@ -108,34 +125,32 @@ export function App() {
       setReady(true);
     }
 
-    void bootstrap();
+    void bootstrap().catch(() => { if (active) setLoadError(true); });
     return () => {
       active = false;
     };
   }, []);
 
-  // Listen for close confirmation requests from Tauri backend
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | undefined;
-    void listen("petal:close-requested", () => {
-      setCloseModalOpen(true);
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      unlisten?.();
-    };
-  }, []);
+    const flush = () => { void saves.flush().catch(() => {}); };
+    if (!isTauriRuntime()) {
+      window.addEventListener("pagehide", flush);
+      return () => window.removeEventListener("pagehide", flush);
+    }
+    const listeners = [
+      listen("petal:close-requested", () => {
+        if (!vaultBusy) setCloseModalOpen(true);
+      }),
+      listen("petal:quit-requested", () => {
+        if (!vaultBusy) void saves.flush().then(quitApp).catch(() => {});
+      }),
+    ];
+    return () => { for (const sub of listeners) void sub.then((stop) => stop()); };
+  }, [saves, vaultBusy]);
 
   const persistConfigDebounced = useCallback((nextConfig: AppConfig) => {
-    if (configSaveTimer.current !== null) {
-      window.clearTimeout(configSaveTimer.current);
-    }
-    configSaveTimer.current = window.setTimeout(() => {
-      void saveConfig(nextConfig);
-    }, 220);
-  }, []);
+    saves.schedule("config", () => saveConfig(nextConfig), 220);
+  }, [saves]);
 
   const updateConfig = useCallback(
     (next: AppConfig) => {
@@ -155,6 +170,10 @@ export function App() {
       if (dialogOpen) {
         if (mod && ["f", "[", "]"].includes(e.key.toLowerCase())) e.preventDefault();
         return;
+      }
+      if (e.key === "Escape" && searchQuery && !e.defaultPrevented) {
+        setSearchQuery("");
+        setSearchJump(null);
       }
       if (mod && e.key === "[") {
         e.preventDefault();
@@ -178,7 +197,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [dialogOpen, hostPlatform, persistConfigDebounced]);
+  }, [dialogOpen, hostPlatform, persistConfigDebounced, searchQuery]);
 
   const spacePages = useMemo(
     () =>
@@ -199,9 +218,10 @@ export function App() {
   );
 
   const term = searchQuery.trim().replace(/\s+/g, " ");
+  const indexed = useIndexedMatches(term, cards, saves);
   const results = useMemo(
-    () => searchWorkspace(spaces, pages, cards, term, activePageId),
-    [spaces, pages, cards, term, activePageId],
+    () => searchWorkspace(spaces, pages, cards, term, activePageId, indexed),
+    [spaces, pages, cards, term, activePageId, indexed],
   );
   const matchedCardIds = useMemo(
     () => new Set(results.flatMap((hit) => hit.cardId ? [hit.cardId] : [])),
@@ -213,18 +233,27 @@ export function App() {
     setSearchJump(null);
   };
 
-  // A debounced rename or edit must never upsert an item after deletion.
   const cancelPageSaves = (pageIds: Set<string>) => {
-    for (const id of pageIds) {
-      window.clearTimeout(pageSaveTimers.current[id]);
-      delete pageSaveTimers.current[id];
+    for (const id of pageIds) saves.cancel("page:" + id);
+    for (const card of liveCards.current) {
+      if (pageIds.has(card.pageId)) saves.cancel("card:" + card.id);
     }
-    for (const card of cards) {
-      if (pageIds.has(card.pageId)) {
-        window.clearTimeout(cardSaveTimers.current[card.id]);
-        delete cardSaveTimers.current[card.id];
-      }
-    }
+  };
+
+  const refreshWorkspace = (snap: WorkspaceSnapshot, restore: boolean) => {
+    setCards(snap.cards);
+    if (!restore) return;
+    // An earlier backup can reuse the current IDs. Remount editor and diagram state.
+    setVaultVersion((value) => value + 1);
+    const first = snap.spaces[0];
+    setConfig({ ...snap.config, aiPanelCollapsed: true });
+    setSpaces(snap.spaces);
+    setPages(snap.pages);
+    setActiveSpaceId(first?.id ?? "");
+    setActivePageId(snap.pages.find((p) => p.spaceId === first?.id)?.id ?? "");
+    setUploads({});
+    setEditMode(false);
+    changeSearch("");
   };
 
   // Space handlers
@@ -237,7 +266,7 @@ export function App() {
     changeSearch("");
   };
 
-  const handleCreateSpace = async (
+  const handleCreateSpace = (
     name: string,
     icon: string,
     accent: SpaceAccent,
@@ -255,7 +284,7 @@ export function App() {
     const defaultPage: PageRecord = {
       id: crypto.randomUUID(),
       spaceId: space.id,
-      title: "Overview",
+      title: t("defaults.overview"),
       icon: "layout-grid",
       orderIndex: 0,
       createdAt: now,
@@ -266,20 +295,20 @@ export function App() {
     setPages((prev) => [...prev, defaultPage]);
     setActiveSpaceId(space.id);
     setActivePageId(defaultPage.id);
+    changeSearch("");
 
-    await upsertSpace(space);
-    await upsertPage(defaultPage);
+    saves.enqueue(() => seedWorkspace([space], [defaultPage], []));
   };
 
-  const handleUpdateSpace = async (spaceId: string, patch: Partial<Pick<SpaceRecord, "name" | "accent">>) => {
+  const handleUpdateSpace = (spaceId: string, patch: Partial<Pick<SpaceRecord, "name" | "accent">>) => {
     const target = spaces.find((s) => s.id === spaceId);
     if (!target) return;
     const updated: SpaceRecord = { ...target, ...patch, updatedAt: Date.now() };
     setSpaces((prev) => prev.map((s) => (s.id === spaceId ? updated : s)));
-    await upsertSpace(updated);
+    saves.enqueue(() => upsertSpace(updated));
   };
 
-  const handleDeleteSpace = async (spaceId: string) => {
+  const handleDeleteSpace = (spaceId: string) => {
     if (spaces.length <= 1) return;
     const remainingSpaces = spaces.filter((s) => s.id !== spaceId);
     const removedPageIds = new Set(
@@ -299,11 +328,11 @@ export function App() {
       setActivePageId(nextPage?.id ?? "");
     }
 
-    await deleteSpace(spaceId);
+    saves.enqueue(() => deleteSpace(spaceId));
   };
 
   // Page handlers
-  const handleCreatePage = async (title: string, templateId: PageTemplateId) => {
+  const handleCreatePage = (title: string, templateId: PageTemplateId) => {
     if (!activeSpaceId) return;
     const now = Date.now();
     const page: PageRecord = {
@@ -322,11 +351,9 @@ export function App() {
       setCards((prev) => [...prev, ...starterCards]);
     }
     setActivePageId(page.id);
+    changeSearch("");
 
-    await upsertPage(page);
-    for (const c of starterCards) {
-      await upsertCard(c);
-    }
+    saves.enqueue(() => seedWorkspace([], [page], starterCards));
   };
 
   const handleRenamePage = (pageId: string, title: string) => {
@@ -335,15 +362,10 @@ export function App() {
     const updated: PageRecord = { ...target, title, updatedAt: Date.now() };
     setPages((prev) => prev.map((p) => (p.id === pageId ? updated : p)));
 
-    if (pageSaveTimers.current[pageId]) {
-      window.clearTimeout(pageSaveTimers.current[pageId]);
-    }
-    pageSaveTimers.current[pageId] = window.setTimeout(() => {
-      void upsertPage(updated);
-    }, 280);
+    saves.schedule("page:" + pageId, () => upsertPage(updated), 280);
   };
 
-  const handleDeletePage = async (pageId: string) => {
+  const handleDeletePage = (pageId: string) => {
     if (spacePages.length <= 1) return;
     cancelPageSaves(new Set([pageId]));
     const nextPages = pages.filter((p) => p.id !== pageId);
@@ -356,10 +378,10 @@ export function App() {
       setActivePageId(fallback?.id ?? "");
     }
 
-    await deletePage(pageId);
+    saves.enqueue(() => deletePage(pageId));
   };
 
-  const handleReorderPages = async (orderedIds: string[]) => {
+  const handleReorderPages = (orderedIds: string[]) => {
     const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
     setPages((prev) =>
       prev.map((p) =>
@@ -368,11 +390,12 @@ export function App() {
           : p,
       ),
     );
-    await reorderPages(activeSpaceId, orderedIds);
+    void saves.flush().catch(() => {});
+    saves.enqueue(() => reorderPages(activeSpaceId, orderedIds));
   };
 
   // Card handlers
-  const handleAddCard = async (type: CardType) => {
+  const handleAddCard = (type: CardType) => {
     if (!activePage) return;
     const now = Date.now();
     const defaults = createDefaultCardPayload(type);
@@ -395,30 +418,51 @@ export function App() {
 
     setCards((prev) => [...prev, card]);
     setEditMode(true);
-    await upsertCard(card);
+    saves.enqueue(() => upsertCard(card));
   };
 
   const handleUpdateCard = (cardId: string, patch: Partial<CardRecord>) => {
-    let nextCard: CardRecord | null = null;
     setCards((prev) =>
-      prev.map((card) => {
-        if (card.id !== cardId) return card;
-        nextCard = { ...card, ...patch, updatedAt: Date.now() };
-        return nextCard;
-      }),
+      prev.map((c) => c.id === cardId ? { ...c, ...patch, updatedAt: Date.now() } : c),
     );
-
-    if (cardSaveTimers.current[cardId]) {
-      window.clearTimeout(cardSaveTimers.current[cardId]);
-    }
-    cardSaveTimers.current[cardId] = window.setTimeout(() => {
-      if (nextCard) {
-        void upsertCard(nextCard);
-      }
-    }, 260);
+    saves.schedule("card:" + cardId, async () => {
+      const latest = liveCards.current.find((c) => c.id === cardId);
+      if (latest) await upsertCard(latest);
+    });
   };
 
-  const handleDuplicateCard = async (cardId: string) => {
+  const handleUpload = (cardId: string, files: (File | string)[]) => {
+    if (!files.length || uploads[cardId] === "busy") return;
+    setUploads((prev) => ({ ...prev, [cardId]: "busy" }));
+    // Flush any pending removals before appending files to the same card.
+    void saves.flush().catch(() => {});
+    saves.enqueue(async () => {
+      let failed = false;
+      for (const file of files) {
+        const card = liveCards.current.find((c) => c.id === cardId);
+        if (!card) break;
+        try {
+          const item = await storeMediaFile({ spaceId: activeSpaceId, pageId: card.pageId, cardId, file });
+          const latest = liveCards.current.find((c) => c.id === cardId);
+          if (!latest) break;
+          const data = { items: [...(latest.data as MediaCardData).items, item] };
+          const next = { ...latest, data, updatedAt: Date.now() };
+          if (!isTauriRuntime()) await upsertCard(next);
+          setCards((prev) => prev.map((c) => c.id === cardId ? next : c));
+        } catch {
+          failed = true;
+        }
+      }
+      setUploads((prev) => {
+        const next = { ...prev };
+        if (failed) next[cardId] = "failed";
+        else delete next[cardId];
+        return next;
+      });
+    });
+  };
+
+  const handleDuplicateCard = (cardId: string) => {
     const source = cards.find((c) => c.id === cardId);
     if (!source) return;
     const now = Date.now();
@@ -427,7 +471,7 @@ export function App() {
     const copy: CardRecord = {
       ...source,
       id: crypto.randomUUID(),
-      title: source.title ? `${source.title} (Copy)` : "",
+      title: source.title ? t("defaults.copied", { name: source.title }) : "",
       x: source.x,
       y: maxY,
       data: clonedData,
@@ -435,14 +479,13 @@ export function App() {
       updatedAt: now,
     };
     setCards((prev) => [...prev, copy]);
-    await upsertCard(copy);
+    saves.enqueue(() => upsertCard(copy));
   };
 
-  const handleDeleteCard = async (cardId: string) => {
-    window.clearTimeout(cardSaveTimers.current[cardId]);
-    delete cardSaveTimers.current[cardId];
+  const handleDeleteCard = (cardId: string) => {
+    saves.cancel("card:" + cardId);
     setCards((prev) => prev.filter((c) => c.id !== cardId));
-    await deleteCard(cardId);
+    saves.enqueue(() => deleteCard(cardId));
   };
 
   const handleCommitLayout = (patches: CardLayoutPatch[]) => {
@@ -453,7 +496,7 @@ export function App() {
         return patch ? { ...c, ...patch } : c;
       }),
     );
-    void updateCardsLayout(patches);
+    saves.enqueue(() => updateCardsLayout(patches));
   };
 
   const handleCloseMinimize = async (remember: boolean) => {
@@ -461,9 +504,9 @@ export function App() {
     if (remember) {
       const next = { ...config, closeBehavior: "minimize" as const };
       setConfig(next);
-      await saveConfig(next);
+      persistConfigDebounced(next);
     }
-    await hideToTray();
+    await saves.flush().then(hideToTray).catch(() => {});
   };
 
   const handleCloseQuit = async (remember: boolean) => {
@@ -471,9 +514,9 @@ export function App() {
     if (remember) {
       const next = { ...config, closeBehavior: "quit" as const };
       setConfig(next);
-      await saveConfig(next);
+      persistConfigDebounced(next);
     }
-    await quitApp();
+    await saves.flush().then(quitApp).catch(() => {});
   };
 
   return (
@@ -485,15 +528,27 @@ export function App() {
             : ""
         }`}
       >
-        <SplashOverlay ready={ready} />
+        <SplashOverlay ready={ready || loadError} />
+        {(saveError || loadError) && (
+          <div role="alert" className="absolute z-[100] bottom-5 left-1/2 -translate-x-1/2 petal-popover flex items-center gap-3 rounded-[12px] px-4 py-2 text-[13px]">
+            {t(loadError ? "storage.loadingFailed" : "storage.fail")}
+            <button type="button" className="text-(--accent)" onClick={() => loadError ? window.location.reload() : saves.retry()}>
+              {t("storage.retry")}
+            </button>
+          </div>
+        )}
 
         <Topbar
+          busy={vaultBusy}
           hostPlatform={hostPlatform}
           sidebarCollapsed={config.sidebarCollapsed}
           aiPanelCollapsed={config.aiPanelCollapsed}
           editMode={editMode}
           searchQuery={searchQuery}
           results={results}
+          indexPending={indexed === null}
+          find={find}
+          onNavigate={(step) => setSearchJump({ spaceId: activeSpaceId, pageId: activePageId, query: term, step })}
           onSelectResult={({ spaceId, pageId, cardId, mediaId }) => {
             setActiveSpaceId(spaceId);
             setActivePageId(pageId);
@@ -518,7 +573,7 @@ export function App() {
           onMaximizedChange={setIsMaximized}
         />
 
-        <div className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
+        <div key={vaultVersion} inert={vaultBusy} className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
           {ready && (
             <>
               <Sidebar
@@ -553,12 +608,15 @@ export function App() {
               />
 
               <MainCanvas
-                spaceId={activeSpaceId}
                 page={activePage}
                 cards={pageCards}
                 editMode={editMode}
                 matchedCardIds={matchedCardIds}
                 searchJump={searchJump}
+                findQuery={term}
+                onFind={setFind}
+                uploads={uploads}
+                onUpload={handleUpload}
                 onRenamePage={handleRenamePage}
                 onAddCard={(type) => void handleAddCard(type)}
                 onUpdateCard={handleUpdateCard}
@@ -601,6 +659,10 @@ export function App() {
           hostPlatform={hostPlatform}
           config={config}
           dataDir={dataDir}
+          busy={vaultBusy}
+          onBusy={setVaultBusy}
+          flush={() => saves.flush()}
+          onRefresh={refreshWorkspace}
           onClose={() => setSettingsOpen(false)}
           onUpdateConfig={updateConfig}
         />

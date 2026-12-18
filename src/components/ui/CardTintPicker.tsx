@@ -59,12 +59,14 @@ export function cardSurface(value: CardTint) {
 
 interface CardTintPickerProps {
   value: CardTint;
+  label?: string;
   onPreview: (color: CardTint | null) => void;
   onChange: (color: CardTint) => void;
 }
 
 export function CardTintPicker({
   value,
+  label,
   onPreview,
   onChange,
 }: CardTintPickerProps) {
@@ -117,10 +119,10 @@ export function CardTintPicker({
 
   return (
     <div ref={root} className="flex">
-      <PetalTooltip label={t("cardActions.tint")}>
+      <PetalTooltip label={label ?? t("cardActions.tint")}>
         <button
           type="button"
-          aria-label={t("cardActions.tint")}
+          aria-label={label ?? t("cardActions.tint")}
           aria-expanded={open}
           onClick={() => {
             if (open) return close();

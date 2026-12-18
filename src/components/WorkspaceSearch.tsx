@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUpRight, Search, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { popoverMotion, selectionSpring } from "@/lib/motion";
 import type { SearchResult } from "@/lib/workspaceSearch";
@@ -10,6 +10,9 @@ export interface WorkspaceSearchProps {
   searchQuery: string;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   results: SearchResult[];
+  indexPending: boolean;
+  find: { current: number; total: number };
+  onNavigate: (step: 1 | -1) => void;
   onSearchChange: (query: string) => void;
   onSelectResult: (result: SearchResult) => void;
 }
@@ -33,22 +36,49 @@ export function WorkspaceSearch({
   searchQuery,
   searchInputRef,
   results,
+  indexPending,
+  find,
+  onNavigate,
   onSearchChange,
   onSelectResult,
 }: WorkspaceSearchProps) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
   const [focused, setFocused] = useState(false);
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(-1);
+  const [browsing, setBrowsing] = useState(true);
+  const [limit, setLimit] = useState(60);
+  const deferredJump = useRef("");
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const term = searchQuery.trim().replace(/\s+/g, " ").toLowerCase();
-  const open = focused && !!term;
+  const open = focused && !!term && browsing;
+  const navigate = (step: 1 | -1) => {
+    searchInputRef.current?.focus();
+    setActive(-1);
+    setBrowsing(false);
+    onNavigate(step);
+  };
 
   useLayoutEffect(() => {
-    setActive(0);
+    setActive(-1);
+    deferredJump.current = "";
+    setLimit(60);
     if (list.current) list.current.scrollTop = 0;
-  }, [term, open]);
+  }, [term, focused]);
+
+  useLayoutEffect(() => {
+    if (open && active >= 0) list.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
+
+  useEffect(() => {
+    if (indexPending || deferredJump.current !== term || !term || !open) return;
+    deferredJump.current = "";
+    if (!find.total && results[0]) {
+      setBrowsing(false);
+      onSelectResult(results[0]);
+    }
+  }, [indexPending, term, open, find.total, results, onSelectResult]);
 
   useEffect(() => {
     if (!focused) return;
@@ -65,28 +95,40 @@ export function WorkspaceSearch({
   }, [focused, searchInputRef]);
 
   function jump(result: SearchResult) {
-    searchInputRef.current?.blur();
+    setActive(-1);
+    setBrowsing(false);
     onSelectResult(result);
   }
 
   function handleKey(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") setBrowsing(true);
     if (event.key === "Escape") {
       event.preventDefault();
       onSearchChange("");
       event.currentTarget.blur();
     }
-    if (!open || !results.length) return;
-    if (event.key === "Enter" && results[active]) {
+    if (!term) return;
+    if (event.key === "Enter") {
       event.preventDefault();
-      jump(results[active]);
+      if (open && active >= 0 && results[active] && !event.shiftKey) jump(results[active]);
+      else if (find.total) navigate(event.shiftKey ? -1 : 1);
+      else if (results[0]) jump(results[0]);
+      else if (indexPending) deferredJump.current = term;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
+      if (!results.length) return;
+      setBrowsing(true);
       const direction = event.key === "ArrowDown" ? 1 : -1;
-      const next = (active + direction + results.length) % results.length;
+      const next =
+        active < 0
+          ? direction > 0
+            ? 0
+            : results.length - 1
+          : (active + direction + results.length) % results.length;
+      setLimit((value) => Math.max(value, next + 1));
       setActive(next);
-      list.current?.children[next]?.scrollIntoView({ block: "nearest" });
     }
   }
 
@@ -94,7 +136,7 @@ export function WorkspaceSearch({
     <motion.div
       ref={root}
       initial={false}
-      animate={{ width: focused || term ? 240 : 152 }}
+      animate={{ width: term ? 310 : focused ? 240 : 152 }}
       transition={reduced ? { duration: 0 } : selectionSpring}
       className="relative z-40"
     >
@@ -102,38 +144,63 @@ export function WorkspaceSearch({
         onClick={() => searchInputRef.current?.focus()}
         className="petal-field flex items-center h-[30px] rounded-full px-3 cursor-text"
       >
-        <Search
-          className="w-3.5 h-3.5 text-(--ink-muted) shrink-0 mr-2"
-          strokeWidth={1.6}
-        />
+        <Search className="w-3.5 h-3.5 text-(--ink-muted) shrink-0 mr-2" strokeWidth={1.6} />
         <input
           ref={searchInputRef}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={open}
           aria-controls={open ? "workspace-results" : undefined}
-          aria-activedescendant={
-            open && results[active] ? `workspace-result-${active}` : undefined
-          }
+          aria-activedescendant={open && results[active] ? `workspace-result-${active}` : undefined}
           aria-label={t("topbar.searchAll")}
           placeholder={t("topbar.findPlaceholder")}
           autoComplete="off"
           spellCheck={false}
           value={searchQuery}
-          onFocus={() => setFocused(true)}
+          onFocus={() => {
+            setFocused(true);
+            setBrowsing(true);
+          }}
+          onClick={() => setBrowsing(true)}
           onBlur={() => setFocused(false)}
-          onChange={(event) => onSearchChange(event.target.value)}
+          onChange={(event) => {
+            setBrowsing(true);
+            onSearchChange(event.target.value);
+          }}
           onKeyDown={handleKey}
           className="w-full min-w-0 bg-transparent text-[12.5px] text-(--ink-primary) placeholder:text-(--ink-secondary) outline-none"
         />
         {term && (
           <div className="petal-reveal flex items-center gap-1 ml-1 shrink-0">
             <span
+              aria-label={t("find.page")}
               aria-live="polite"
               className="text-[11px] tabular-nums text-(--accent-hover) bg-(--accent-soft) px-1.5 rounded-full"
             >
-              {results.length}
+              {t("find.counter", find)}
             </span>
+            {([-1, 1] as const).map((step) => {
+              const Icon = step === 1 ? ChevronDown : ChevronUp;
+              const label = t(step === 1 ? "find.next" : "find.previous");
+              return (
+                <PetalTooltip
+                  key={step}
+                  label={label}
+                  shortcut={step === 1 ? "Enter" : "Shift+Enter"}
+                >
+                  <button
+                    type="button"
+                    disabled={!find.total}
+                    aria-label={label}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => navigate(step)}
+                    className="size-[18px] rounded-full grid place-items-center text-(--ink-secondary) enabled:hover:bg-(--accent-soft) enabled:hover:text-(--accent) disabled:opacity-35"
+                  >
+                    <Icon className="size-3.5" strokeWidth={1.5} />
+                  </button>
+                </PetalTooltip>
+              );
+            })}
             <PetalTooltip label={t("topbar.clearFind")}>
               <button
                 type="button"
@@ -156,32 +223,39 @@ export function WorkspaceSearch({
             onMouseDown={(event) => event.preventDefault()}
             className="absolute right-0 mt-2 w-[348px] rounded-[16px] bg-white border border-(--card-border) shadow-(--shadow-popover) p-1.5"
           >
+            {results.length > 0 && (
+              <div className="px-3 pt-1 pb-1.5 text-[11.5px] text-(--ink-secondary)">
+                {t("find.results", { count: results.length })}
+              </div>
+            )}
             <div
               id="workspace-results"
               ref={list}
+              onScroll={({ currentTarget }) => {
+                if (
+                  limit < results.length &&
+                  currentTarget.scrollTop + currentTarget.clientHeight >=
+                    currentTarget.scrollHeight - 80
+                )
+                  setLimit((value) => value + 60);
+              }}
               role="listbox"
               aria-label={t("topbar.searchAll")}
               className="petal-scroll max-h-[min(390px,65vh)] overscroll-contain space-y-0.5"
             >
-              {results.map((result, index) => (
+              {results.slice(0, limit).map((result, index) => (
                 <div
-                  key={
-                    result.cardId ??
-                    (result.path.length ? result.pageId : result.spaceId)
-                  }
+                  key={result.cardId ?? (result.path.length ? result.pageId : result.spaceId)}
                   id={`workspace-result-${index}`}
                   role="option"
                   aria-selected={index === active}
-                  onMouseMove={() => setActive(index)}
+                  onPointerMove={() => setActive(index)}
                   onClick={() => jump(result)}
                   className="cursor-pointer flex items-center gap-2 px-3 py-2 rounded-[10px] transition-colors aria-selected:bg-(--accent-soft)"
                 >
                   <div className="flex-1 min-w-0">
                     <div className="truncate text-[13px] font-medium">
-                      {matchText(
-                        result.title || t("canvas.untitledCard"),
-                        term,
-                      )}
+                      {matchText(result.title || t("canvas.untitledCard"), term)}
                     </div>
                     {result.excerpt && (
                       <div className="truncate text-[12px] text-(--ink-body)">
@@ -193,20 +267,14 @@ export function WorkspaceSearch({
                     </div>
                   </div>
                   {index === active && (
-                    <ArrowUpRight
-                      className="size-4 text-(--accent)"
-                      strokeWidth={1.5}
-                    />
+                    <ArrowUpRight className="size-4 text-(--accent)" strokeWidth={1.5} />
                   )}
                 </div>
               ))}
             </div>
             {!results.length && (
-              <div
-                role="status"
-                className="py-5 text-center text-[12.5px] text-(--ink-secondary)"
-              >
-                {t("topbar.noResults")}
+              <div role="status" className="py-5 text-center text-[12.5px] text-(--ink-secondary)">
+                {t(indexPending ? "find.pending" : "topbar.noResults")}
               </div>
             )}
           </motion.div>

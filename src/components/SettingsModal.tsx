@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
@@ -14,8 +14,8 @@ import {
 import { useI18n } from "@/i18n";
 import { panelSpring, selectionSpring } from "@/lib/motion";
 import { embeddingModelName } from "@/lib/openrouter";
-import { isTauriRuntime, type HostPlatform } from "@/lib/platform";
-import { openDataFolder } from "@/lib/storage";
+import { type HostPlatform } from "@/lib/platform";
+import { VaultSettings, type VaultProps } from "./VaultSettings";
 import type {
   AppConfig,
   CloseBehavior,
@@ -25,11 +25,10 @@ import type {
 import { MorphingModelPicker } from "./ui/MorphingModelPicker";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
-interface SettingsModalProps {
+interface SettingsModalProps extends VaultProps {
   open: boolean;
   hostPlatform: HostPlatform;
   config: AppConfig;
-  dataDir: string;
   onClose: () => void;
   onUpdateConfig: (next: AppConfig) => void;
 }
@@ -65,11 +64,14 @@ export function SettingsModal({
   open,
   hostPlatform,
   config,
-  dataDir,
-  onClose,
+  onClose: dismiss,
   onUpdateConfig,
+  ...vaultProps
 }: SettingsModalProps) {
   const { t } = useI18n();
+  const onClose = useCallback(() => {
+    if (!vaultProps.busy) dismiss();
+  }, [dismiss, vaultProps.busy]);
   const prefersReduced = useReducedMotion();
   const dialogRef = useRef<HTMLDivElement>(null);
   const renameButtonRef = useRef<HTMLButtonElement>(null);
@@ -228,6 +230,8 @@ export function SettingsModal({
         >
           <motion.div
             ref={dialogRef}
+            inert={vaultProps.busy}
+            aria-busy={vaultProps.busy}
             role="dialog"
             aria-modal="true"
             aria-labelledby="settings-title"
@@ -296,12 +300,12 @@ export function SettingsModal({
 
                 {/* OpenRouter API Key */}
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="settings-api-key"
-                    className="block text-[13px] leading-[18px] font-medium text-(--ink-primary)"
-                  >
-                    {t("settings.apiKeyLabel")}
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="settings-api-key" className="text-[13px] leading-[18px] font-medium text-(--ink-primary)">
+                      {t("settings.apiKeyLabel")}
+                    </label>
+                    <ConnectionTest apiKey={config.openrouterApiKey} />
+                  </div>
                   <div className="petal-field flex items-center gap-1.5 h-9 pl-3 pr-2 rounded-[11px]">
                     <input
                       id="settings-api-key"
@@ -855,29 +859,18 @@ export function SettingsModal({
                       }}
                       className="overflow-hidden"
                     >
-                      <div className="pt-3 space-y-2">
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[8px] bg-[#FAF3F5] border border-(--card-border) font-mono-petal text-[11px] text-(--ink-secondary) truncate">
-                            {dataDir}
-                          </div>
-                          {isTauriRuntime() && (
-                            <button
-                              type="button"
-                              onClick={() => void openDataFolder(dataDir)}
-                              className="h-7 px-2.5 rounded-[8px] border border-(--card-border) hover:bg-(--accent-soft) text-[12px] font-medium text-(--ink-primary) inline-flex items-center gap-1.5 shrink-0 transition-colors"
-                            >
-                              <FolderOpen
-                                className="w-3.5 h-3.5 text-(--accent)"
-                                strokeWidth={1.5}
-                              />
-                              <span>{t("settings.openDataFolder")}</span>
-                            </button>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-(--ink-muted)">
-                          {t("settings.savedNotice")}
-                        </div>
-                      </div>
+                      <VaultSettings
+                        {...vaultProps}
+                        onRefresh={(snapshot, restore) => {
+                          if (restore) {
+                            setShowKey(false);
+                            setPendingEmbedding(null);
+                            setEditingModelId(null);
+                            setConfirmDeleteModelId(null);
+                          }
+                          vaultProps.onRefresh(snapshot, restore);
+                        }}
+                      />
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -887,5 +880,55 @@ export function SettingsModal({
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+
+function ConnectionTest({ apiKey }: { apiKey: string }) {
+  const { t } = useI18n();
+  const [result, setResult] = useState<"testing" | "connected" | "invalidKey" | "unavailable">();
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setResult(undefined);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [apiKey]);
+
+  async function test() {
+    const controller = new AbortController();
+    request.current = controller;
+    setResult("testing");
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch("https://openrouter.ai/api/v1/key", {
+        headers: { Authorization: `Bearer ${apiKey.trim()}` },
+        signal: controller.signal,
+        cache: "no-store",
+        redirect: "error",
+      });
+      const valid = response.ok && (await response.json()).data;
+      if (!controller.signal.aborted) setResult(valid ? "connected" :
+        [401, 403].includes(response.status) ? "invalidKey" : "unavailable");
+    } catch {
+      if (request.current === controller) setResult("unavailable");
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2 text-[11.5px]">
+      {result && <span role="status" className={result === "invalidKey" || result === "unavailable" ? "text-(--danger)" : "text-(--ink-secondary)"}>{t(`settings.${result}`)}</span>}
+      <button
+        type="button"
+        disabled={!apiKey.trim() || result === "testing"}
+        onClick={() => void test()}
+        className="text-(--accent) hover:text-(--accent-hover) disabled:text-(--ink-muted) disabled:opacity-70 transition-colors"
+      >
+        {t("settings.test")}
+      </button>
+    </div>
   );
 }

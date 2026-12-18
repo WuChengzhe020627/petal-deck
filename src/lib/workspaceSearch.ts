@@ -1,4 +1,9 @@
 import type {
+  AccordionCardData,
+  BookmarkCardData,
+  FlowchartCardData,
+  MetricCardData,
+  TimelineCardData,
   CardRecord,
   DirectoryCardData,
   MediaCardData,
@@ -25,6 +30,7 @@ export interface SearchResult extends SearchLocation {
 
 export interface SearchJump extends SearchLocation {
   query: string;
+  step?: 1 | -1;
 }
 
 function field(text: string, mediaId?: string) {
@@ -75,6 +81,29 @@ function cardFields(card: CardRecord) {
         );
       }
       break;
+    case "flowchart": {
+      const { nodes, edges } = card.data as FlowchartCardData;
+      for (const item of [...nodes, ...edges]) fields.push(field(item.label));
+      break;
+    }
+    case "timeline":
+      for (const e of (card.data as TimelineCardData).events)
+        fields.push(field(e.date), field(e.title), field(e.detail));
+      break;
+    case "accordion":
+      for (const e of (card.data as AccordionCardData).entries)
+        fields.push(field(e.category), field(e.title), field(e.detail), field(e.source));
+      break;
+    case "metric": {
+      const m = card.data as MetricCardData;
+      fields.push(field(m.value), field(m.label), field(m.caption), field(m.citation));
+      break;
+    }
+    case "bookmark": {
+      const link = card.data as BookmarkCardData;
+      fields.push(field(link.title), field(link.url), field(link.note));
+      break;
+    }
     case "media":
       for (const item of (card.data as MediaCardData).items) {
         fields.push(field(item.name, item.id));
@@ -93,6 +122,7 @@ export function searchWorkspace(
   cards: CardRecord[],
   query: string,
   activePageId: string,
+  indexed?: Map<string, number> | null,
 ): SearchResult[] {
   const term = query.toLowerCase();
   if (!term) return [];
@@ -103,10 +133,11 @@ export function searchWorkspace(
   const matches: Array<{ result: SearchResult; rank: number }> = [];
 
   function collect(result: SearchResult, card?: CardRecord) {
-    const title = result.title.toLowerCase();
+    const title = result.title.replace(/\s+/g, " ").toLowerCase();
     const index = title.indexOf(term);
     let rank = title === term ? 0 : index === 0 ? 1 : 2;
     if (index < 0) {
+      if (card && indexed !== undefined && card.pageId !== activePageId && !indexed?.has(card.id)) return;
       const hit =
         card && cardFields(card).find((part) => part.lower.includes(term));
       if (!hit) return;
@@ -168,7 +199,9 @@ export function searchWorkspace(
   const distance = (hit: SearchResult) =>
     hit.pageId === activePageId ? 0 : hit.spaceId === activeSpace ? 1 : 2;
   matches.sort(
-    (a, b) => a.rank - b.rank || distance(a.result) - distance(b.result),
+    (a, b) => a.rank - b.rank || distance(a.result) - distance(b.result) ||
+      (indexed?.get(a.result.cardId ?? "") ?? cards.length) -
+      (indexed?.get(b.result.cardId ?? "") ?? cards.length),
   );
   return matches.map(({ result }) => result);
 }

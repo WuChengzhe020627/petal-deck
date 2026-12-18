@@ -1,7 +1,16 @@
 export type HexColor = `#${string}`;
 export type CardTint = "white" | "rose" | "cream" | "lilac" | "sage" | HexColor;
 
-export type CardType = "note" | "table" | "media" | "directory";
+export type CardType =
+  | "note"
+  | "table"
+  | "media"
+  | "directory"
+  | "flowchart"
+  | "timeline"
+  | "accordion"
+  | "metric"
+  | "bookmark";
 
 export type PageTemplateId = "blank" | "architecture" | "comparison" | "research";
 
@@ -100,11 +109,76 @@ export interface DirectoryCardData {
   entries: DirectoryEntry[];
 }
 
+// Store only document data. React Flow's viewport, measured sizes and selection
+// belong to the current view, as do disclosure and filter choices below.
+export interface FlowNode {
+  id: string;
+  x: number;
+  y: number;
+  label: string;
+  tint: CardTint;
+}
+
+export interface FlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  label: string;
+  bidirectional: boolean;
+  dashed: boolean;
+}
+
+export interface FlowchartCardData {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
+
+export interface TimelineEvent {
+  id: string;
+  date: string;
+  title: string;
+  detail: string;
+}
+
+export interface TimelineCardData {
+  events: TimelineEvent[];
+}
+
+export interface HandbookEntry {
+  id: string;
+  category: string;
+  title: string;
+  detail: string;
+  source: string;
+}
+
+export interface AccordionCardData {
+  entries: HandbookEntry[];
+}
+
+export interface MetricCardData {
+  value: string;
+  label: string;
+  caption: string;
+  citation: string;
+}
+
+export interface BookmarkCardData {
+  url: string;
+  title: string;
+  note: string;
+}
+
 export type CardDataPayload =
   | NoteCardData
   | TableCardData
   | MediaCardData
-  | DirectoryCardData;
+  | DirectoryCardData
+  | FlowchartCardData
+  | TimelineCardData
+  | AccordionCardData
+  | MetricCardData
+  | BookmarkCardData;
 
 export interface CardRecord {
   id: string;

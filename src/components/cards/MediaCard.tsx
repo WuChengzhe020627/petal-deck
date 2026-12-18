@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ExternalLink,
   FileSpreadsheet,
   FileText,
@@ -8,21 +9,21 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { detectHostPlatform, getModKeyLabel, isTauriRuntime } from "@/lib/platform";
 import { useI18n } from "@/i18n";
 import {
-  deleteStoredAsset,
+  mediaSearchText,
   openVaultFile,
   resolveMediaSrc,
-  storeMediaFile,
 } from "@/lib/storage";
 import type { MediaCardData, MediaItem } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { EditTools } from "./EditTools";
 
 interface MediaCardProps {
-  spaceId: string;
-  pageId: string;
-  cardId: string;
+  findQuery: string;
+  upload?: "busy" | "failed";
+  onUpload: (files: (File | string)[]) => void;
   data: MediaCardData;
   editMode: boolean;
   onChange: (next: MediaCardData) => void;
@@ -40,9 +41,9 @@ function isImageItem(item: MediaItem): boolean {
 }
 
 export function MediaCard({
-  spaceId,
-  pageId,
-  cardId,
+  findQuery,
+  upload,
+  onUpload,
   data,
   editMode,
   onChange,
@@ -50,63 +51,103 @@ export function MediaCard({
 }: MediaCardProps) {
   const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [openError, setOpenError] = useState(false);
+  const dropArea = useRef<HTMLDivElement>(null);
+  const [showPaste, setShowPaste] = useState(false);
+  const [path, setPath] = useState("");
+  const native = isTauriRuntime();
+  useEffect(() => {
+    if (!editMode) { setShowPaste(false); setPath(""); }
+  }, [editMode]);
+
+  const submitPath = () => {
+    if (!path.trim()) return;
+    onUpload([path.trim()]);
+    setPath("");
+    setShowPaste(false);
+  };
+
+  const busy = upload === "busy";
 
   const images = data.items.filter(isImageItem);
   const documents = data.items.filter((item) => !isImageItem(item));
 
-  const ingestFiles = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const added: MediaItem[] = [];
-    for (const file of Array.from(fileList)) {
-      const saved = await storeMediaFile({
-        spaceId,
-        pageId,
-        cardId,
-        file,
-      });
-      added.push(saved);
-    }
-    onChange({ items: [...data.items, ...added] });
+  const openFile = (item: MediaItem) => {
+    setOpenError(false);
+    void openVaultFile(item).catch(() => setOpenError(true));
   };
 
-  const removeItem = async (item: MediaItem) => {
-    await deleteStoredAsset(item.assetId);
+  const pasteFiles = () => {
+    dropArea.current?.focus();
+    setShowPaste((open) => !open);
+  };
+
+  const removeItem = (item: MediaItem) => {
+    if (busy) return;
     onChange({ items: data.items.filter((x) => x.id !== item.id) });
   };
 
   return (
     <div
-      onDragOver={(e) => {
-        if (!editMode) return;
+      ref={dropArea}
+      tabIndex={editMode ? 0 : -1}
+      onPaste={(e) => {
+        if (!editMode || !e.clipboardData.files.length) return;
         e.preventDefault();
+        setShowPaste(false);
+        onUpload(Array.from(e.clipboardData.files));
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!editMode || busy) return;
         setDragActive(true);
       }}
       onDragLeave={() => setDragActive(false)}
       onDrop={(e) => {
-        if (!editMode) return;
         e.preventDefault();
+        if (!editMode || busy) return;
         setDragActive(false);
-        void ingestFiles(e.dataTransfer.files);
+        setShowPaste(false);
+        onUpload(Array.from(e.dataTransfer.files));
       }}
-      className={`h-full flex flex-col rounded-[10px] transition-colors ${
+      className={`h-full flex flex-col focus:outline-none rounded-[10px] transition-colors ${
         editMode && dragActive
           ? "bg-(--accent-soft)/70 ring-1.5 ring-dashed ring-(--accent)"
           : ""
       }`}
     >
-      <input
-        ref={inputRef}
-        type="file"
-        disabled={!editMode}
-        multiple
-        className="hidden"
-        onChange={(e) => {
-          void ingestFiles(e.target.files);
-          e.target.value = "";
-        }}
-      />
+      {(busy || upload === "failed" || openError || (editMode && showPaste && !native)) && (
+        <div data-find-ignore role="status" className="shrink-0 pb-2 text-[11.5px] text-(--ink-secondary)">
+          {busy ? t("storage.adding") : upload === "failed" ? t("storage.uploadFailed") :
+            openError ? t("storage.openFailed") : t("storage.pasteHint", { mod: getModKeyLabel(detectHostPlatform()) })}
+        </div>
+      )}
 
+      <EditTools open={native && editMode && showPaste}>
+        <div data-find-ignore className="flex items-center gap-1 pb-2">
+          <input
+            autoFocus
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={path}
+            onChange={(event) => setPath(event.target.value)}
+            placeholder={t("storage.filePath")}
+            aria-label={t("storage.filePath")}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Enter") submitPath();
+              if (event.key === "Escape") { event.preventDefault(); setShowPaste(false); }
+            }}
+            className="min-w-0 flex-1 bg-(--accent-soft)/70 rounded-[9px] h-7 px-2 text-[12px] outline-none"
+          />
+          <PetalTooltip label={t("storage.addFile")}>
+            <button type="button" onClick={submitPath} disabled={!path.trim() || busy} aria-label={t("storage.addFile")} className="size-6 grid place-items-center rounded-full text-(--accent) hover:bg-(--accent-soft) disabled:opacity-40">
+              <Check className="size-3.5" strokeWidth={1.5} />
+            </button>
+          </PetalTooltip>
+        </div>
+      </EditTools>
       <div className="flex-1 petal-scroll space-y-3 pr-0.5">
         {/* Clean Image Gallery Grid (Caption neatly below thumbnail, zero dark overlay bar) */}
         {images.length > 0 && (
@@ -171,18 +212,18 @@ export function MediaCard({
                 <div
                   key={doc.id}
                   data-media-id={doc.id}
-                  className="group/doc flex items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0.5"
+                  className="group/doc flex flex-wrap items-center justify-between gap-x-2 py-2 first:pt-0.5 last:pb-0.5"
                 >
                   <button
                     type="button"
-                    onClick={() => void openVaultFile(doc)}
+                    onClick={() => openFile(doc)}
                     className="flex items-center gap-2 min-w-0 flex-1 text-left group-hover/doc:text-(--accent) transition-colors"
                   >
                     <DocIcon
                       className="w-4 h-4 text-(--ink-muted) group-hover/doc:text-(--accent) shrink-0 transition-colors"
                       strokeWidth={1.6}
                     />
-                    <span className="text-[12.5px] font-medium text-(--ink-primary) group-hover/doc:text-(--accent-hover) truncate transition-colors">
+                    <span data-find-text className="text-[12.5px] font-medium text-(--ink-primary) group-hover/doc:text-(--accent-hover) truncate transition-colors">
                       {doc.name}
                     </span>
                     <span className="ml-auto @max-[280px]/card:hidden text-[11.5px] font-mono-petal text-(--ink-secondary) shrink-0">
@@ -194,7 +235,7 @@ export function MediaCard({
                     <PetalTooltip label={t("mediaCard.openFile")}>
                       <button
                         type="button"
-                        onClick={() => void openVaultFile(doc)}
+                        onClick={() => openFile(doc)}
                         className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--ink-primary)"
                       >
                         <ExternalLink className="w-3 h-3" strokeWidth={1.6} />
@@ -212,6 +253,7 @@ export function MediaCard({
                       </PetalTooltip>
                     )}
                   </div>
+                  {findQuery && <FileExcerpt key={findQuery} item={doc} query={findQuery} />}
                 </div>
               );
             })}
@@ -225,7 +267,7 @@ export function MediaCard({
               type="button"
               inert={!editMode}
               disabled={!editMode}
-              onClick={() => inputRef.current?.click()}
+              onClick={pasteFiles}
               className={`petal-fixed-ink absolute inset-0 w-full h-full rounded-[10px] border border-dashed border-[#DFC7CE] hover:border-(--accent) bg-white/55 hover:bg-white/85 flex flex-col items-center justify-center gap-1.5 text-center transition-[opacity,border-color,background-color] px-4 ${editMode ? "" : "opacity-0"}`}
             >
               <Upload className="w-4 h-4 text-(--accent)" strokeWidth={1.6} />
@@ -237,6 +279,7 @@ export function MediaCard({
               </span>
             </button>
             <div
+              data-find-ignore
               inert={editMode}
               className={`h-full flex items-center justify-center text-[12px] text-(--ink-muted) transition-opacity ${editMode ? "opacity-0" : ""}`}
             >
@@ -247,10 +290,10 @@ export function MediaCard({
       </div>
 
       <EditTools open={editMode && data.items.length > 0}>
-        <div className="pt-2 flex items-center justify-between">
+        <div data-find-ignore className="pt-2 flex items-center justify-between">
           <button
             type="button"
-            onClick={() => inputRef.current?.click()}
+            onClick={pasteFiles}
             className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
           >
             <Plus className="w-3 h-3 text-(--accent)" strokeWidth={1.9} />
@@ -261,6 +304,47 @@ export function MediaCard({
           </span>
         </div>
       </EditTools>
+    </div>
+  );
+}
+
+// Show a small window of matching text instead of mounting a whole PDF in a card.
+function FileExcerpt({ item, query }: { item: MediaItem; query: string }) {
+  const { text, offsets } = useMemo(() => {
+    const text = mediaSearchText(item).replace(/\s+/g, " ");
+    const lower = text.toLowerCase();
+    const term = query.toLowerCase();
+    const offsets: number[] = [];
+    for (let i = lower.indexOf(term); i >= 0; i = lower.indexOf(term, i + term.length))
+      offsets.push(i);
+    return { text, offsets };
+  }, [item, query]);
+  const [active, setActive] = useState(0);
+  if (!offsets.length) return null;
+  const offset = offsets[active] ?? offsets[0];
+  const start = Math.max(0, offset - 45);
+  const end = offset + query.length + 65;
+  const parts = [];
+  let cursor = start;
+  for (let i = Math.max(0, active - 45); i < offsets.length && offsets[i] + query.length <= end; i++) {
+    const pos = offsets[i];
+    if (pos < start) continue;
+    parts.push(text.slice(cursor, pos));
+    cursor = pos + query.length;
+    parts.push(<mark key={i} className="petal-file-hit" data-selected={i === active}>{text.slice(pos, cursor)}</mark>);
+  }
+  return (
+    <div
+      data-file-matches={offsets.length}
+      ref={(element) => {
+        if (!element) return;
+        const select = (event: Event) => setActive((event as CustomEvent<number>).detail);
+        element.addEventListener("petal:excerpt", select);
+        return () => element.removeEventListener("petal:excerpt", select);
+      }}
+      className="w-full mt-1.5 pl-6 text-[11.5px] text-(--ink-secondary) [overflow-wrap:anywhere] select-text"
+    >
+      {start > 0 && "…"}{parts}{text.slice(cursor, end)}{end < text.length && "…"}
     </div>
   );
 }

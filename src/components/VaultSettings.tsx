@@ -1,0 +1,238 @@
+import { useState } from "react";
+import { ArchiveRestore, Check, FileArchive, FolderOpen, RefreshCw, Upload } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { useI18n, type TranslationKey } from "@/i18n";
+import { loadWorkspace, openDataFolder } from "@/lib/storage";
+import { isTauriRuntime } from "@/lib/platform";
+import type { WorkspaceSnapshot } from "@/types/workspace";
+import { EditTools } from "./cards/EditTools";
+
+export interface VaultProps {
+  dataDir: string;
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
+  flush: () => Promise<void>;
+  onRefresh: (snapshot: WorkspaceSnapshot, restore: boolean) => void;
+}
+
+const action =
+  "h-7 px-2 rounded-[9px] border border-(--card-border) hover:bg-(--accent-soft) text-[11.5px] font-medium text-(--ink-primary) inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-50";
+const icon = "size-3.5 text-(--accent)";
+
+export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: VaultProps) {
+  const { t } = useI18n();
+  const [includeKey, setIncludeKey] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [backups, setBackups] = useState<string[]>([]);
+  const [path, setPath] = useState("");
+  const [file, setFile] = useState<File>();
+  const [confirm, setConfirm] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<TranslationKey>();
+  const native = isTauriRuntime();
+
+  function pick(source: string | File) {
+    setFile(typeof source === "string" ? undefined : source);
+    setPath(typeof source === "string" ? source : source.name);
+    setConfirm(false);
+    setStatus("");
+    setError(undefined);
+  }
+
+  async function run(action: "export" | "import" | "reindex" | "open" | "list") {
+    if (busy) return;
+    onBusy(true);
+    setError(undefined);
+    setStatus("");
+    let replaced = false;
+    try {
+      await flush();
+      if (action === "open") {
+        await openDataFolder(dataDir);
+      } else if (action === "list") {
+        setBackups(await invoke<string[]>("list_backups"));
+      } else if (action === "export") {
+        const name = await invoke<string>("export_vault", { includeKey });
+        setIncludeKey(false);
+        setImporting(false);
+        setStatus(t("storage.exported", { name }));
+      } else {
+        const restore = action === "import";
+        if (!restore) await invoke("reindex");
+        else if (file) await invoke("import_vault_bytes", await file.arrayBuffer());
+        else await invoke("import_vault", { path: path.trim() });
+        replaced = restore;
+        const snapshot = await loadWorkspace();
+        onRefresh(snapshot, restore);
+        setImporting(false);
+        pick("");
+        setIncludeKey(false);
+        setStatus(t(restore ? "storage.saved" : "storage.indexed"));
+      }
+    } catch {
+      // Never let a stale editor write into a successfully replaced database.
+      if (replaced) {
+        window.location.reload();
+        return;
+      }
+      setError(action === "import" ? "storage.invalid" : "storage.failed");
+    } finally {
+      setConfirm(false);
+      onBusy(false);
+    }
+  }
+
+  return (
+    <div className="pt-3 space-y-2">
+      <div className="flex items-center gap-2">
+        <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[9px] bg-[#FAF3F5] border border-(--card-border) font-mono-petal text-[11px] text-(--ink-secondary) truncate select-text">
+          {dataDir}
+        </div>
+        {native && (
+          <button type="button" className={action} onClick={() => void run("open")}>
+            <FolderOpen className={icon} strokeWidth={1.5} />
+            {t("settings.openDataFolder")}
+          </button>
+        )}
+      </div>
+      <div className="text-[11.5px] text-(--ink-muted)">
+        {t(native ? "settings.savedNotice" : "storage.desktop")}
+      </div>
+      {native && (
+        <>
+          <div className="flex gap-1.5 flex-wrap">
+            <button type="button" className={action} onClick={() => void run("export")}>
+              <FileArchive className={icon} strokeWidth={1.5} />
+              {t("storage.export")}
+            </button>
+            <button
+              type="button"
+              aria-expanded={importing}
+              className={action}
+              onClick={() => {
+                pick("");
+                setImporting(!importing);
+                if (!importing) void run("list");
+              }}
+            >
+              <Upload className={icon} strokeWidth={1.5} />
+              {t("storage.import")}
+            </button>
+            <button type="button" className={action} onClick={() => void run("reindex")}>
+              <RefreshCw className={icon} strokeWidth={1.5} />
+              {t("storage.reindex")}
+            </button>
+          </div>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={includeKey}
+            className="flex items-center gap-1.5 text-[11.5px] text-(--ink-secondary)"
+            onClick={() => setIncludeKey(!includeKey)}
+          >
+            <span
+              className="grid place-items-center size-3.5 rounded-[5px] border border-(--card-border) data-[checked=true]:bg-(--accent) data-[checked=true]:border-(--accent)"
+              data-checked={includeKey}
+            >
+              {includeKey && <Check className="size-3 text-white" strokeWidth={1.5} />}
+            </span>
+            {t("storage.includeKey")}
+          </button>
+          {includeKey && (
+            <div className="text-[11.5px] text-(--danger)">{t("storage.keyWarning")}</div>
+          )}
+          <EditTools open={importing}>
+            <div
+              className="pt-1.5 space-y-2"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const zip = event.dataTransfer.files[0];
+                if (zip && zip.size > 256 * 1024 * 1024) {
+                  pick("");
+                  setError("storage.large");
+                } else if (zip && /\.zip$/i.test(zip.name)) pick(zip);
+                else {
+                  pick("");
+                  setError("storage.invalid");
+                }
+              }}
+            >
+              <div className="petal-divider mb-3" />
+              <div className="flex gap-2 items-center">
+                <input
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label={t("storage.path")}
+                  placeholder={t("storage.path")}
+                  className="petal-field rounded-[10px] text-[12px] px-2.5 h-8 min-w-0 flex-1 outline-none"
+                  value={path}
+                  onChange={(event) => pick(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing && path.trim())
+                      setConfirm(true);
+                  }}
+                />
+                <button
+                  disabled={!path.trim()}
+                  type="button"
+                  className={action}
+                  onClick={() => setConfirm(true)}
+                >
+                  <ArchiveRestore className={icon} strokeWidth={1.5} />
+                  {t("storage.restore")}
+                </button>
+              </div>
+              {!confirm && backups.length > 0 && (
+                <div className="petal-scroll max-h-20" aria-label={t("storage.backups")}>
+                  {backups.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      className="block w-full text-left truncate px-2 py-1 rounded-[8px] text-[11.5px] text-(--ink-secondary) hover:bg-(--accent-soft) aria-pressed:text-(--accent)"
+                      aria-pressed={!file && path === name}
+                      onClick={() => pick(name)}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {confirm && (
+                <div
+                  role="alert"
+                  className="petal-reveal flex items-center gap-2 bg-(--accent-soft) px-3 py-2 rounded-[12px] text-[12px]"
+                >
+                  <span className="flex-1">{t("storage.confirm")}</span>
+                  <button
+                    type="button"
+                    className="text-(--ink-secondary)"
+                    onClick={() => setConfirm(false)}
+                  >
+                    {t("settings.cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    className="px-2 py-1.5 rounded-[8px] bg-(--danger) text-white"
+                    onClick={() => void run("import")}
+                  >
+                    {t("storage.restore")}
+                  </button>
+                </div>
+              )}
+            </div>
+          </EditTools>
+          {(busy || error || status) && (
+            <div
+              role="status"
+              className={`text-[11.5px] select-text ${error ? "text-(--danger)" : "text-(--accent-hover)"}`}
+            >
+              {busy ? t("storage.running") : error ? t(error) : status}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

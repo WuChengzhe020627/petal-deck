@@ -1,0 +1,478 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ConnectionMode,
+  MarkerType,
+  ReactFlow,
+  type Dimensions,
+  type ReactFlowInstance,
+  type XYPosition,
+} from "@xyflow/react";
+import { useReducedMotion } from "framer-motion";
+import {
+  ArrowRightLeft,
+  Maximize,
+  MoveHorizontal,
+  Plus,
+  SquareDashed,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { useI18n } from "@/i18n";
+import type { CardTint, FlowchartCardData, FlowEdge, FlowNode } from "@/types/workspace";
+import { CardTintPicker } from "../ui/CardTintPicker";
+import { CardAction, EmptyCard, type CardProps } from "./CardFields";
+import { EditTools } from "./EditTools";
+import {
+  edgeTypes,
+  facingPorts,
+  nodeTypes,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  type DiagramEdge,
+  type DiagramNode,
+} from "./FlowchartElements";
+import "./FlowchartCard.css";
+
+type Selection = { kind: "node" | "edge"; id: string };
+type Graph = ReactFlowInstance<DiagramNode, DiagramEdge>;
+
+const arrow = { type: MarkerType.ArrowClosed, width: 13, height: 13, orient: "auto-start-reverse" };
+const fitOptions = { padding: "10%", maxZoom: 1.1, minZoom: 0.05 } as const;
+
+export function FlowchartCard({
+  data,
+  editMode,
+  onChange,
+  findQuery,
+}: CardProps<FlowchartCardData>) {
+  const { t } = useI18n();
+  const id = useId();
+  const reduced = useReducedMotion();
+  const duration = reduced ? 0 : 180;
+  const viewport = useRef<HTMLDivElement>(null);
+  const graph = useRef<Graph | null>(null);
+  const label = useRef<HTMLInputElement>(null);
+  const [selected, setSelected] = useState<Selection | null>(null);
+  const [preview, setPreview] = useState<CardTint | null>(null);
+  const [sizes, setSizes] = useState(new Map<string, Dimensions>());
+  const [drag, setDrag] = useState<{ id: string; position: XYPosition } | null>(null);
+  const node =
+    editMode && selected?.kind === "node"
+      ? data.nodes.find((n) => n.id === selected.id)
+      : undefined;
+  const edge =
+    editMode && selected?.kind === "edge"
+      ? data.edges.find((e) => e.id === selected.id)
+      : undefined;
+
+  useEffect(() => {
+    if (!editMode) {
+      setSelected(null);
+      setDrag(null);
+    }
+  }, [editMode]);
+
+  useEffect(() => setPreview(null), [selected?.id]);
+
+  const nodes = useMemo<DiagramNode[]>(
+    () =>
+      data.nodes.map((item) => ({
+        id: item.id,
+        type: "step",
+        position: drag?.id === item.id ? drag.position : { x: item.x, y: item.y },
+        className: editMode ? undefined : "nopan",
+        style: editMode ? undefined : { pointerEvents: "auto" },
+        measured: sizes.get(item.id),
+        selected: item.id === node?.id,
+        data: { label: item.label, tint: item.id === node?.id && preview ? preview : item.tint },
+        ariaLabel: item.label || t("flowchartCard.node"),
+      })),
+    [data.nodes, drag, editMode, node, sizes, preview, t],
+  );
+
+  const edges = useMemo<DiagramEdge[]>(() => {
+    const lookup = new Map(nodes.map((n) => [n.id, n]));
+    return data.edges.flatMap((item) => {
+      const from = lookup.get(item.source);
+      const to = lookup.get(item.target);
+      if (!from || !to) return [];
+      return [
+        {
+          id: item.id,
+          type: "connection",
+          source: item.source,
+          target: item.target,
+          ...facingPorts(from.position, to.position),
+          label: item.label,
+          ariaLabel:
+            item.label ||
+            t("flowchartCard.connection", {
+              source: from.data.label,
+              target: to.data.label,
+            }),
+          selected: item.id === edge?.id,
+          style: item.dashed ? { strokeDasharray: "6 4" } : undefined,
+          markerStart: item.bidirectional ? arrow : undefined,
+          markerEnd: arrow,
+          data: editMode ? { select: () => setSelected({ kind: "edge", id: item.id }) } : {},
+        },
+      ];
+    });
+  }, [data.edges, edge, nodes, editMode, t]);
+
+  const fit = useCallback((ms: number) => {
+    void graph.current?.fitView({ ...fitOptions, duration: ms });
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (!findQuery) fit(0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fit, findQuery]);
+
+  // Search dispatches from a matched text node. The diagram has a transformed
+  // viewport instead of scroll bars, so pan it independently of the canvas.
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    function centerMatch(event: Event) {
+      const flow = graph.current;
+      const target = event.target;
+      const match = (
+        target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+      )?.closest("[data-find-text]");
+      if (!flow || !match || !element) return;
+      const rect = match.getBoundingClientRect();
+      const point = flow.screenToFlowPosition({
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      });
+      const zoom = Math.min(
+        1.1,
+        ((element.clientWidth - 12) * flow.getZoom()) / Math.max(rect.width, 1),
+      );
+      void flow.setCenter(point.x, point.y, { zoom });
+    }
+    element.addEventListener("petal:find", centerMatch);
+    return () => element.removeEventListener("petal:find", centerMatch);
+  }, []);
+
+  function updateNode(id: string, patch: Partial<FlowNode>) {
+    onChange({ ...data, nodes: data.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) });
+  }
+
+  function updateEdge(id: string, patch: Partial<FlowEdge>) {
+    onChange({ ...data, edges: data.edges.map((e) => (e.id === id ? { ...e, ...patch } : e)) });
+  }
+
+  function removeSelected() {
+    if (node) {
+      onChange({
+        nodes: data.nodes.filter((n) => n.id !== node.id),
+        edges: data.edges.filter((e) => e.source !== node.id && e.target !== node.id),
+      });
+    } else if (edge) {
+      onChange({ ...data, edges: data.edges.filter((e) => e.id !== edge.id) });
+    }
+    setSelected(null);
+  }
+
+  function startLabel(selection: Selection) {
+    setSelected(selection);
+    requestAnimationFrame(() => {
+      label.current?.focus({ preventScroll: true });
+      label.current?.select();
+    });
+  }
+
+  function addNode(point?: XYPosition) {
+    if (!editMode || !graph.current) return;
+    const last = node ?? data.nodes.at(-1);
+    let x = 0;
+    let y = 0;
+    if (point) {
+      const position = graph.current.screenToFlowPosition(point);
+      x = position.x - NODE_WIDTH / 2;
+      y = position.y - NODE_HEIGHT / 2;
+    } else if (last) {
+      // Continue left-to-right while the next step still fits at a readable
+      // scale. For a crowded or narrow card, begin a new row below the graph.
+      const left = data.nodes.reduce((min, n) => Math.min(min, n.x), last.x);
+      const bottom = (n: FlowNode) => n.y + (sizes.get(n.id)?.height ?? NODE_HEIGHT);
+      x = last.x + 240;
+      y = last.y;
+      if (
+        x + NODE_WIDTH - left > (viewport.current?.clientWidth ?? 0) * 1.1 ||
+        data.nodes.some(
+          (n) => Math.abs(n.x - x) < NODE_WIDTH + 12 && bottom(n) > y && n.y < y + NODE_HEIGHT,
+        )
+      ) {
+        x = left;
+        y = data.nodes.reduce((max, n) => Math.max(max, bottom(n)), last.y) + 64;
+      }
+    }
+    const next: FlowNode = {
+      id: crypto.randomUUID(),
+      label: t("flowchartCard.node"),
+      tint: "white",
+      x,
+      y,
+    };
+    onChange({ ...data, nodes: [...data.nodes, next] });
+    startLabel({ kind: "node", id: next.id });
+    if (!point) requestAnimationFrame(() => fit(duration));
+  }
+
+  const current = node ?? edge;
+  const fieldName = node ? t("flowchartCard.nodeLabel") : t("flowchartCard.edgeLabel");
+  return (
+    <div className="petal-diagram bento-no-drag h-full flex flex-col">
+      <EditTools open={editMode}>
+        <div
+          data-find-ignore
+          className="flex items-center gap-0.5 pb-1.5 @max-[235px]/card:flex-wrap"
+        >
+          {current ? (
+            <>
+              <span className="flex @max-[180px]/card:hidden">
+                <CardAction icon={Plus} label={t("flowchartCard.add")} onClick={() => addNode()} />
+              </span>
+              <div className="petal-name-line min-w-0 flex-1 mx-1 @max-[235px]/card:basis-full @max-[235px]/card:-order-1">
+                <input
+                  ref={label}
+                  type="text"
+                  aria-label={fieldName}
+                  placeholder={fieldName}
+                  value={current.label}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    if (node) updateNode(node.id, { label: e.target.value });
+                    if (edge) updateEdge(edge.id, { label: e.target.value });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === "Enter" || e.key === "Escape") {
+                      e.preventDefault();
+                      setSelected(null);
+                    }
+                  }}
+                  className="block w-full bg-transparent text-[12.5px] text-(--ink-primary) outline-none"
+                />
+              </div>
+              {node && (
+                <CardTintPicker
+                  key={node.id}
+                  label={t("flowchartCard.tint")}
+                  value={node.tint}
+                  onPreview={setPreview}
+                  onChange={(tint) => updateNode(node.id, { tint })}
+                />
+              )}
+              {edge && (
+                <>
+                  <CardAction
+                    icon={MoveHorizontal}
+                    label={t("flowchartCard.twoWay")}
+                    aria-pressed={edge.bidirectional}
+                    onClick={() => updateEdge(edge.id, { bidirectional: !edge.bidirectional })}
+                  />
+                  <CardAction
+                    icon={ArrowRightLeft}
+                    label={t("flowchartCard.reverse")}
+                    disabled={edge.bidirectional}
+                    onClick={() =>
+                      updateEdge(edge.id, { source: edge.target, target: edge.source })
+                    }
+                  />
+                  <CardAction
+                    icon={SquareDashed}
+                    label={t("flowchartCard.dashed")}
+                    aria-pressed={edge.dashed}
+                    onClick={() => updateEdge(edge.id, { dashed: !edge.dashed })}
+                  />
+                </>
+              )}
+              <CardAction
+                icon={Trash2}
+                label={node ? t("flowchartCard.removeNode") : t("flowchartCard.removeEdge")}
+                danger
+                onClick={removeSelected}
+              />
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => addNode()}
+              className="rounded-[8px] inline-flex items-center gap-1 px-1.5 h-6 text-[11.5px] font-medium text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--accent-hover)"
+            >
+              <Plus className="size-3.5 text-(--accent)" strokeWidth={1.5} />
+              {t("flowchartCard.add")}
+            </button>
+          )}
+        </div>
+      </EditTools>
+      <div
+        ref={viewport}
+        className="relative min-h-0 flex-1 rounded-[9px] overflow-hidden group/flow"
+      >
+        <ReactFlow<DiagramNode, DiagramEdge>
+          id={id}
+          aria-label={t("cardTypes.flowchart")}
+          ariaLabelConfig={{
+            "node.a11yDescription.default": t("flowchartCard.nodeHelp"),
+            "edge.a11yDescription.default": t("flowchartCard.edgeHelp"),
+            "node.a11yDescription.ariaLiveMessage": ({ x, y }) =>
+              t("flowchartCard.moved", { x, y }),
+            "handle.ariaLabel": t("flowchartCard.handle"),
+          }}
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          onInit={(instance) => {
+            graph.current = instance;
+          }}
+          fitView
+          fitViewOptions={fitOptions}
+          minZoom={0.05}
+          maxZoom={2}
+          defaultMarkerColor={null}
+          elevateEdgesOnSelect={false}
+          nodesDraggable={editMode}
+          nodesConnectable={editMode}
+          nodesFocusable={editMode}
+          edgesFocusable={editMode}
+          elementsSelectable={editMode}
+          deleteKeyCode={null}
+          multiSelectionKeyCode={null}
+          selectionKeyCode={null}
+          panActivationKeyCode={null}
+          zoomOnScroll={false}
+          preventScrolling={false}
+          zoomOnDoubleClick={false}
+          connectionMode={ConnectionMode.Loose}
+          onDoubleClick={(e) => {
+            if (
+              editMode &&
+              e.target instanceof Element &&
+              e.target.classList.contains("react-flow__pane")
+            ) {
+              addNode({ x: e.clientX, y: e.clientY });
+            }
+          }}
+          onNodeDoubleClick={
+            editMode ? (_, n) => startLabel({ kind: "node", id: n.id }) : undefined
+          }
+          onEdgeDoubleClick={
+            editMode ? (_, e) => startLabel({ kind: "edge", id: e.id }) : undefined
+          }
+          onKeyDown={(e) => {
+            if (!editMode || e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Delete" || e.key === "Backspace") {
+              e.preventDefault();
+              removeSelected();
+            }
+          }}
+          onNodesChange={(changes) => {
+            const measured = new Map<string, Dimensions>();
+            for (const change of changes) {
+              if (change.type === "dimensions" && change.dimensions) {
+                measured.set(change.id, change.dimensions);
+              }
+              if (!editMode) continue;
+              if (change.type === "select") {
+                setSelected((prev) =>
+                  change.selected
+                    ? { kind: "node", id: change.id }
+                    : prev?.kind === "node" && prev.id === change.id
+                      ? null
+                      : prev,
+                );
+              }
+              if (change.type === "position" && change.position) {
+                // Keep pointer movement local until drop. Keyboard nudges
+                // arrive as single completed position changes.
+                if (change.dragging) setDrag({ id: change.id, position: change.position });
+                else {
+                  setDrag(null);
+                  updateNode(change.id, change.position);
+                }
+              }
+            }
+            if (measured.size) setSizes((prev) => new Map([...prev, ...measured]));
+          }}
+          onEdgesChange={(changes) => {
+            if (!editMode) return;
+            for (const change of changes) {
+              if (change.type === "select") {
+                setSelected((prev) =>
+                  change.selected
+                    ? { kind: "edge", id: change.id }
+                    : prev?.kind === "edge" && prev.id === change.id
+                      ? null
+                      : prev,
+                );
+              }
+            }
+          }}
+          isValidConnection={({ source, target }) =>
+            editMode &&
+            source !== target &&
+            !data.edges.some(
+              (e) =>
+                (e.source === source && e.target === target) ||
+                (e.source === target && e.target === source),
+            )
+          }
+          onConnect={({ source, target }) => {
+            if (!editMode) return;
+            const added = {
+              source,
+              target,
+              id: crypto.randomUUID(),
+              label: "",
+              bidirectional: false,
+              dashed: false,
+            };
+            onChange({ ...data, edges: [...data.edges, added] });
+            startLabel({ kind: "edge", id: added.id });
+          }}
+        />
+        {!nodes.length && (
+          <div className="absolute inset-0 pointer-events-none">
+            <EmptyCard>
+              {editMode ? t("flowchartCard.empty") : t("flowchartCard.noNodes")}
+            </EmptyCard>
+          </div>
+        )}
+        <div
+          data-find-ignore
+          className="absolute bottom-0.5 left-0.5 flex petal-fixed-ink p-0.5 bg-white/95 rounded-full shadow-(--shadow-active-pill) opacity-0 group-hover/flow:opacity-100 focus-within:opacity-100 transition-opacity"
+        >
+          <div className="flex @max-[205px]/card:hidden">
+            <CardAction
+              icon={ZoomOut}
+              label={t("flowchartCard.zoomOut")}
+              onClick={() => void graph.current?.zoomOut({ duration })}
+            />
+            <CardAction
+              icon={ZoomIn}
+              label={t("flowchartCard.zoomIn")}
+              onClick={() => void graph.current?.zoomIn({ duration })}
+            />
+          </div>
+          <CardAction
+            icon={Maximize}
+            label={t("flowchartCard.fit")}
+            onClick={() => fit(duration)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

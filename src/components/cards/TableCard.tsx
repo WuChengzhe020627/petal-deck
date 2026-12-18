@@ -344,6 +344,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                       >
                         {editMode ? (
                           <button
+                            data-find-text
                             type="button"
                             onClick={(e) => {
                               const rect =

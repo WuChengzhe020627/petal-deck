@@ -1,13 +1,18 @@
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+mod extract;
+mod index;
+mod media;
+#[cfg(test)]
+mod persistence_tests;
+
+pub(crate) use index::rebuild_index;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -213,7 +218,6 @@ pub struct StoreAssetInput {
     pub original_name: String,
     pub mime_type: String,
     pub base64_data: String,
-    pub extracted_text: String,
 }
 
 pub struct DbState {
@@ -234,14 +238,33 @@ impl DbState {
     pub fn initialize(data_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&data_dir)
             .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+        let db_path = data_dir.join("petal.db");
+        let mut conn = Connection::open(&db_path)
+            .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
+        crate::vault::recover(&conn, &data_dir)?;
         let files_dir = data_dir.join("files");
         fs::create_dir_all(&files_dir)
             .map_err(|e| format!("Failed to create files directory: {e}"))?;
-
-        let db_path = data_dir.join("petal.db");
-        let conn = Connection::open(&db_path)
-            .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
         Self::configure_and_migrate(&conn)?;
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if version < 2 {
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS fts_index;
+                 CREATE VIRTUAL TABLE fts_index USING fts5(
+                     card_id UNINDEXED, page_id UNINDEXED, space_id UNINDEXED,
+                     title, plain_text, tokenize='trigram'
+                 );",
+            )
+            .map_err(|e| e.to_string())?;
+            media::recover_m1_assets(&tx, &data_dir).map_err(|e| e.to_string())?;
+            rebuild_index(&tx, &data_dir)?;
+            tx.pragma_update(None, "user_version", 2)
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
 
         let config_path = data_dir.join("config.json");
         if !config_path.exists() {
@@ -317,12 +340,16 @@ impl DbState {
                 created_at INTEGER NOT NULL
             );
 
-            CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
-                card_id UNINDEXED,
-                page_id UNINDEXED,
-                space_id UNINDEXED,
-                title,
-                plain_text
+            CREATE TABLE IF NOT EXISTS card_assets (
+                card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                PRIMARY KEY (card_id, asset_id)
+            );
+            CREATE INDEX IF NOT EXISTS asset_references ON card_assets(asset_id);
+            CREATE INDEX IF NOT EXISTS owned_assets ON assets(card_id);
+            CREATE TABLE IF NOT EXISTS fts_rows (
+                id INTEGER PRIMARY KEY,
+                card_id TEXT NOT NULL UNIQUE REFERENCES cards(id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS chunks (
@@ -439,7 +466,7 @@ impl DbState {
                  FROM cards ORDER BY y ASC, x ASC, created_at ASC",
             )
             .map_err(|e| e.to_string())?;
-        let cards = cards_stmt
+        let mut cards = cards_stmt
             .query_map([], |row| {
                 let raw_json: String = row.get(10)?;
                 let data = serde_json::from_str::<Value>(&raw_json)
@@ -471,10 +498,9 @@ impl DbState {
                  FROM assets ORDER BY created_at ASC",
             )
             .map_err(|e| e.to_string())?;
-        let assets = assets_stmt
+        let mut assets = assets_stmt
             .query_map([], |row| {
                 let rel_path: String = row.get(6)?;
-                let abs_path = self.data_dir.join(&rel_path).to_string_lossy().to_string();
                 Ok(AssetRecord {
                     id: row.get(0)?,
                     space_id: row.get(1)?,
@@ -483,7 +509,7 @@ impl DbState {
                     original_name: row.get(4)?,
                     mime_type: row.get(5)?,
                     rel_path,
-                    abs_path,
+                    abs_path: String::new(),
                     extracted_text: row.get(7)?,
                     size_bytes: row.get(8)?,
                     created_at: row.get(9)?,
@@ -493,6 +519,11 @@ impl DbState {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
 
+        for asset in &mut assets {
+            let path = media::asset_path(&self.data_dir, &asset.id, &asset.rel_path)?;
+            asset.abs_path = path.to_string_lossy().into_owned();
+        }
+        media::resolve_paths(&mut cards, &assets);
         let config = self.load_config()?;
 
         Ok(WorkspaceSnapshot {
@@ -544,12 +575,11 @@ impl DbState {
             params![space_id],
         )
         .map_err(|e| e.to_string())?;
-        tx.execute("DELETE FROM assets WHERE space_id = ?1", params![space_id])
+        tx.execute("DELETE FROM chunks WHERE space_id = ?1", params![space_id])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM spaces WHERE id = ?1", params![space_id])
             .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
+        self.commit_media(tx, "space_id", space_id)
     }
 
     pub fn upsert_page(&self, page: &PageRecord) -> Result<(), String> {
@@ -606,12 +636,11 @@ impl DbState {
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM fts_index WHERE page_id = ?1", params![page_id])
             .map_err(|e| e.to_string())?;
-        tx.execute("DELETE FROM assets WHERE page_id = ?1", params![page_id])
+        tx.execute("DELETE FROM chunks WHERE page_id = ?1", params![page_id])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM pages WHERE id = ?1", params![page_id])
             .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
+        self.commit_media(tx, "page_id", page_id)
     }
 
     pub fn upsert_card(&self, card: &CardRecord) -> Result<(), String> {
@@ -619,10 +648,16 @@ impl DbState {
             .conn
             .lock()
             .map_err(|_| "Database lock poisoned".to_string())?;
-        let data_json = serde_json::to_string(&card.data).map_err(|e| e.to_string())?;
-        let plain_text = extract_plain_text(&card.data);
-
         let tx = conn.transaction().map_err(|e| e.to_string())?;
+        Self::write_card(&tx, card)?;
+        if card.card_type == "media" {
+            self.commit_media(tx, "card_id", &card.id)
+        } else {
+            tx.commit().map_err(|e| e.to_string())
+        }
+    }
+
+    fn write_card(tx: &Connection, card: &CardRecord) -> Result<(), String> {
         tx.execute(
             "INSERT INTO cards (id, page_id, type, title, show_title, x, y, w, h, tint, data_json, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
@@ -649,34 +684,14 @@ impl DbState {
                 card.w,
                 card.h,
                 card.tint,
-                data_json,
+                card.data.to_string(),
                 card.created_at,
                 card.updated_at
             ],
         )
         .map_err(|e| e.to_string())?;
 
-        let space_id: Option<String> = tx
-            .query_row(
-                "SELECT space_id FROM pages WHERE id = ?1",
-                params![card.page_id],
-                |row| row.get(0),
-            )
-            .ok();
-
-        if let Some(sid) = space_id {
-            tx.execute("DELETE FROM fts_index WHERE card_id = ?1", params![card.id])
-                .map_err(|e| e.to_string())?;
-            tx.execute(
-                "INSERT INTO fts_index (card_id, page_id, space_id, title, plain_text)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![card.id, card.page_id, sid, card.title, plain_text],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
+        index::index_card(tx, &card.id).map_err(|e| e.to_string())
     }
 
     pub fn update_cards_layout(&self, patches: &[CardLayoutPatch]) -> Result<(), String> {
@@ -703,14 +718,16 @@ impl DbState {
             .lock()
             .map_err(|_| "Database lock poisoned".to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
-        tx.execute("DELETE FROM fts_index WHERE card_id = ?1", params![card_id])
-            .map_err(|e| e.to_string())?;
-        tx.execute("DELETE FROM assets WHERE card_id = ?1", params![card_id])
+        tx.execute(
+            "DELETE FROM fts_index WHERE rowid = (SELECT id FROM fts_rows WHERE card_id=?1)",
+            params![card_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM chunks WHERE card_id = ?1", params![card_id])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM cards WHERE id = ?1", params![card_id])
             .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
+        self.commit_media(tx, "card_id", card_id)
     }
 
     pub fn seed_workspace(
@@ -772,178 +789,17 @@ impl DbState {
         }
 
         for card in cards {
-            let data_json = serde_json::to_string(&card.data).map_err(|e| e.to_string())?;
-            let plain_text = extract_plain_text(&card.data);
-            tx.execute(
-                "INSERT INTO cards (id, page_id, type, title, show_title, x, y, w, h, tint, data_json, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-                 ON CONFLICT(id) DO UPDATE SET
-                   page_id = excluded.page_id,
-                   type = excluded.type,
-                   title = excluded.title,
-                   show_title = excluded.show_title,
-                   x = excluded.x,
-                   y = excluded.y,
-                   w = excluded.w,
-                   h = excluded.h,
-                   tint = excluded.tint,
-                   data_json = excluded.data_json,
-                   updated_at = excluded.updated_at",
-                params![
-                    card.id,
-                    card.page_id,
-                    card.card_type,
-                    card.title,
-                    if card.show_title { 1_i64 } else { 0_i64 },
-                    card.x,
-                    card.y,
-                    card.w,
-                    card.h,
-                    card.tint,
-                    data_json,
-                    card.created_at,
-                    card.updated_at
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-
-            if let Some(page) = pages.iter().find(|p| p.id == card.page_id) {
-                tx.execute("DELETE FROM fts_index WHERE card_id = ?1", params![card.id])
-                    .map_err(|e| e.to_string())?;
-                tx.execute(
-                    "INSERT INTO fts_index (card_id, page_id, space_id, title, plain_text)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![card.id, card.page_id, page.space_id, card.title, plain_text],
-                )
-                .map_err(|e| e.to_string())?;
-            }
+            Self::write_card(&tx, card)?;
         }
 
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn store_asset(&self, input: StoreAssetInput) -> Result<AssetRecord, String> {
-        let bytes = BASE64
-            .decode(input.base64_data.as_bytes())
-            .map_err(|e| format!("Failed to decode file data: {e}"))?;
-
-        let ext = Path::new(&input.original_name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
-            .unwrap_or_else(|| "bin".to_string());
-
-        let id = Uuid::new_v4().to_string();
-        let file_name = format!("{id}.{ext}");
-        let rel_path = format!("files/{file_name}");
-        let abs_path_buf = self.files_dir.join(&file_name);
-
-        fs::write(&abs_path_buf, &bytes)
-            .map_err(|e| format!("Failed to write vault file: {e}"))?;
-
-        let size_bytes = bytes.len() as i64;
-        let created_at = now_ms();
-        let abs_path = abs_path_buf.to_string_lossy().to_string();
-
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
-        conn.execute(
-            "INSERT INTO assets (id, space_id, page_id, card_id, original_name, mime_type, rel_path, extracted_text, size_bytes, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                id,
-                input.space_id,
-                input.page_id,
-                input.card_id,
-                input.original_name,
-                input.mime_type,
-                rel_path,
-                input.extracted_text,
-                size_bytes,
-                created_at
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-
-        Ok(AssetRecord {
-            id,
-            space_id: input.space_id,
-            page_id: input.page_id,
-            card_id: input.card_id,
-            original_name: input.original_name,
-            mime_type: input.mime_type,
-            rel_path,
-            abs_path,
-            extracted_text: input.extracted_text,
-            size_bytes,
-            created_at,
-        })
-    }
-
-    pub fn delete_asset(&self, asset_id: &str) -> Result<(), String> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
-        let rel_path: Option<String> = conn
-            .query_row(
-                "SELECT rel_path FROM assets WHERE id = ?1",
-                params![asset_id],
-                |row| row.get(0),
-            )
-            .ok();
-
-        conn.execute("DELETE FROM assets WHERE id = ?1", params![asset_id])
-            .map_err(|e| e.to_string())?;
-
-        if let Some(rel) = rel_path {
-            let full = self.data_dir.join(rel);
-            if full.exists() {
-                let _ = fs::remove_file(full);
-            }
-        }
-        Ok(())
-    }
-}
-
-fn extract_plain_text(value: &Value) -> String {
-    let mut parts = Vec::new();
-    collect_strings(value, &mut parts);
-    parts.join(" ")
-}
-
-fn collect_strings(value: &Value, out: &mut Vec<String>) {
-    match value {
-        Value::String(s) => {
-            let trimmed = s.trim();
-            if !trimmed.is_empty() && !trimmed.starts_with("data:image/") {
-                out.push(trimmed.to_string());
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_strings(item, out);
-            }
-        }
-        Value::Object(map) => {
-            for (k, v) in map {
-                if k == "id" || k == "type" || k == "dataUrl" || k == "previewUrl" {
-                    continue;
-                }
-                collect_strings(v, out);
-            }
-        }
-        _ => {}
+        tx.commit().map_err(|e| e.to_string())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     fn temp_state() -> (DbState, PathBuf) {
         let dir = std::env::temp_dir().join(format!("petaldeck-test-{}", Uuid::new_v4()));
@@ -1039,6 +895,7 @@ mod tests {
         assert!(after.pages.is_empty());
         assert!(after.cards.is_empty());
 
+        drop(state);
         let _ = fs::remove_dir_all(dir);
     }
 

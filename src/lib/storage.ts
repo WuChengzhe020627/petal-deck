@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { en } from "@/i18n/en";
 import { sampleArtwork } from "@/data/seed";
 import { detectHostPlatform, isTauriRuntime } from "./platform";
 import type {
@@ -18,6 +18,8 @@ const LS_WORKSPACE_KEY = "petaldeck.workspace.v1";
 
 // Keep extracted text out of the serialized card payload.
 const assetText = new Map<string, string>();
+const assetPaths = new Map<string, string>();
+let previewApiKey = "";
 
 function isTextFile(name: string, mimeType: string) {
   return mimeType.startsWith("text/") || /\.(md|txt|csv|tsv|json)$/i.test(name);
@@ -99,7 +101,7 @@ function readLocalSnapshot(): WorkspaceSnapshot {
       cards: [],
       assets: [],
       config: DEFAULT_APP_CONFIG,
-      dataDir: "Browser Storage",
+      dataDir: en.storage.browser,
     };
   }
   try {
@@ -111,7 +113,7 @@ function readLocalSnapshot(): WorkspaceSnapshot {
         cards: [],
         assets: [],
         config: DEFAULT_APP_CONFIG,
-        dataDir: "Browser Storage",
+        dataDir: en.storage.browser,
       };
     }
     const parsed = JSON.parse(raw) as Partial<WorkspaceSnapshot>;
@@ -120,8 +122,8 @@ function readLocalSnapshot(): WorkspaceSnapshot {
       pages: parsed.pages ?? [],
       cards: parsed.cards ?? [],
       assets: parsed.assets ?? [],
-      config: normalizeConfig(parsed.config),
-      dataDir: parsed.dataDir ?? "Browser Storage",
+      config: normalizeConfig({ ...parsed.config, openrouterApiKey: previewApiKey }),
+      dataDir: parsed.dataDir ?? en.storage.browser,
     };
   } catch {
     return {
@@ -130,25 +132,25 @@ function readLocalSnapshot(): WorkspaceSnapshot {
       cards: [],
       assets: [],
       config: DEFAULT_APP_CONFIG,
-      dataDir: "Browser Storage",
+      dataDir: en.storage.browser,
     };
   }
 }
 
 function writeLocalSnapshot(snapshot: WorkspaceSnapshot): void {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(LS_WORKSPACE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore storage quota errors in browser fallback
-  }
+  window.localStorage.setItem(LS_WORKSPACE_KEY, JSON.stringify({
+    ...snapshot, config: { ...snapshot.config, openrouterApiKey: "" },
+  }));
 }
 
 export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
   if (isTauriRuntime()) {
     const snap = await invoke<WorkspaceSnapshot>("load_workspace");
     assetText.clear();
+    assetPaths.clear();
     for (const asset of snap.assets) {
+      assetPaths.set(asset.id, asset.absPath);
       if (asset.extractedText) assetText.set(asset.id, asset.extractedText);
     }
     return {
@@ -303,24 +305,23 @@ export async function storeMediaFile(params: {
   spaceId: string;
   pageId: string;
   cardId: string;
-  file: File;
+  file: File | string;
 }): Promise<MediaItem> {
   const { spaceId, pageId, cardId, file } = params;
-  const base64Data = await readFileAsBase64(file);
   if (isTauriRuntime()) {
-    const extractedText = isTextFile(file.name, file.type) ? await file.text() : "";
-    const record = await invoke<AssetRecord>("store_asset", {
-      input: {
-        spaceId,
-        pageId,
-        cardId,
-        originalName: file.name,
-        mimeType: file.type || "application/octet-stream",
-        base64Data,
-        extractedText,
-      },
-    });
-    if (extractedText) assetText.set(record.id, extractedText);
+    const owner = { spaceId, pageId, cardId };
+    const record = typeof file === "string"
+      ? await invoke<AssetRecord>("store_asset_path", { path: file, ...owner })
+      : await invoke<AssetRecord>("store_asset", {
+          input: {
+            ...owner,
+            originalName: file.name,
+            mimeType: file.type || "application/octet-stream",
+            base64Data: await readFileAsBase64(file),
+          },
+        });
+    assetPaths.set(record.id, record.absPath);
+    if (record.extractedText) assetText.set(record.id, record.extractedText);
     return {
       id: record.id,
       assetId: record.id,
@@ -333,6 +334,8 @@ export async function storeMediaFile(params: {
     };
   }
 
+  if (typeof file === "string") throw new Error("Expected a dropped file");
+  const base64Data = await readFileAsBase64(file);
   const dataUrl = `data:${file.type || "application/octet-stream"};base64,${base64Data}`;
   return {
     id: crypto.randomUUID(),
@@ -344,38 +347,32 @@ export async function storeMediaFile(params: {
   };
 }
 
-export async function deleteStoredAsset(assetId?: string): Promise<void> {
-  if (!assetId) return;
-  if (isTauriRuntime()) {
-    await invoke("delete_asset", { assetId });
-    assetText.delete(assetId);
-  }
-}
-
 export async function saveConfig(config: AppConfig): Promise<AppConfig> {
   const normalized = normalizeConfig(config);
   if (isTauriRuntime()) {
     return invoke<AppConfig>("save_config", { config: normalized });
   }
   const snap = readLocalSnapshot();
+  previewApiKey = normalized.openrouterApiKey;
   writeLocalSnapshot({ ...snap, config: normalized });
   return normalized;
 }
 
 export async function openDataFolder(dataDir: string): Promise<void> {
   if (isTauriRuntime() && dataDir) {
-    await openPath(dataDir);
+    await invoke("open_data_folder");
   }
 }
 
 export async function openVaultFile(item: MediaItem): Promise<void> {
-  if (isTauriRuntime() && item.absPath) {
-    await openPath(item.absPath);
-    return;
+  if (isTauriRuntime()) {
+    return invoke("open_vault_file", { assetId: item.assetId ?? item.id });
   }
-  if (item.previewUrl) {
-    window.open(item.previewUrl, "_blank", "noopener,noreferrer");
-  }
+  if (!item.previewUrl?.startsWith("data:")) throw new Error("Missing document");
+  const link = document.createElement("a");
+  link.download = item.name;
+  link.href = item.previewUrl;
+  link.click();
 }
 
 export async function hideToTray(): Promise<void> {
@@ -404,10 +401,9 @@ export function resolveMediaSrc(item: MediaItem): string {
     );
     if (sample) return sample.previewUrl;
   }
-  if (item.previewUrl) return item.previewUrl;
-  if (isTauriRuntime() && item.absPath) {
-    return convertFileSrc(item.absPath);
-  }
+  if (item.previewUrl?.startsWith("data:image/")) return item.previewUrl;
+  const path = assetPaths.get(item.assetId ?? item.id);
+  if (isTauriRuntime() && path) return convertFileSrc(path);
   return "";
 }
 

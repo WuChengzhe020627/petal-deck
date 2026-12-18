@@ -11,6 +11,7 @@ interface BentoCardShellProps {
   card: CardRecord;
   editMode: boolean;
   isSearchMatch: boolean;
+  findQuery: string;
   onUpdateCard: (patch: Partial<CardRecord>) => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -21,6 +22,7 @@ export function BentoCardShell({
   card,
   editMode,
   isSearchMatch,
+  findQuery,
   onUpdateCard,
   onDuplicate,
   onDelete,
@@ -30,6 +32,8 @@ export function BentoCardShell({
   const reduced = useReducedMotion();
   const [preview, setPreview] = useState<CardTint | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const showTitle = card.showTitle || (!!findQuery &&
+    card.title.replace(/\s+/g, " ").toLowerCase().includes(findQuery.toLowerCase()));
   const tint = editMode && preview ? preview : card.tint;
 
   useEffect(() => {
@@ -50,7 +54,7 @@ export function BentoCardShell({
       data-card-id={card.id}
       data-card-type={card.type}
       data-editing={editMode}
-      data-titled={card.showTitle}
+      data-titled={showTitle}
       data-ink={cardInk(tint)}
       style={
         {
@@ -70,14 +74,14 @@ export function BentoCardShell({
       }`}
     >
       {/* Match badge in Read Mode */}
-      {!editMode && card.showTitle && isSearchMatch && (
-        <span className="petal-fixed-ink petal-reveal absolute top-3 right-3 z-10 px-2 py-0.5 rounded-full bg-(--accent-soft) border border-[#F3CCD9] text-[10px] font-medium text-(--accent-hover)">
+      {!editMode && showTitle && isSearchMatch && (
+        <span data-find-ignore className="petal-fixed-ink petal-reveal absolute top-3 right-3 z-10 px-2 py-0.5 rounded-full bg-(--accent-soft) border border-[#F3CCD9] text-[10px] font-medium text-(--accent-hover)">
           {t("canvas.matchBadge")}
         </span>
       )}
 
       {/* Edit Mode Floating Action Pill */}
-      <div inert={!editMode} className="contents">
+      <div data-find-ignore inert={!editMode} className="contents">
         <AnimatePresence>
           {editMode && (
             <motion.div
@@ -159,7 +163,7 @@ export function BentoCardShell({
 
       {/* Card Header */}
       <div
-        inert={!card.showTitle && !editMode}
+        inert={!showTitle && !editMode}
         className={`petal-card-head shrink-0 px-5 ${editMode ? "bento-drag-handle cursor-grab active:cursor-grabbing" : ""}`}
       >
         <div className="relative flex items-center h-[25px] mt-4">
@@ -170,7 +174,7 @@ export function BentoCardShell({
           <div
             className={`petal-card-label min-w-0 flex-1 ${editMode ? "bento-no-drag" : ""} ${confirmDelete ? "petal-confirming" : ""}`}
           >
-            {card.showTitle ? (
+            {showTitle ? (
               editMode ? (
                 <div className="petal-name-line">
                   <input
@@ -183,13 +187,14 @@ export function BentoCardShell({
                 </div>
               ) : (
                 <h3
+                  data-find-ignore={card.title ? undefined : ""}
                   className={`petal-card-title truncate m-0 ${isSearchMatch ? "pr-14" : ""}`}
                 >
                   {card.title || t("canvas.untitledCard")}
                 </h3>
               )
             ) : (
-              <span className="text-[11px] leading-6 font-medium text-(--ink-muted) select-none">
+              <span data-find-ignore className="text-[11px] leading-6 font-medium text-(--ink-muted) select-none">
                 {t("cardActions.dragHandle")}
               </span>
             )}
@@ -200,7 +205,7 @@ export function BentoCardShell({
       {/* Card Body */}
       <div
         className={`flex-1 min-h-0 px-5 pb-4 transition-[padding-top] duration-200 ${
-          card.showTitle || editMode ? "pt-1.5" : "pt-4"
+          showTitle || editMode ? "pt-1.5" : "pt-4"
         }`}
       >
         {children}

@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { chromium, webkit } from "playwright";
+import { preview } from "vite";
+
+let server;
+before(async () => {
+  server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+});
+after(() => server?.close());
+
+function workspace() {
+  const data = {
+    note: { html: "<p>文<strong>本</strong>，文本</p>" },
+    directory: { entries: [{ id: "d", primary: "文本", secondary: "文本" }] },
+    table: {
+      columns: [{ id: "k", label: "文本", kind: "text" }],
+      rows: [{ id: "r", cells: { k: "文本" } }],
+    },
+    media: {
+      items: [
+        {
+          id: "file",
+          name: "example.txt",
+          mimeType: "text/plain",
+          sizeBytes: 13,
+          previewUrl: "data:text/plain;base64," + Buffer.from("文本 文本").toString("base64"),
+        },
+      ],
+    },
+    flowchart: {
+      nodes: [
+        { id: "a", x: 0, y: 0, label: "文本", tint: "rose" },
+        { id: "b", x: 220, y: 0, label: "End", tint: "white" },
+      ],
+      edges: [
+        { id: "e", source: "a", target: "b", label: "文本", dashed: true, bidirectional: true },
+      ],
+    },
+    timeline: {
+      events: [
+        { id: "t1", title: "Event", date: "2026", detail: "First" },
+        { id: "t2", title: "文本", date: "2027", detail: "文本" },
+      ],
+    },
+    accordion: {
+      entries: [{ id: "h", title: "文本", category: "Work", detail: "文本 300ms", source: "" }],
+    },
+    metric: { value: "42%", label: "文本", caption: "Weekly", citation: "文本" },
+    bookmark: { title: "文本", url: "https://example.org", note: "文本" },
+  };
+  const cards = Object.entries(data).map(([type, content], i) => ({
+    id: type,
+    type,
+    data: content,
+    pageId: "p",
+    title: type,
+    showTitle: true,
+    tint: "white",
+    x: (i % 2) * 6,
+    y: Math.floor(i / 2) * 6,
+    w: 6,
+    h: 6,
+    createdAt: 1,
+    updatedAt: 1,
+  }));
+  cards.push({
+    ...cards[0],
+    id: "elsewhere",
+    pageId: "q",
+    title: "Hidden",
+    showTitle: false,
+    data: { html: "<p>Another space</p>" },
+  });
+  return {
+    spaces: [
+      { id: "s", name: "Home", accent: "plum", orderIndex: 0 },
+      { id: "t", name: "Other", accent: "rose", orderIndex: 1 },
+    ],
+    pages: [
+      { id: "p", title: "Board", spaceId: "s", orderIndex: 0 },
+      { id: "q", title: "Remote", spaceId: "t", orderIndex: 0 },
+    ],
+    cards,
+  };
+}
+
+for (const engine of [chromium, webkit]) {
+  describe(engine.name(), () => {
+    let browser;
+    before(async () => {
+      browser = await engine.launch(
+        engine === chromium ? { channel: process.env.CHROME_CHANNEL } : {},
+      );
+    });
+    after(() => browser?.close());
+
+    async function open(t, data) {
+      const page = await browser.newPage({
+        viewport: { width: 1000, height: 640 },
+        reducedMotion: "reduce",
+      });
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      t.after(async () => {
+        await page.close();
+        assert.deepEqual(errors, []);
+      });
+      page.setDefaultTimeout(8000);
+      if (data) {
+        await page.addInitScript((snap) => {
+          localStorage.setItem("petaldeck.workspace.v1", JSON.stringify(snap));
+        }, data);
+      }
+      await page.route("https://openrouter.ai/**", (route) =>
+        route.fulfill({
+          json: { data: route.request().url().endsWith("/key") ? { usage: 0 } : [] },
+        }),
+      );
+      await page.goto(server.resolvedUrls.local[0]);
+      await page.locator(".petal-prosemirror").waitFor();
+      return page;
+    }
+
+    test("all nine cards, repeated text, inline marks and a cross-space jump", async (t) => {
+      const page = await open(t, workspace());
+      await page.locator(".react-flow [data-find-text]").first().waitFor();
+      const search = page.getByRole("combobox").first();
+      const count = (value) =>
+        page.waitForFunction(
+          (text) =>
+            document.querySelector('[aria-label="Find on this page"]')?.textContent === text,
+          value,
+        );
+      await search.fill("文本");
+      await count("1 / 18");
+      assert.equal(await page.getByRole("option").count(), 9);
+      await search.press("Shift+Enter");
+      await count("18 / 18");
+      for (let i = 1; i <= 18; i++) {
+        await search.press("Enter");
+        await count(i + " / 18");
+        if (i === 7 || i === 8) {
+          await page.waitForFunction(
+            (index) =>
+              document.querySelectorAll(".petal-file-hit")[index]?.dataset.selected === "true",
+            i - 7,
+          );
+        }
+      }
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.locator(".petal-find-mirror").first().waitFor();
+      await count("18 / 18");
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      await search.fill("another space");
+      await search.press("ArrowDown");
+      await search.press("Enter");
+      await page.getByRole("heading", { name: "Remote" }).waitFor();
+      await count("1 / 1");
+      await search.fill("hidden");
+      await page.getByRole("heading", { name: "Hidden" }).waitFor();
+      await search.press("Escape");
+      await page.locator(".petal-find-layer").waitFor({ state: "detached" });
+      assert.equal(await page.locator("[title],select,datalist").count(), 0);
+    });
+
+    test("read-mode tasks persist and short settings pickers stay inside the dialog", async (t) => {
+      const page = await open(t);
+      const task = page.locator(".petal-prosemirror input[type=checkbox]").nth(1);
+      await task.click();
+      await page.waitForFunction(() => {
+        const snap = JSON.parse(localStorage.getItem("petaldeck.workspace.v1"));
+        const html = snap?.cards.find((c) => c.id === "card-gs-brief")?.data.html;
+        return html?.match(/data-checked="true"/g)?.length === 2;
+      });
+      await page.reload();
+      assert.equal(await task.isChecked(), true);
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.locator("#settings-api-key").fill("mock-only");
+      await dialog.getByText("Test Connection").click();
+      await dialog.getByText("Connected", { exact: true }).waitFor();
+      const widths = [];
+      for (const mode of ["chat", "embedding"]) {
+        await dialog.locator("#" + mode + "-trigger").click();
+        const picker = dialog.locator("[data-model-picker=" + mode + "]");
+        await picker.getByPlaceholder("Search by name or model ID…").waitFor();
+        await page.waitForFunction((mode) => {
+          const box = document
+            .querySelector("[data-model-picker=" + mode + "]")
+            .getBoundingClientRect();
+          return (
+            box.height > 160 &&
+            box.bottom <= document.querySelector('[role="dialog"]').getBoundingClientRect().bottom
+          );
+        }, mode);
+        widths.push((await picker.boundingBox()).width);
+        await page.keyboard.press("Escape");
+      }
+      assert.equal(widths[0], widths[1]);
+    });
+  });
+}

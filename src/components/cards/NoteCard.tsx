@@ -149,7 +149,12 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
         heading: { levels: [1, 2, 3] },
       }),
       TaskList,
-      TaskItem.configure({ nested: true }),
+      TaskItem.configure({
+        nested: true,
+        a11y: { checkboxLabel: (node) => node.textContent || t("noteCard.task") },
+        // The capture handler below updates the corresponding document node.
+        onReadOnlyChecked: () => true,
+      }),
       Placeholder.configure({
         placeholder: t("noteCard.placeholder"),
       }),
@@ -222,6 +227,27 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       setFocused(false);
       setSlashState((prev) => ({ ...prev, open: false }));
     }
+  }, [editor, editMode]);
+
+  // Read mode permits checking a task without enabling text editing. Resolve
+  // its current position on every change, including after reordering a list.
+  useEffect(() => {
+    if (!editor || editMode) return;
+    const dom = editor.view.dom;
+    const toggle = (event: Event) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || input.type !== "checkbox") return;
+      const item = input.closest("li");
+      if (!item) return;
+      const pos = editor.view.posAtDOM(item, 0) - 1;
+      const node = pos >= 0 && editor.state.doc.nodeAt(pos);
+      if (!node || node.type.name !== "taskItem") return;
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, {
+        ...node.attrs, checked: input.checked,
+      }));
+    };
+    dom.addEventListener("change", toggle, true);
+    return () => dom.removeEventListener("change", toggle, true);
   }, [editor, editMode]);
 
   function detectSlashTrigger(ed: NonNullable<typeof editor>) {

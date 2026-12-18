@@ -4,16 +4,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Check,
   Copy,
-  FileText,
-  Image as ImageIcon,
   Lightbulb,
   Minus,
   PanelLeft,
   Pencil,
   Plus,
   Square,
-  Table2,
-  Users,
   X,
 } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
@@ -21,11 +17,13 @@ import { useI18n } from "@/i18n";
 import { popoverMotion } from "@/lib/motion";
 import { getModKeyLabel, isTauriRuntime, type HostPlatform } from "@/lib/platform";
 import type { CardType } from "@/types/workspace";
+import { cardMenu } from "./cardMenu";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { WorkspaceSearch, type WorkspaceSearchProps } from "./WorkspaceSearch";
 
 interface TopbarProps extends WorkspaceSearchProps {
   hostPlatform: HostPlatform;
+  busy: boolean;
   sidebarCollapsed: boolean;
   aiPanelCollapsed: boolean;
   editMode: boolean;
@@ -36,53 +34,17 @@ interface TopbarProps extends WorkspaceSearchProps {
   onMaximizedChange?: (maximized: boolean) => void;
 }
 
-const CARD_MENU_ITEMS: Array<{
-  type: CardType;
-  icon: typeof FileText;
-  labelKey:
-    | "cardTypes.note"
-    | "cardTypes.table"
-    | "cardTypes.media"
-    | "cardTypes.directory";
-  descKey:
-    | "cardTypes.noteDesc"
-    | "cardTypes.tableDesc"
-    | "cardTypes.mediaDesc"
-    | "cardTypes.directoryDesc";
-}> = [
-  {
-    type: "note",
-    icon: FileText,
-    labelKey: "cardTypes.note",
-    descKey: "cardTypes.noteDesc",
-  },
-  {
-    type: "table",
-    icon: Table2,
-    labelKey: "cardTypes.table",
-    descKey: "cardTypes.tableDesc",
-  },
-  {
-    type: "media",
-    icon: ImageIcon,
-    labelKey: "cardTypes.media",
-    descKey: "cardTypes.mediaDesc",
-  },
-  {
-    type: "directory",
-    icon: Users,
-    labelKey: "cardTypes.directory",
-    descKey: "cardTypes.directoryDesc",
-  },
-];
-
 export function Topbar({
   hostPlatform,
+  busy,
   sidebarCollapsed,
   aiPanelCollapsed,
   editMode,
   searchQuery,
   results,
+  indexPending,
+  find,
+  onNavigate,
   onSelectResult,
   searchInputRef,
   onToggleSidebar,
@@ -136,6 +98,7 @@ export function Topbar({
 
   return (
     <header
+      inert={busy}
       data-tauri-drag-region
       className="h-[44px] w-full flex items-center justify-between px-2 select-none shrink-0"
     >
@@ -171,6 +134,9 @@ export function Topbar({
         <WorkspaceSearch
           searchQuery={searchQuery}
           results={results}
+          indexPending={indexPending}
+          find={find}
+          onNavigate={onNavigate}
           searchInputRef={searchInputRef}
           onSearchChange={onSearchChange}
           onSelectResult={onSelectResult}
@@ -216,9 +182,9 @@ export function Topbar({
               <motion.div
                 {...popoverMotion(prefersReduced)}
                 style={{ transformOrigin: "top right" }}
-                className="absolute right-0 mt-1.5 w-60 rounded-[15px] petal-popover p-1.5 z-40"
+                className="absolute right-0 mt-1.5 w-60 rounded-[15px] petal-popover petal-scroll max-h-[calc(100vh-60px)] p-1.5 z-40"
               >
-                {CARD_MENU_ITEMS.map((item) => {
+                {cardMenu.map((item) => {
                   const Icon = item.icon;
                   return (
                     <button

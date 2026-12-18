@@ -1,0 +1,335 @@
+use super::{extract, index, now_ms, AssetRecord, CardRecord, DbState, StoreAssetInput};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use rusqlite::{params, Connection, Transaction};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+use uuid::Uuid;
+
+fn mime_for(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "pdf" => "application/pdf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "md" | "markdown" => "text/markdown",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "tsv" => "text/tab-separated-values",
+        "json" => "application/json",
+        "rtf" => "application/rtf",
+        "png" => "image/png",
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
+        "bmp" => "image/bmp",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "svg" => "image/svg+xml",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "tiff" | "tif" => "image/tiff",
+        _ => return None,
+    })
+}
+
+pub(super) fn asset_path(root: &Path, id: &str, rel: &str) -> Result<PathBuf, String> {
+    if crate::vault::asset_id(rel) != Some(id) {
+        return Err("Invalid vault path".into());
+    }
+    let path = root.join(rel);
+    if path.is_symlink() || root.join("files").is_symlink() {
+        return Err("Unexpected vault symlink".into());
+    }
+    Ok(path)
+}
+
+// In M1, deleting an original media card removed its assets rows, even when
+// another card still referenced the files. Only recover a surviving file
+// from a matching UUID and relative vault path, never a saved absolute path.
+pub(super) fn recover_m1_assets(conn: &Connection, root: &Path) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT c.id, c.page_id, p.space_id, i.value
+         FROM cards c JOIN pages p ON p.id=c.page_id
+         JOIN json_each(c.data_json, '$.items') i
+         WHERE c.type='media' AND json_valid(c.data_json) AND i.type='object'
+           AND json_extract(i.value, '$.assetId') IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM assets WHERE id=json_extract(i.value, '$.assetId'))",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let Ok(item) = serde_json::from_str::<Value>(row.get_ref(3)?.as_str()?) else {
+            continue;
+        };
+        let (Some(id), Some(rel), Some(name), Some(mime)) = (
+            item["assetId"].as_str(),
+            item["relPath"].as_str(),
+            item["name"].as_str(),
+            item["mimeType"].as_str(),
+        ) else {
+            continue;
+        };
+        let Ok(path) = asset_path(root, id, rel) else {
+            continue;
+        };
+        let Ok(meta) = path.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO assets
+             (id,space_id,page_id,card_id,original_name,mime_type,rel_path,size_bytes,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                id,
+                row.get_ref(2)?.as_str()?,
+                row.get_ref(1)?.as_str()?,
+                row.get_ref(0)?.as_str()?,
+                name,
+                mime,
+                rel,
+                meta.len() as i64,
+                item["createdAt"].as_i64().unwrap_or_default()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+// Never persist machine-specific paths or accept paths from imported card JSON.
+// Retain the two M1 gallery previews, which have no corresponding vault files.
+pub(super) fn strip_paths(data: &mut Value) -> bool {
+    let mut changed = false;
+    if let Some(items) = data.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            changed |= item.remove("absPath").is_some();
+            changed |= item.remove("relPath").is_some();
+            let sample = matches!(
+                item.get("id").and_then(Value::as_str),
+                Some("media-sample-1" | "media-sample-2")
+            ) && item
+                .get("previewUrl")
+                .and_then(Value::as_str)
+                .is_some_and(|url| url.starts_with("data:image/svg+xml;charset=utf-8,"));
+            if !sample {
+                changed |= item.remove("previewUrl").is_some();
+            }
+        }
+    }
+    changed
+}
+
+pub(super) fn resolve_paths(cards: &mut [CardRecord], assets: &[AssetRecord]) {
+    let by_id: HashMap<_, _> = assets.iter().map(|a| (a.id.as_str(), a)).collect();
+    for card in cards.iter_mut().filter(|c| c.card_type == "media") {
+        strip_paths(&mut card.data);
+        if let Some(items) = card.data.get_mut("items").and_then(Value::as_array_mut) {
+            for item in items {
+                if let Some(a) = item["assetId"].as_str().and_then(|id| by_id.get(id)) {
+                    item["absPath"] = json!(a.abs_path);
+                    item["relPath"] = json!(a.rel_path);
+                    item["sizeBytes"] = json!(a.size_bytes);
+                }
+            }
+        }
+    }
+}
+
+impl DbState {
+    // Only open a known vault document. Neither the absolute path nor the
+    // extension used for this decision comes from the card's display fields.
+    pub fn openable_asset_path(&self, asset_id: &str) -> Result<PathBuf, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let rel: String = conn
+            .query_row(
+                "SELECT rel_path FROM assets WHERE id=?1",
+                [asset_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let path = asset_path(&self.data_dir, asset_id, &rel)?;
+        if !mime_for(&path).is_some_and(|mime| !mime.starts_with("image/")) || !path.is_file() {
+            return Err("Unsupported or missing document".into());
+        }
+        Ok(path)
+    }
+
+    pub fn store_asset_path(
+        &self,
+        path: &str,
+        space_id: String,
+        page_id: String,
+        card_id: String,
+    ) -> Result<AssetRecord, String> {
+        let path = Path::new(path.trim().trim_matches('"'));
+        if !path.is_absolute() || !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+            return Err("Expected an absolute path to a regular file".into());
+        }
+        let source = path.canonicalize().map_err(|e| e.to_string())?;
+        let root = self.data_dir.canonicalize().map_err(|e| e.to_string())?;
+        // Compare full components, including through directory aliases, on
+        // case-insensitive Windows and macOS file systems.
+        let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        if folded(&source).starts_with(folded(&root)) {
+            return Err("Cannot attach application data".into());
+        }
+        let mime = mime_for(&source).ok_or("Unsupported file type")?;
+        let name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("Invalid file name")?;
+        let file = fs::File::open(&source).map_err(|e| e.to_string())?;
+        self.save_asset(
+            space_id,
+            page_id,
+            card_id,
+            name.to_owned(),
+            mime.to_owned(),
+            file,
+        )
+    }
+
+    pub fn store_asset(&self, input: StoreAssetInput) -> Result<AssetRecord, String> {
+        let bytes = BASE64
+            .decode(input.base64_data)
+            .map_err(|e| e.to_string())?;
+        self.save_asset(
+            input.space_id,
+            input.page_id,
+            input.card_id,
+            input.original_name,
+            input.mime_type,
+            bytes.as_slice(),
+        )
+    }
+
+    fn save_asset(
+        &self,
+        space_id: String,
+        page_id: String,
+        card_id: String,
+        original_name: String,
+        mime_type: String,
+        mut reader: impl Read,
+    ) -> Result<AssetRecord, String> {
+        let ext = Path::new(&original_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or("bin")
+            .to_ascii_lowercase();
+        // Stage on the same volume. Path imports stream the original bytes
+        // directly and extraction always sees the exact copy being committed.
+        let mut file = NamedTempFile::new_in(&self.data_dir).map_err(|e| e.to_string())?;
+        let size = io::copy(&mut reader, &mut file).map_err(|e| e.to_string())?;
+        file.as_file().sync_all().map_err(|e| e.to_string())?;
+        let text =
+            extract::from_file(&original_name, &mime_type, file.path(), size).unwrap_or_default();
+        let id = Uuid::new_v4().to_string();
+        let rel_path = format!("files/{id}.{ext}");
+        let created_at = now_ms();
+        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let path = asset_path(&self.data_dir, &id, &rel_path)?;
+
+        // Confirm ownership again after parsing. The destination may have been
+        // deleted while the file was being read.
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let raw: String = tx
+            .query_row(
+                "SELECT c.data_json FROM cards c JOIN pages p ON p.id=c.page_id
+             WHERE c.id=?1 AND p.id=?2 AND p.space_id=?3 AND c.type='media'",
+                params![card_id, page_id, space_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let mut data: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let record = AssetRecord {
+            id,
+            space_id,
+            page_id,
+            card_id,
+            original_name,
+            mime_type,
+            rel_path,
+            abs_path: path.to_string_lossy().into_owned(),
+            extracted_text: text,
+            size_bytes: size as i64,
+            created_at,
+        };
+        data.get_mut("items").and_then(Value::as_array_mut).ok_or("Invalid media card")?.push(json!({
+            "id": record.id, "assetId": record.id, "name": record.original_name,
+            "mimeType": record.mime_type, "sizeBytes": record.size_bytes, "createdAt": created_at,
+        }));
+        tx.execute(
+            "INSERT INTO assets (id, space_id, page_id, card_id, original_name, mime_type, rel_path, extracted_text, size_bytes, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![record.id, record.space_id, record.page_id, record.card_id, record.original_name,
+                record.mime_type, record.rel_path, record.extracted_text, record.size_bytes, created_at]
+        ).map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE cards SET data_json=?1, updated_at=?2 WHERE id=?3",
+            params![data.to_string(), created_at, record.card_id],
+        )
+        .map_err(|e| e.to_string())?;
+        index::index_card(&tx, &record.card_id).map_err(|e| e.to_string())?;
+        file.persist_noclobber(&path).map_err(|e| e.to_string())?;
+        if let Err(error) = tx.commit() {
+            let _ = fs::remove_file(path);
+            return Err(error.to_string());
+        }
+        Ok(record)
+    }
+
+    // A duplicated card shares immutable bytes. Remove a file only after its last
+    // reference is gone and the transaction is committed. Reassign the original
+    // owner to a surviving copy when necessary.
+    pub(super) fn commit_media(
+        &self,
+        tx: Transaction<'_>,
+        scope: &'static str,
+        owner: &str,
+    ) -> Result<(), String> {
+        let unlinked = format!(
+            "assets.{scope}=?1 AND NOT EXISTS
+            (SELECT 1 FROM card_assets WHERE asset_id=assets.id)"
+        );
+        let removed = tx
+            .prepare(&format!(
+                "DELETE FROM assets WHERE {unlinked} RETURNING id, rel_path"
+            ))
+            .and_then(|mut s| {
+                s.query_map([owner], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            &format!(
+                "UPDATE assets SET (card_id, page_id, space_id) = (
+                SELECT ca.card_id, c.page_id, p.space_id FROM card_assets ca
+                JOIN cards c ON c.id=ca.card_id JOIN pages p ON p.id=c.page_id
+                WHERE ca.asset_id=assets.id LIMIT 1
+             ) WHERE assets.{scope}=?1 AND NOT EXISTS (
+                SELECT 1 FROM card_assets WHERE asset_id=assets.id AND card_id=assets.card_id
+             )"
+            ),
+            [owner],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        for (id, rel) in removed {
+            if let Ok(path) = asset_path(&self.data_dir, &id, &rel) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        Ok(())
+    }
+}

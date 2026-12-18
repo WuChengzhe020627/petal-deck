@@ -1,122 +1,213 @@
-import type { SearchJump } from "./workspaceSearch";
+type Field = HTMLInputElement | HTMLTextAreaElement;
 
-// Highlight with a DOM range so the editor's document and undo history stay intact.
-function firstRange(root: Element, query: string) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const nodes: { node: Text; offset: number }[] = [];
+export interface Occurrence {
+  target: HTMLElement;
+  card: HTMLElement;
+  range?: Range;
+  fileCount?: number;
+  field?: Field;
+}
+
+type Piece = { node: Text; offset: number };
+
+// An inline emphasis boundary is not a word boundary. Map the literal substring
+// back onto text nodes without modifying TipTap content or the user's selection.
+export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer: HTMLElement) {
+  const pattern = new RegExp(
+    term
+      .replace(/[.*+?^$()|[\]\\]/g, "\\$&")
+      .split(" ")
+      .join("\\s+"),
+    "giu",
+  );
+  const matches: Occurrence[] = [];
+  const mirrors: Array<() => void> = [];
+  let pieces: Piece[] = [];
+  let block: Element | null = null;
   let text = "";
-  let previousBlock: Element | null = null;
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
-    const block =
-      node.parentElement?.closest("p,li,td,th,pre,h1,h2,h3,div") ?? null;
-    if (previousBlock && block !== previousBlock) text += " ";
-    previousBlock = block;
-    nodes.push({ node, offset: text.length });
-    text += node.data;
-  }
-  const start = text.toLowerCase().indexOf(query.toLowerCase());
-  if (start < 0) return;
-  const end = start + query.length;
-  const range = document.createRange();
-  for (const { node, offset } of nodes) {
-    const next = offset + node.length;
-    if (start >= offset && start < next) range.setStart(node, start - offset);
-    if (end <= next) {
-      range.setEnd(node, end - offset);
-      return range;
+
+  function flush(field?: Field) {
+    let piece = 0;
+    for (const hit of text.matchAll(pattern)) {
+      const start = hit.index;
+      const end = start + hit[0].length;
+      const range = document.createRange();
+      while (pieces[piece + 1]?.offset <= start) piece++;
+      range.setStart(pieces[piece].node, start - pieces[piece].offset);
+      while (pieces[piece + 1]?.offset < end) piece++;
+      range.setEnd(pieces[piece].node, end - pieces[piece].offset);
+      const target = field ?? (range.startContainer.parentElement as HTMLElement);
+      matches.push({ card, target, range, field });
     }
+    pieces = [];
+    text = "";
   }
+
+  function scan(node: Node) {
+    if (node instanceof Text) {
+      const parent = node.parentElement!;
+      const container =
+        parent.closest(".petal-prosemirror") ??
+        parent.closest(".block,div,p,li,td,th,pre,h1,h2,h3,button,[data-find-text]");
+      if (container !== block) flush();
+      block = container;
+      if (
+        text &&
+        parent.closest(".petal-prosemirror") &&
+        pieces.at(-1)?.node.parentElement?.closest("p,li,h1,h2,h3,pre") !==
+          parent.closest("p,li,h1,h2,h3,pre")
+      )
+        text += " ";
+      pieces.push({ node, offset: text.length });
+      text += node.data;
+      return;
+    }
+    if (!(node instanceof HTMLElement)) return;
+    if (node.matches("[inert],[data-find-ignore],.petal-popover,.petal-prosemirror label")) return;
+    if (node.matches("button:not([data-find-text])")) {
+      node.querySelectorAll("[data-find-text]").forEach(scan);
+      return;
+    }
+    if (node.matches(".react-flow") && !node.closest("[data-find-text]")) {
+      node.querySelectorAll("[data-find-text]").forEach(scan);
+      return;
+    }
+    if (node.dataset.fileMatches) {
+      flush();
+      matches.push({ card, target: node, fileCount: Number(node.dataset.fileMatches) });
+      return;
+    }
+    if (node instanceof HTMLBRElement) {
+      if (text) text += " ";
+      return;
+    }
+    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+      flush();
+      if (node.type !== "text" && node.type !== "textarea") return;
+      if (!node.value.match(pattern)) return;
+      // Form values have no DOM text nodes. Mirror only matching fields, with
+      // transparent non-matches, in an inert overlay clipped to the scroller.
+      const mirror = document.createElement("div");
+      const style = getComputedStyle(node);
+      for (const property of [
+        "font",
+        "font-variation-settings",
+        "line-height",
+        "letter-spacing",
+        "text-align",
+        "padding",
+        "white-space",
+        "overflow-wrap",
+        "word-break",
+        "direction",
+      ]) {
+        mirror.style.setProperty(property, style.getPropertyValue(property));
+      }
+      mirror.className = "petal-find-mirror";
+      if (node instanceof HTMLInputElement) mirror.style.whiteSpace = "pre";
+      const part = document.createTextNode(node.value);
+      mirror.append(part);
+      mirrorLayer.append(mirror);
+      const position = () => {
+        const box = node.getBoundingClientRect();
+        mirror.style.left = box.left + "px";
+        mirror.style.top = box.top + "px";
+        mirror.style.width = box.width + "px";
+        mirror.style.height = box.height + "px";
+        mirror.scrollLeft = node.scrollLeft;
+        mirror.scrollTop = node.scrollTop;
+        clipToScroller(mirror, box, node);
+      };
+      mirrors.push(position);
+      position();
+      pieces = [{ node: part, offset: 0 }];
+      text = node.value;
+      flush(node);
+      return;
+    }
+    node.childNodes.forEach(scan);
+  }
+
+  scan(card);
+  flush();
+  return { matches, mirrors };
+}
+
+function clipToScroller(el: HTMLElement, box: DOMRect, target: HTMLElement) {
+  const clips = [target.parentElement?.closest(".petal-scroll"), target.closest(".petal-canvas")];
+  const inset = [0, 0, 0, 0];
+  for (const clip of clips) {
+    if (!clip) continue;
+    const rect = clip.getBoundingClientRect();
+    inset[0] = Math.max(inset[0], rect.top - box.top);
+    inset[1] = Math.max(inset[1], box.right - rect.right);
+    inset[2] = Math.max(inset[2], box.bottom - rect.bottom);
+    inset[3] = Math.max(inset[3], rect.left - box.left);
+  }
+  el.style.clipPath = "inset(" + inset.join("px ") + "px)";
+}
+
+export function outlineHit(hit: Occurrence, outline: HTMLElement) {
+  const { target, range, field } = hit;
+  const rect = range?.getBoundingClientRect();
+  if (!rect || !rect.height || !rect.width) {
+    outline.hidden = true;
+    return;
+  }
+  const box = new DOMRect(rect.left - 2, rect.top - 1, rect.width + 4, rect.height + 2);
+  if (field) {
+    const bounds = field.getBoundingClientRect();
+    box.x = Math.max(box.x, bounds.x);
+    box.y = Math.max(box.y, bounds.y);
+    box.width = Math.min(box.width, bounds.right - box.x);
+    box.height = Math.min(box.height, bounds.bottom - box.y);
+  }
+  outline.hidden = box.width <= 0 || box.height <= 0;
+  Object.assign(outline.style, {
+    top: box.top + "px",
+    left: box.left + "px",
+    width: box.width + "px",
+    height: box.height + "px",
+  });
+  clipToScroller(outline, box, target);
 }
 
 export function revealSearchResult(
   viewport: HTMLElement,
-  jump: SearchJump,
+  hit: Occurrence,
   reduced: boolean | null,
 ) {
+  const { target, range, field } = hit;
   const behavior = reduced ? "instant" : "smooth";
-  const cardId = jump.cardId;
-  if (!cardId) {
-    viewport.scrollTo({ top: 0, left: 0, behavior });
+  if (target.closest(".react-flow")) {
+    target.dispatchEvent(new CustomEvent("petal:find", { bubbles: true }));
+    hit.card.scrollIntoView({ block: "center", inline: "nearest", behavior });
     return;
   }
-
-  const selector = `[data-card-id="${CSS.escape(cardId)}"]`;
-  let target: HTMLElement | null = null;
-  const observer = new MutationObserver(reveal);
-  function reveal() {
-    const card = viewport.querySelector<HTMLElement>(selector);
-    // Both the grid and TipTap can mount after the page changes.
-    if (
-      !card ||
-      (card.dataset.cardType === "note" &&
-        !card.querySelector(".petal-prosemirror"))
-    )
-      return;
-    observer.disconnect();
-    target = card;
-    card.dataset.searchCurrent = "true";
-    const file =
-      jump.mediaId &&
-      card.querySelector(`[data-media-id="${CSS.escape(jump.mediaId)}"]`);
-    const scroller = card.querySelector<HTMLElement>(".petal-scroll");
-    const body = file || scroller;
-    const title = card.querySelector("h3.petal-card-title");
-    const match =
-      (title && firstRange(title, jump.query)) ||
-      (body && firstRange(body, jump.query));
-    if (match && CSS.highlights)
-      CSS.highlights.set("petal-find", new Highlight(match));
-
-    if (match && scroller?.contains(match.startContainer)) {
-      // A single paragraph can be taller than its card. Center the hit line
-      // inside that card independently of the canvas scroll position.
-      const rect = match.getBoundingClientRect();
-      const bounds = scroller.getBoundingClientRect();
-      const delta =
-        rect.top + rect.height / 2 - bounds.top - scroller.clientHeight / 2;
-      const top = Math.max(
-        0,
-        Math.min(
-          scroller.scrollTop + delta,
-          scroller.scrollHeight - scroller.clientHeight,
-        ),
-      );
-      const left =
-        rect.left < bounds.left || rect.right > bounds.right
-          ? Math.max(
-              0,
-              Math.min(
-                scroller.scrollLeft + rect.left - bounds.left - 12,
-                scroller.scrollWidth - scroller.clientWidth,
-              ),
-            )
-          : scroller.scrollLeft;
-      const canvas = viewport.getBoundingClientRect();
-      const y = rect.top + scroller.scrollTop - top - canvas.top;
-      const x = rect.left + scroller.scrollLeft - left - canvas.left;
-      viewport.scrollBy({
-        top: y - viewport.clientHeight / 2,
-        left: x < 0 || x + rect.width > viewport.clientWidth ? x - 36 : 0,
-        behavior,
-      });
-      scroller.scrollTo({ top, left, behavior });
-    } else {
-      const input = Array.from(
-        card.querySelectorAll<HTMLInputElement>("input[type=text]"),
-      ).find((el) => el.value.toLowerCase().includes(jump.query.toLowerCase()));
-      (file || input || card).scrollIntoView({
-        block: "center",
-        inline: "nearest",
-        behavior,
-      });
-    }
+  if (range && target.classList.contains("truncate")) {
+    target.scrollLeft +=
+      range.getBoundingClientRect().left - target.getBoundingClientRect().left - 8;
   }
-  observer.observe(viewport, { childList: true, subtree: true });
-  reveal();
-  return () => {
-    observer.disconnect();
-    if (target) delete target.dataset.searchCurrent;
-    CSS.highlights?.delete("petal-find");
-  };
+  const rect = range?.getBoundingClientRect() ?? target.getBoundingClientRect();
+  let x = rect.x + rect.width / 2;
+  let y = rect.y + rect.height / 2;
+  // Scroll inner fields and cards independently. A single paragraph may be
+  // many times taller than its viewport.
+  for (const scroller of new Set([
+    field,
+    target.parentElement?.closest<HTMLElement>(".petal-scroll"),
+    viewport,
+  ])) {
+    if (!scroller) continue;
+    const bounds = scroller.getBoundingClientRect();
+    const left = scroller.scrollLeft;
+    const top = scroller.scrollTop;
+    const dx = x - bounds.left - scroller.clientWidth / 2;
+    const dy = y - bounds.top - scroller.clientHeight / 2;
+    const nextLeft = Math.max(0, Math.min(left + dx, scroller.scrollWidth - scroller.clientWidth));
+    const nextTop = Math.max(0, Math.min(top + dy, scroller.scrollHeight - scroller.clientHeight));
+    x -= nextLeft - left;
+    y -= nextTop - top;
+    scroller.scrollTo({ left: nextLeft, top: nextTop, behavior });
+  }
 }
