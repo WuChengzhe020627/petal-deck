@@ -95,6 +95,7 @@ export function CardTintPicker({
       const width = menu.offsetWidth;
       // Reserve room for the expanded picker so the swatches stay under the pointer.
       const above = rect.bottom + 250 > window.innerHeight;
+      menu.dataset.side = above ? "above" : "below";
       menu.style.top = above ? "auto" : `${Math.max(8, rect.bottom + 8)}px`;
       menu.style.bottom = above ? `${Math.max(8, innerHeight - rect.top + 8)}px` : "auto";
       menu.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, rect.left + 12 - width / 2))}px`;
@@ -139,7 +140,7 @@ export function CardTintPicker({
             <motion.div
               ref={panel}
               {...popoverMotion(reduced)}
-              className="fixed z-40 w-[206px] p-2.5 rounded-[16px] bg-white border border-(--card-border) shadow-(--shadow-popover)"
+              className="group/tint fixed z-40 flex flex-col data-[side=above]:flex-col-reverse w-[206px] p-2.5 rounded-[16px] bg-white border border-(--card-border) shadow-(--shadow-popover)"
             >
               <div className="flex items-center justify-between">
                 {TINT_OPTIONS.map((opt) => (
@@ -196,7 +197,7 @@ export function CardTintPicker({
                         ease: [0.25, 0.72, 0.28, 1],
                       }}
                     >
-                      <div className="mt-3">
+                      <div className="group-data-[side=below]/tint:pt-3 group-data-[side=above]/tint:pb-3">
                         <ColorPalette
                           value={draft}
                           onValidityChange={setValid}

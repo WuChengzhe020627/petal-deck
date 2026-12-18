@@ -86,7 +86,7 @@ function clamp(value: number, max = 1) {
 
 // Keep the ring visible at the edges without narrowing the selectable range.
 function indicator(percent: number) {
-  return `clamp(5px, ${percent}%, 100% - 5px)`;
+  return `clamp(8px, ${percent}%, 100% - 8px)`;
 }
 
 export function ColorPalette({
