@@ -6,6 +6,7 @@ import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
 import { testRails } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
+import { testDesktopStartup, testStaleModule } from "./desktopStartup.mjs";
 import { testDesktopLumen } from "./lumenDesktop.mjs";
 import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
@@ -235,6 +236,11 @@ for (const engine of [chromium, webkit]) {
       assert.equal((await transform()).zoom, panned.zoom);
     });
 
+    test("desktop startup recovers a missing app module and drains writes before quit", async (t) =>
+      testDesktopStartup(t, browser, server.resolvedUrls.local[0], workspace()));
+    if (engine === chromium) {
+      test("Vite startup Retry refreshes a stale storage export", () => testStaleModule(browser));
+    }
     test("desktop Lumen uses raw IPC, scoped semantic indexing and fallback", async (t) =>
       testDesktopLumen(await open(t, workspace(), true)));
     test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>

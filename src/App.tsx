@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { resolveStage, type Decision, type Message } from "@/lib/chat";
@@ -78,6 +78,8 @@ export function App() {
   const [indexVersion, setIndexVersion] = useState(0);
   const [update, setUpdate] = useState<"update" | "installing" | "updateFailed">();
   const busy = vaultBusy || applying;
+  const exitBlocked = useRef(busy);
+  exitBlocked.current = busy;
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
@@ -105,7 +107,31 @@ export function App() {
 
   useEffect(() => {
     let active = true;
+    const listeners: UnlistenFn[] = [];
+    const flush = () => { void saves.flush().catch(() => {}); };
+    async function subscribe(event: string, handle: () => void) {
+      const stop = await listen(event, () => {
+        if (active && !exitBlocked.current) handle();
+      });
+      if (active) listeners.push(stop);
+      else stop();
+    }
     async function bootstrap() {
+      if (isTauriRuntime()) {
+        // Only hand closing to the webview once both handlers can respond.
+        // Keep them installed during backups and staged commits.
+        await Promise.all([
+          subscribe("petal:close-requested", () => setCloseModalOpen(true)),
+          subscribe("petal:quit-requested", () => {
+            void saves.flush().then(quitApp).catch(() => {});
+          }),
+        ]);
+        if (!active) return;
+        await emit("petal:frontend-ready");
+        if (!active) return;
+      } else {
+        window.addEventListener("pagehide", flush);
+      }
       const snap = await loadWorkspace();
       if (!active) return;
 
@@ -138,25 +164,10 @@ export function App() {
     void bootstrap().catch(() => { if (active) setLoadError(true); });
     return () => {
       active = false;
+      for (const stop of listeners) stop();
+      window.removeEventListener("pagehide", flush);
     };
-  }, []);
-
-  useEffect(() => {
-    const flush = () => { void saves.flush().catch(() => {}); };
-    if (!isTauriRuntime()) {
-      window.addEventListener("pagehide", flush);
-      return () => window.removeEventListener("pagehide", flush);
-    }
-    const listeners = [
-      listen("petal:close-requested", () => {
-        if (!busy) setCloseModalOpen(true);
-      }),
-      listen("petal:quit-requested", () => {
-        if (!busy) void saves.flush().then(quitApp).catch(() => {});
-      }),
-    ];
-    return () => { for (const sub of listeners) void sub.then((stop) => stop()); };
-  }, [saves, busy]);
+  }, [saves]);
 
   useEffect(() => {
     if (!ready || !isTauriRuntime()) return;

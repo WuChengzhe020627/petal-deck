@@ -3,6 +3,7 @@ mod lumen;
 mod updates;
 mod vault;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri_plugin_opener::OpenerExt;
 
 use db::{
@@ -12,7 +13,8 @@ use db::{
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, State, WindowEvent,
+    webview::PageLoadEvent,
+    Emitter, Listener, Manager, State, WindowEvent,
 };
 
 #[tauri::command]
@@ -222,6 +224,40 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+// Emitting a Tauri event succeeds even when the page has no listeners.
+// Only delegate close/quit after the current document has installed both.
+#[derive(Default)]
+struct ExitGate(AtomicBool);
+
+#[derive(Debug, PartialEq)]
+enum CloseAction {
+    Native,
+    Ask,
+    Hide,
+    SaveAndQuit,
+}
+
+impl ExitGate {
+    fn loading(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    fn ready(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn action(&self, behavior: &str) -> CloseAction {
+        if !self.0.load(Ordering::Acquire) {
+            return CloseAction::Native;
+        }
+        match behavior {
+            "quit" => CloseAction::SaveAndQuit,
+            "minimize" => CloseAction::Hide,
+            _ => CloseAction::Ask,
+        }
+    }
+}
+
 fn reveal_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -233,10 +269,20 @@ fn reveal_main_window(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ExitGate::default())
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && matches!(payload.event(), PageLoadEvent::Started) {
+                webview.state::<ExitGate>().loading();
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            let handle = app.handle().clone();
+            app.listen("petal:frontend-ready", move |_| {
+                handle.state::<ExitGate>().ready();
+            });
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -257,7 +303,11 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => reveal_main_window(app),
                     "quit" => {
-                        let _ = app.emit("petal:quit-requested", ());
+                        if app.state::<ExitGate>().action("quit") == CloseAction::Native {
+                            app.exit(0);
+                        } else {
+                            let _ = app.emit("petal:quit-requested", ());
+                        }
                     }
                     _ => {}
                 })
@@ -292,21 +342,24 @@ pub fn run() {
                 if window.label() != "main" {
                     return;
                 }
-                api.prevent_close();
                 let behavior = window
                     .try_state::<DbState>()
                     .and_then(|s| s.load_config().ok())
                     .map(|c| c.close_behavior)
                     .unwrap_or_else(|| "ask".to_string());
 
-                match behavior.as_str() {
-                    "quit" => {
+                match window.state::<ExitGate>().action(&behavior) {
+                    CloseAction::Native => {}
+                    CloseAction::SaveAndQuit => {
+                        api.prevent_close();
                         let _ = window.emit("petal:quit-requested", ());
                     }
-                    "minimize" => {
+                    CloseAction::Hide => {
+                        api.prevent_close();
                         let _ = window.hide();
                     }
-                    _ => {
+                    CloseAction::Ask => {
+                        api.prevent_close();
                         let _ = window.emit("petal:close-requested", ());
                     }
                 }
@@ -364,8 +417,10 @@ pub fn run() {
             } = event
             {
                 // Cmd+Q and Dock Quit must drain pending edits just like tray Quit.
-                api.prevent_exit();
-                let _ = app_handle.emit("petal:quit-requested", ());
+                if app_handle.state::<ExitGate>().action("quit") == CloseAction::SaveAndQuit {
+                    api.prevent_exit();
+                    let _ = app_handle.emit("petal:quit-requested", ());
+                }
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen {
@@ -383,6 +438,23 @@ pub fn run() {
 mod tests {
     use super::*;
     use tauri::ipc::InvokeBody;
+
+    #[test]
+    fn failed_start_or_reload_never_traps_close_or_tray_quit() {
+        let gate = ExitGate::default();
+        for (preference, action) in [
+            ("ask", CloseAction::Ask),
+            ("quit", CloseAction::SaveAndQuit),
+            ("minimize", CloseAction::Hide),
+        ] {
+            assert_eq!(gate.action(preference), CloseAction::Native);
+            gate.ready();
+            assert_eq!(gate.action(preference), action);
+            gate.loading();
+            assert_eq!(gate.action(preference), CloseAction::Native);
+            assert_eq!(gate.action("quit"), CloseAction::Native);
+        }
+    }
 
     #[test]
     fn upload_accepts_raw_bytes_and_unicode_metadata_only() {

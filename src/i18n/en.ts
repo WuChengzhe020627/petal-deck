@@ -2,6 +2,7 @@ export const en = {
   app: {
     name: "PetalDeck",
     loading: "Loading workspace",
+    startupFailed: "PetalDeck couldn’t start",
   },
   find: {
     previous: "Previous match",
