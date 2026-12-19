@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { resolveStage, type Decision, type Message } from "@/lib/chat";
 import { mergeStage, stageMatches } from "@/lib/staging";
-import { CloseBehaviorModal } from "@/components/CloseBehaviorModal";
+import { CloseBehaviorModal, type CloseChoice, type CloseMode } from "@/components/CloseBehaviorModal";
 import { LumenPanel } from "@/components/LumenPanel";
 import { MainCanvas } from "@/components/MainCanvas";
 import { SettingsModal } from "@/components/SettingsModal";
@@ -77,9 +77,9 @@ export function App() {
   const [applying, setApplying] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
   const [update, setUpdate] = useState<"update" | "installing" | "updateFailed">();
-  const busy = vaultBusy || applying;
-  const exitBlocked = useRef(busy);
-  exitBlocked.current = busy;
+  const [closing, setClosing] = useState(false);
+  const closingNow = useRef(false);
+  const busy = vaultBusy || applying || closing;
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
@@ -93,7 +93,7 @@ export function App() {
   const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
   const [find, setFind] = useState({ current: 0, total: 0 });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [closeMode, setCloseMode] = useState<CloseMode>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
   const [lightboxState, setLightboxState] = useState<{
@@ -105,33 +105,24 @@ export function App() {
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string>) =>
     translate(config.locale, key, params);
 
+  const onNativeClose = useEffectEvent((quit: boolean) => {
+    if (busy || closingNow.current) return;
+    if (quit) void finishClose("quit");
+    else setCloseMode(mode => mode ?? "ask");
+  });
+
   useEffect(() => {
     let active = true;
     const listeners: UnlistenFn[] = [];
     const flush = () => { void saves.flush().catch(() => {}); };
-    async function subscribe(event: string, handle: () => void) {
+    async function subscribe(event: string, quit: boolean) {
       const stop = await listen(event, () => {
-        if (active && !exitBlocked.current) handle();
+        if (active) onNativeClose(quit);
       });
       if (active) listeners.push(stop);
       else stop();
     }
     async function bootstrap() {
-      if (isTauriRuntime()) {
-        // Only hand closing to the webview once both handlers can respond.
-        // Keep them installed during backups and staged commits.
-        await Promise.all([
-          subscribe("petal:close-requested", () => setCloseModalOpen(true)),
-          subscribe("petal:quit-requested", () => {
-            void saves.flush().then(quitApp).catch(() => {});
-          }),
-        ]);
-        if (!active) return;
-        await emit("petal:frontend-ready");
-        if (!active) return;
-      } else {
-        window.addEventListener("pagehide", flush);
-      }
       const snap = await loadWorkspace();
       if (!active) return;
 
@@ -142,6 +133,7 @@ export function App() {
       if (loadedSpaces.length === 0) {
         const seed = createSampleWorkspaceSeed();
         await seedWorkspace(seed.spaces, seed.pages, seed.cards);
+        if (!active) return;
         loadedSpaces = seed.spaces;
         loadedPages = seed.pages;
         loadedCards = seed.cards;
@@ -150,6 +142,20 @@ export function App() {
       const firstSpaceId = loadedSpaces[0]?.id ?? "";
       const firstPageId =
         loadedPages.find((p) => p.spaceId === firstSpaceId)?.id ?? "";
+
+      // Leave native quit available until the workspace and both handlers
+      // are ready. A failed load must never persist the default config.
+      if (isTauriRuntime()) {
+        await Promise.all([
+          subscribe("petal:close-requested", false),
+          subscribe("petal:quit-requested", true),
+        ]);
+        if (!active) return;
+        await emit("petal:frontend-ready");
+        if (!active) return;
+      } else {
+        window.addEventListener("pagehide", flush);
+      }
 
       setSpaces(loadedSpaces);
       setPages(loadedPages);
@@ -194,13 +200,14 @@ export function App() {
 
   const updateConfig = useCallback(
     (next: AppConfig) => {
+      if (!ready) return;
       setConfig(next);
       persistConfigDebounced(next);
     },
-    [persistConfigDebounced],
+    [persistConfigDebounced, ready],
   );
 
-  const dialogOpen = busy || settingsOpen || closeModalOpen || lightboxState.index !== null;
+  const dialogOpen = !ready || busy || settingsOpen || !!closeMode || lightboxState.index !== null;
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -582,25 +589,42 @@ export function App() {
     } finally { setApplying(false); }
   }
 
-  const handleCloseMinimize = async (remember: boolean) => {
-    setCloseModalOpen(false);
-    if (remember) {
-      const next = { ...config, closeBehavior: "minimize" as const };
-      setConfig(next);
-      persistConfigDebounced(next);
+  async function finishClose(choice: CloseChoice, remember = false) {
+    if (busy || closingNow.current) return;
+    if (choice === "discard" && closeMode !== "unsaved") return;
+    closingNow.current = true;
+    setClosing(true);
+    function showCloseIssue(issue: "unsaved" | "failed") {
+      setCloseMode(issue);
+      // Wake a hidden window without making the recovery UI depend on IPC.
+      void emit("petal:exit-blocked").catch(() => window.focus());
     }
-    await saves.flush().then(hideToTray).catch(() => {});
-  };
-
-  const handleCloseQuit = async (remember: boolean) => {
-    setCloseModalOpen(false);
-    if (remember) {
-      const next = { ...config, closeBehavior: "quit" as const };
-      setConfig(next);
-      persistConfigDebounced(next);
+    try {
+      if (remember && (choice === "minimize" || choice === "quit")) {
+        updateConfig({ ...config, closeBehavior: choice });
+      }
+      if (choice === "retry") saves.retry();
+      if (choice !== "discard") {
+        try {
+          await saves.flush();
+        } catch {
+          // Hiding retains the queue and its Retry banner in the webview.
+          if (choice !== "minimize") {
+            showCloseIssue("unsaved");
+            return;
+          }
+        }
+      }
+      if (choice === "minimize") await hideToTray();
+      else await quitApp();
+      setCloseMode(null);
+    } catch {
+      showCloseIssue("failed");
+    } finally {
+      closingNow.current = false;
+      setClosing(false);
     }
-    await saves.flush().then(quitApp).catch(() => {});
-  };
+  }
 
   return (
     <I18nProvider locale={config.locale}>
@@ -612,9 +636,12 @@ export function App() {
         }`}
       >
         <SplashOverlay ready={ready || loadError} />
-        {(saveError || loadError) && (
+        {(saveError || loadError) && !closeMode && (
           <div role="alert" className="absolute z-[100] bottom-5 left-1/2 -translate-x-1/2 petal-popover flex items-center gap-3 rounded-[12px] px-4 py-2 text-[13px]">
             {t(loadError ? "storage.loadingFailed" : "storage.fail")}
+            {loadError && isTauriRuntime() && (
+              <button type="button" onClick={() => void finishClose("quit")}>{t("closeModal.quitApp")}</button>
+            )}
             <button type="button" className="text-(--accent)" onClick={() => loadError ? window.location.reload() : saves.retry()}>
               {t("storage.retry")}
             </button>
@@ -622,7 +649,7 @@ export function App() {
         )}
 
         <Topbar
-          busy={busy}
+          busy={busy || !!closeMode}
           update={update}
           onUpdate={() => void installUpdate()}
           hostPlatform={hostPlatform}
@@ -658,7 +685,7 @@ export function App() {
           onMaximizedChange={setIsMaximized}
         />
 
-        <div key={vaultVersion} inert={busy} className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
+        <div key={vaultVersion} inert={busy || !!closeMode} className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
           {ready && (
             <>
               <Sidebar
@@ -756,7 +783,7 @@ export function App() {
           hostPlatform={hostPlatform}
           config={config}
           dataDir={dataDir}
-          busy={vaultBusy}
+          busy={vaultBusy || closing || !!closeMode}
           onBusy={setVaultBusy}
           flush={() => saves.flush()}
           onRefresh={refreshWorkspace}
@@ -765,10 +792,10 @@ export function App() {
         />
 
         <CloseBehaviorModal
-          open={closeModalOpen}
-          onMinimize={(remember) => void handleCloseMinimize(remember)}
-          onQuit={(remember) => void handleCloseQuit(remember)}
-          onCancel={() => setCloseModalOpen(false)}
+          mode={closeMode}
+          pending={closing}
+          onChoose={(choice, remember) => void finishClose(choice, remember)}
+          onCancel={() => { if (!closingNow.current) setCloseMode(null); }}
         />
 
         <LightboxModal

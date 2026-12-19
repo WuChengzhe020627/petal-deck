@@ -332,7 +332,7 @@ const SavedMessages = memo(
       return (
         <div key={message.id}>
           <div className="whitespace-pre-wrap">
-            {content.split(/(\[\d{1,3}\])/g).map((part, i) => {
+            {content.split(/(\[[1-8]\])/g).map((part, i) => {
               if (!(i % 2)) return part;
               const hit = citations.sources.find((s) => s.number === Number(part.slice(1, -1)));
               return hit ? <Source key={i} chat={chat} ctx={ctx} hit={hit} inline /> : part;
@@ -348,7 +348,7 @@ const SavedMessages = memo(
               ))}
             </div>
           )}
-          {(["stopped", "empty", "fallback"] as const).map(
+          {(["stopped", "empty", "fallback", "partial"] as const).map(
             (k) =>
               citations[k] && (
                 <p key={k} className="mt-1 text-[11.5px] text-(--ink-secondary)">

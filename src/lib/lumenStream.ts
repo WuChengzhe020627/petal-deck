@@ -37,6 +37,34 @@ function errorFor(status: number): StreamError {
 
 type Material = Awaited<ReturnType<typeof readMaterial>>;
 
+// Consider complete adjacent turns before applying scope and length limits.
+// A failed send in an older build may have left an unanswered question.
+function historyForRequest(history: Message[], session: Session, key: string) {
+  const messages: Message[] = [];
+  for (let i = history.length - 1; i > 0 && messages.length < 10; i--) {
+    const reply = history[i];
+    const user = history[i - 1];
+    if (
+      user.role !== "user" ||
+      reply.role !== "assistant" ||
+      reply.citations.stopped ||
+      !reply.content.trim() ||
+      user.citations.stopped ||
+      user.citations.scope !== reply.citations.scope ||
+      user.citations.pageId !== reply.citations.pageId
+    )
+      continue;
+    if (
+      session.scope === "page" &&
+      (user.citations.scope !== "page" || user.citations.pageId !== session.pageId)
+    )
+      continue;
+    messages.unshift(user, reply);
+    i--;
+  }
+  return messages.map((m) => ({ role: m.role, content: redact(m.content, key).slice(0, 2400) }));
+}
+
 export function buildRequest(
   config: AppConfig,
   session: Session,
@@ -45,6 +73,7 @@ export function buildRequest(
   sources: Citation[],
   materials: Material[],
   cards: CardRecord[],
+  incomplete: boolean,
 ) {
   const key = config.openrouterApiKey.trim();
   const arrangement =
@@ -72,15 +101,10 @@ export function buildRequest(
     documents: materials.filter((m) => "text" in m),
     editable,
   };
-  const previous = history
-    .filter(
-      (m) =>
-        !m.citations.stopped &&
-        (session.scope === "global" ||
-          (m.citations.scope === "page" && m.citations.pageId === session.pageId)),
-    )
-    .slice(-10)
-    .map((m) => ({ role: m.role, content: redact(m.content, key).slice(0, 2400) }));
+  const system = incomplete
+    ? instructions +
+      "\nSemantic retrieval was incomplete. Do not infer that missing information is absent from the workspace."
+    : instructions;
   return {
     allowed: new Set(editable.map((c) => c.id)),
     body: {
@@ -88,8 +112,8 @@ export function buildRequest(
       stream: true,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: instructions },
-        ...previous,
+        { role: "system", content: system },
+        ...historyForRequest(history, session, key),
         {
           role: "user",
           content: [

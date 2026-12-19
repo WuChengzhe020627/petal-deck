@@ -76,6 +76,7 @@ export function cardFields(card: CardRecord) {
     }
     case "directory":
       for (const entry of (card.data as DirectoryCardData).entries) {
+        if (entry.label && entry.label !== entry.primary) fields.push(field(entry.label));
         fields.push(
           field(entry.primary),
           field(entry.secondary ?? ""),

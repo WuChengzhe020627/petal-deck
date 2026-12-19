@@ -1,3 +1,5 @@
+import { lumenTerms } from "./lumenTerms";
+
 // Long documents and vector batches never pass through React state as strings.
 export interface EmbeddingRequest {
   kind: "embed";
@@ -57,9 +59,9 @@ async function excerpts({ file, query }: ExcerptsRequest) {
   // Reserve four windows for coverage, including the beginning and end.
   // Fill the remainder with passages most closely matching the question.
   const width = 1400;
-  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu))].slice(0, 24);
   const count = Math.ceil(text.length / width);
   if (count <= 8) return text;
+  const terms = lumenTerms(query);
   const selected = new Set([0, Math.floor(count / 3), Math.floor((2 * count) / 3), count - 1]);
   const scores: { i: number; score: number }[] = [];
   for (let i = 0; i < count; i++) {

@@ -405,6 +405,7 @@ export const en = {
     missing: "Source changed or removed",
     empty: "No matches in this scope",
     indexing: "Indexing…",
+    partial: "Some sources weren’t indexed yet. Try again after indexing finishes.",
     fallback: "Semantic search unavailable. Using keywords.",
     dismiss: "Dismiss",
   },
@@ -461,6 +462,10 @@ export const en = {
   closeModal: {
     title: "Close PetalDeck",
     subtitle: "Keep PetalDeck in the system tray or quit the app?",
+    unsaved: "Unsaved changes",
+    warning: "Retry to save and quit. If you quit now, unsaved changes will be lost.",
+    discard: "Quit Anyway",
+    failed: "PetalDeck couldn’t close. Try again.",
     rememberChoice: "Remember my choice",
     minimizeToTray: "Minimize to Tray",
     quitApp: "Quit",

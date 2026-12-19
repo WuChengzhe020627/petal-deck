@@ -11,6 +11,10 @@ interface DirectoryCardProps {
   onChange: (next: DirectoryCardData) => void;
 }
 
+// Early cards used the primary value as the label too.
+const visibleLabel = (entry: DirectoryEntry) =>
+  entry.label === entry.primary ? undefined : entry.label;
+
 export function DirectoryCard({
   data,
   editMode,
@@ -22,6 +26,7 @@ export function DirectoryCard({
 
   const updateEntry = (entryId: string, patch: Partial<DirectoryEntry>) => {
     onChange({
+      ...data,
       entries: data.entries.map((item) =>
         item.id === entryId ? { ...item, ...patch } : item,
       ),
@@ -36,15 +41,15 @@ export function DirectoryCard({
       secondary: "",
       tag: "",
     };
-    onChange({ entries: [...data.entries, next] });
+    onChange({ ...data, entries: [...data.entries, next] });
   };
 
   const removeEntry = (entryId: string) => {
-    onChange({ entries: data.entries.filter((x) => x.id !== entryId) });
+    onChange({ ...data, entries: data.entries.filter((x) => x.id !== entryId) });
   };
 
   const handleCopy = async (entry: DirectoryEntry) => {
-    const text = [entry.primary, entry.secondary, entry.tag]
+    const text = [visibleLabel(entry), entry.primary, entry.secondary, entry.tag]
       .filter(Boolean)
       .join(" — ");
     if (!text) return;
@@ -65,6 +70,7 @@ export function DirectoryCard({
       <div ref={surface} className="flex-1 petal-scroll pr-0.5 divide-y divide-[#EFE6E9]">
         {data.entries.map((entry) => {
           const isCopied = copiedId === entry.id;
+          const label = visibleLabel(entry);
           return (
             <div
               key={entry.id}
@@ -73,6 +79,14 @@ export function DirectoryCard({
               <div className="min-w-0 flex-1 space-y-0.5 [overflow-wrap:anywhere]">
                 {editMode ? (
                   <>
+                    <input
+                      type="text"
+                      value={entry.label ?? ""}
+                      onChange={(e) => updateEntry(entry.id, { label: e.target.value })}
+                      aria-label={t("directoryCard.labelPlaceholder")}
+                      placeholder={t("directoryCard.labelPlaceholder")}
+                      className="w-full bg-transparent text-[11.5px] font-medium text-(--ink-secondary) placeholder:text-[#C5B4B9] outline-none"
+                    />
                     <input
                       type="text"
                       value={entry.primary}
@@ -94,6 +108,11 @@ export function DirectoryCard({
                   </>
                 ) : (
                   <>
+                    {label && (
+                      <div className="text-[11.5px] font-medium text-(--ink-secondary) select-text">
+                        {label}
+                      </div>
+                    )}
                     <div className="text-[13.5px] font-medium text-(--ink-primary) select-text">
                       {entry.primary}
                     </div>
@@ -132,6 +151,7 @@ export function DirectoryCard({
                 >
                   <button
                     type="button"
+                    aria-label={isCopied ? t("directoryCard.copied") : t("directoryCard.copy")}
                     onClick={() => void handleCopy(entry)}
                     className="opacity-0 group-hover/dir:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-(--ink-muted) hover:bg-(--accent-soft) hover:text-(--accent) transition-opacity"
                   >

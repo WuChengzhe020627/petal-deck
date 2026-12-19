@@ -6,9 +6,11 @@ import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
 import { testRails } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
-import { testDesktopStartup, testStaleModule } from "./desktopStartup.mjs";
+import { testDesktopStartup, testDesktopExitFailures, testStaleModule } from "./desktopStartup.mjs";
+import { testLumenCjk } from "./cjk.mjs";
+import { testDirectory } from "./directory.mjs";
 import { testDesktopLumen } from "./lumenDesktop.mjs";
-import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery } from "./lumen.mjs";
+import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
 
 let server;
@@ -162,7 +164,7 @@ for (const engine of [chromium, webkit]) {
         }),
       );
       await page.goto(server.resolvedUrls.local[0]);
-      await page.locator(".petal-prosemirror").waitFor();
+      await page.locator(".petal-prosemirror").first().waitFor();
       return page;
     }
 
@@ -238,13 +240,21 @@ for (const engine of [chromium, webkit]) {
 
     test("desktop startup recovers a missing app module and drains writes before quit", async (t) =>
       testDesktopStartup(t, browser, server.resolvedUrls.local[0], workspace()));
+    test("desktop exit keeps unsaved changes until the user retries or confirms", async (t) =>
+      testDesktopExitFailures(t, browser, server.resolvedUrls.local[0], workspace()));
     if (engine === chromium) {
       test("Vite startup Retry refreshes a stale storage export", () => testStaleModule(browser));
     }
     test("desktop Lumen uses raw IPC, scoped semantic indexing and fallback", async (t) =>
       testDesktopLumen(await open(t, workspace(), true)));
+    test("Lumen retrieves Chinese terms and relevant long-document excerpts", async (t) =>
+      testLumenCjk(open, t, workspace()));
+    test("directory roles survive preview, copy, editing and search", async (t) =>
+      testDirectory(await open(t, workspace())));
     test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>
       testLumen(await open(t, workspace())));
+    test("Lumen retries failed turns once and never attributes uncited sources", async (t) =>
+      testLumenRetry(await open(t, workspace())));
     test("Lumen attachment, Apply, Discard and reload", async (t) =>
       testLumenStaging(await open(t, workspace())));
     test("Lumen blocks overwrites during streaming and inside the save debounce", async (t) =>

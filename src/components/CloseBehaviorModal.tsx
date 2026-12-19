@@ -1,29 +1,39 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, X } from "lucide-react";
 import { panelSpring } from "@/lib/motion";
 import { useI18n } from "@/i18n";
 
+export type CloseMode = "ask" | "unsaved" | "failed" | null;
+export type CloseChoice = "minimize" | "quit" | "retry" | "discard";
+
 interface CloseBehaviorModalProps {
-  open: boolean;
-  onMinimize: (remember: boolean) => void;
-  onQuit: (remember: boolean) => void;
+  mode: CloseMode;
+  pending: boolean;
+  onChoose: (choice: CloseChoice, remember?: boolean) => void;
   onCancel: () => void;
 }
 
 export function CloseBehaviorModal({
-  open,
-  onMinimize,
-  onQuit,
+  mode,
+  pending,
+  onChoose,
   onCancel,
 }: CloseBehaviorModalProps) {
   const { t } = useI18n();
   const [remember, setRemember] = useState(false);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const open = !!mode;
+  const unsaved = mode === "unsaved";
+  const title = t(unsaved ? "closeModal.unsaved" : "closeModal.title");
 
   useEffect(() => {
-    if (!open) return;
     setRemember(false);
-  }, [open]);
+  }, [mode]);
+
+  useEffect(() => {
+    if (unsaved && !pending) cancelButton.current?.focus();
+  }, [unsaved, pending]);
 
   useEffect(() => {
     if (!open) return;
@@ -44,7 +54,7 @@ export function CloseBehaviorModal({
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: "none" }}
           transition={{ duration: 0.16 }}
           className="fixed inset-0 z-[60] flex items-center justify-center bg-(--ink-primary)/22 backdrop-blur-[3px] p-4"
           onMouseDown={(e) => {
@@ -55,19 +65,22 @@ export function CloseBehaviorModal({
             initial={{ opacity: 0, scale: 0.95, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 6 }}
-            role="dialog"
+            role={unsaved ? "alertdialog" : "dialog"}
             aria-modal="true"
-            aria-label={t("closeModal.title")}
+            aria-label={title}
+            aria-describedby="close-description"
+            aria-busy={pending}
+            inert={pending}
             transition={panelSpring}
             className="w-full max-w-[380px] rounded-[18px] bg-white/95 backdrop-blur-xl border border-(--card-border) shadow-[0_24px_60px_rgba(110,45,65,0.2)] overflow-hidden"
           >
             <div className="px-5 pt-4 pb-3 flex items-center justify-between">
               <h3 className="font-display text-[21px] font-medium text-(--ink-primary)">
-                {t("closeModal.title")}
+                {title}
               </h3>
               <button
                 type="button"
-                autoFocus
+                autoFocus={!unsaved}
                 onClick={onCancel}
                 aria-label={t("settings.close")}
                 className="w-6 h-6 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-(--ink-secondary) hover:text-(--ink-primary) transition-colors"
@@ -79,42 +92,57 @@ export function CloseBehaviorModal({
             <div className="petal-divider mx-5" />
 
             <div className="px-5 py-4 space-y-4">
-              <p className="text-[12.5px] text-(--ink-secondary) leading-relaxed">
-                {t("closeModal.subtitle")}
+              <p id="close-description" className="text-[12.5px] text-(--ink-secondary) leading-relaxed">
+                {t(unsaved ? "closeModal.warning" : mode === "failed" ? "closeModal.failed" : "closeModal.subtitle")}
               </p>
 
-              <button
-                type="button"
-                aria-pressed={remember}
-                onClick={() => setRemember((prev) => !prev)}
-                className="flex items-center gap-2 text-[12.5px] text-(--ink-primary) select-none"
-              >
-                <span
-                  className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors ${
-                    remember
-                      ? "bg-(--accent) border-(--accent) text-white"
-                      : "bg-white border-[#D4BCC4]"
-                  }`}
+              {!unsaved && (
+                <button
+                  type="button"
+                  aria-pressed={remember}
+                  onClick={() => setRemember((prev) => !prev)}
+                  className="flex items-center gap-2 text-[12.5px] text-(--ink-primary) select-none"
                 >
-                  {remember && <Check className="w-3 h-3" strokeWidth={2.4} />}
-                </span>
-                <span>{t("closeModal.rememberChoice")}</span>
-              </button>
+                  <span
+                    className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors ${
+                      remember
+                        ? "bg-(--accent) border-(--accent) text-white"
+                        : "bg-white border-[#D4BCC4]"
+                    }`}
+                  >
+                    {remember && <Check className="w-3 h-3" strokeWidth={2.4} />}
+                  </span>
+                  <span>{t("closeModal.rememberChoice")}</span>
+                </button>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
+                  key={unsaved ? "discard" : "quit"}
                   type="button"
-                  onClick={() => onQuit(remember)}
-                  className="h-8 px-3.5 rounded-[10px] border border-[#EFE3E6] bg-white hover:bg-[#FFF5F7] hover:border-[#E5C5CF] text-[12.5px] font-medium text-(--ink-secondary) hover:text-(--danger) transition-colors"
+                  onClick={() => unsaved ? onChoose("discard") : onChoose("quit", remember)}
+                  className={`h-8 px-3.5 rounded-[10px] border border-[#EFE3E6] bg-white hover:bg-[#FFF5F7] hover:border-[#E5C5CF] text-[12.5px] font-medium transition-colors ${
+                    unsaved ? "mr-auto text-(--danger)" : "text-(--ink-secondary) hover:text-(--danger)"
+                  }`}
                 >
-                  {t("closeModal.quitApp")}
+                  {t(unsaved ? "closeModal.discard" : "closeModal.quitApp")}
                 </button>
+                {unsaved && (
+                  <button
+                    ref={cancelButton}
+                    type="button"
+                    onClick={onCancel}
+                    className="h-8 px-3 rounded-[10px] hover:bg-(--accent-soft) text-[12.5px] text-(--ink-secondary)"
+                  >
+                    {t("sidebar.cancel")}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => onMinimize(remember)}
+                  onClick={() => unsaved ? onChoose("retry") : onChoose("minimize", remember)}
                   className="h-8 px-4 rounded-[10px] bg-(--accent) hover:bg-(--accent-hover) text-[12.5px] font-medium text-white shadow-[0_2px_8px_rgba(194,67,107,0.28)] transition-colors"
                 >
-                  {t("closeModal.minimizeToTray")}
+                  {t(unsaved ? "storage.retry" : "closeModal.minimizeToTray")}
                 </button>
               </div>
             </div>

@@ -100,7 +100,7 @@ export interface MediaCardData {
 
 export interface DirectoryEntry {
   id: string;
-  label: string;
+  label?: string;
   primary: string;
   secondary?: string;
   tag?: string;

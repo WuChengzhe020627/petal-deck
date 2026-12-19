@@ -41,8 +41,8 @@ export async function testDesktopLumen(page) {
     api.invoke = async (cmd, args, opts) => {
       if (cmd === "save_config") return args.config;
       if (cmd === "chat_sessions") return [];
-      if (cmd === "append_chat") {
-        trace.messages.push(args.message);
+      if (cmd === "append_turn") {
+        trace.messages.push(args.user, args.reply);
         return;
       }
       if (cmd === "valid_chunks") return args.ids;
@@ -57,6 +57,12 @@ export async function testDesktopLumen(page) {
       }
       if (cmd === "pending_chunks") {
         trace.pending.push(args);
+        if (trace.remaining != null) {
+          return Array.from({ length: Math.min(16, trace.remaining) }, (_, i) => ({
+            id: "pending-" + (trace.remaining - i),
+            content: "Chunk " + (trace.remaining - i),
+          }));
+        }
         if (trace.stored.length || args.pageId !== "p") return [];
         return [
           { id: "a", content: "Page passage" },
@@ -64,10 +70,17 @@ export async function testDesktopLumen(page) {
         ];
       }
       if (cmd === "store_embeddings") {
+        if (window.pauseNextBatch) {
+          window.pauseNextBatch = false;
+          await new Promise((resolve) => {
+            window.finishIndexBatch = resolve;
+          });
+        }
         trace.stored.push({
           raw: args instanceof ArrayBuffer,
           ...JSON.parse(new TextDecoder().decode(args)),
         });
+        if (trace.remaining != null) trace.remaining -= trace.stored.at(-1).rows.length;
         return;
       }
       if (cmd === "retrieve") {
@@ -88,8 +101,14 @@ export async function testDesktopLumen(page) {
           assetId: null,
           content: "Remote passage",
         };
+        if (trace.remaining != null) {
+          const partial = trace.remaining > 0;
+          delete trace.remaining;
+          return { hits: partial ? [] : [local], partial, fallback: false };
+        }
+        if (args.query === "Changed dimensions") return { hits: [], partial: true, fallback: true };
         // Even an out-of-scope native hit must not leave the page in the prompt.
-        return args.pageId ? [local, remote] : [remote];
+        return { hits: args.pageId ? [local, remote] : [remote], partial: false, fallback: false };
       }
       return original(cmd, args, opts);
     };
@@ -110,6 +129,9 @@ export async function testDesktopLumen(page) {
   };
 
   await button(page, "Settings").click();
+  const language = button(dialog, "Simplified Chinese");
+  assert.ok(await language.isDisabled());
+  assert.equal(await language.evaluate((el) => el.closest("[lang]")?.lang), "en");
   await dialog.getByLabel("OpenRouter API Key", { exact: true }).fill(key);
   assert.equal(await semantic.getAttribute("aria-checked"), "false");
   await button(dialog, "Close").click();
@@ -182,4 +204,42 @@ export async function testDesktopLumen(page) {
   assert.equal(result.messages.length, 6);
   assert.ok(!JSON.stringify([result, embeddings, requests]).includes(key));
   assert.ok(!(await panel.innerText()).includes(key));
+
+  const log = panel.getByRole("log");
+  const sendPending = async (count, n) => {
+    // Seed the queue at Send, after any background idle timer.
+    await button(panel, "Send").evaluate((el, count) => {
+      el.addEventListener(
+        "click",
+        () => {
+          window.lumenIPC.remaining = count;
+        },
+        { once: true },
+      );
+    }, count);
+    const offset = (await trace()).stored.length;
+    await send("Inspect pending sources", n);
+    return (await trace()).stored.slice(offset).map((batch) => batch.rows.length);
+  };
+  await button(panel, "Current Page").click();
+  await page.evaluate(() => {
+    window.pauseNextBatch = true;
+  });
+  const firstPage = sendPending(25, 4);
+  await page.waitForFunction(() => !!window.finishIndexBatch);
+  await panel.getByRole("status").filter({ hasText: "Indexing…" }).waitFor();
+  await page.evaluate(() => window.finishIndexBatch());
+  assert.deepEqual(await firstPage, [16, 9]);
+  assert.equal((await trace()).messages.at(-1).citations.partial, false);
+  assert.match(JSON.stringify(requests[3]), /Page passage/);
+  assert.deepEqual(await sendPending(40, 5), [16, 16]);
+  await log.getByText(/Some sources weren’t indexed yet/).waitFor();
+  assert.match(requests[4].messages[0].content, /retrieval was incomplete/);
+  assert.equal((await trace()).messages.at(-1).citations.partial, true);
+  await button(panel, "Global").click();
+  assert.deepEqual(await sendPending(25, 6), [16]);
+  await send("Changed dimensions", 7);
+  const { citations } = (await trace()).messages.at(-1);
+  assert.ok(citations.partial && citations.fallback);
+  assert.equal(await log.getByText("No matches in this scope").count(), 0);
 }

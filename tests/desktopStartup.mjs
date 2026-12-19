@@ -37,7 +37,7 @@ export async function testStaleModule(browser) {
   }
 }
 
-export async function testDesktopStartup(t, browser, url, workspace) {
+async function desktopPage(t, browser, workspace) {
   const page = await browser.newPage({ reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -47,6 +47,8 @@ export async function testDesktopStartup(t, browser, url, workspace) {
   });
   page.setDefaultTimeout(8000);
   await page.addInitScript((snapshot) => {
+    const failure = new URL(location.href).searchParams.get("failure");
+    window.denyWrites = !!failure;
     const callbacks = [];
     const listeners = new Map();
     const trace = window.startupTrace = [];
@@ -57,26 +59,43 @@ export async function testDesktopStartup(t, browser, url, workspace) {
       transformCallback: callback => callbacks.push(callback) - 1,
       unregisterCallback() {},
       invoke: async (cmd, args) => {
-        if (cmd === "load_workspace") return snapshot;
+        if (cmd === "load_workspace") {
+          if (failure === "load") {
+            trace.push("load_failed");
+            throw new Error("Load failed");
+          }
+          return snapshot;
+        }
         if (cmd === "check_update") return false;
         if (cmd === "plugin:event|listen" && args.event.startsWith("petal:")) {
-          if (args.event === "petal:quit-requested") await new Promise(resolve => { window.finishListen = resolve; });
+          if (!failure && args.event === "petal:quit-requested") {
+            await new Promise(resolve => { window.finishListen = resolve; });
+          }
           listeners.set(args.event, callbacks[args.handler]);
           trace.push(args.event);
           return args.handler;
         }
         if (cmd === "plugin:event|emit") { trace.push(args.event); return; }
         if (cmd.startsWith("plugin:")) return 1;
-        if (cmd === "save_config") {
-          await new Promise(resolve => { window.finishWrite = resolve; });
+        if (cmd === "save_config" || cmd === "upsert_card") {
+          if (window.denyWrites) {
+            trace.push("fail:" + cmd);
+            throw new Error("Storage unavailable");
+          }
+          if (!failure) await new Promise(resolve => { window.finishWrite = resolve; });
           trace.push(cmd);
-          return args.config;
+          return args.config ?? args.card;
         }
-        if (cmd === "quit_app") { trace.push(cmd); return; }
+        if (cmd === "quit_app" || cmd === "hide_to_tray") { trace.push(cmd); return; }
         throw new Error(cmd);
       },
     };
   }, { ...workspace, cards: [], assets: [], config: {}, dataDir: "/mock" });
+  return page;
+}
+
+export async function testDesktopStartup(t, browser, url, workspace) {
+  const page = await desktopPage(t, browser, workspace);
 
   const appChunk = /\/assets\/App-[^/]+\.js(?:\?.*)?$/;
   await page.route(appChunk, route => route.abort());
@@ -112,4 +131,68 @@ export async function testDesktopStartup(t, browser, url, workspace) {
   await page.evaluate(() => window.finishWrite());
   await page.waitForFunction(() => window.startupTrace.includes("quit_app"));
   assert.deepEqual((await trace()).slice(-2), ["save_config", "quit_app"]);
+}
+
+export async function testDesktopExitFailures(t, browser, url, workspace) {
+  const page = await desktopPage(t, browser, workspace);
+  const trace = () => page.evaluate(() => window.startupTrace);
+  const modal = page.getByRole("dialog", { name: "Close PetalDeck" });
+  const warning = page.getByRole("alertdialog", { name: "Unsaved changes" });
+  const ask = () => page.evaluate(() => window.dispatchPetal("petal:close-requested"));
+  const writeError = page.getByText("Changes couldn’t be saved");
+
+  // Native close must stay available until the actual workspace is ready.
+  await page.goto(url + "?failure=load");
+  const loadError = page.getByRole("alert");
+  await loadError.waitFor();
+  await button(page, "Toggle sidebar").click();
+  await button(loadError, "Quit").click();
+  assert.deepEqual(await trace(), ["load_failed", "quit_app"]);
+
+  await page.goto(url + "?failure=write");
+  await page.getByRole("heading", { name: "Board" }).waitFor();
+  await button(page, "Card").click();
+  await page.getByRole("menuitem", { name: /Rich Note/ }).click();
+  await writeError.waitFor();
+  await ask();
+  await button(modal, "Minimize to Tray").click();
+  await modal.waitFor({ state: "hidden" });
+  assert.deepEqual((await trace()).slice(-2), ["fail:upsert_card", "hide_to_tray"]);
+
+  // Two simultaneous native requests coalesce. Reveal the hidden window
+  // before asking whether to discard. Cancel must retain the failed write.
+  await page.evaluate(() => {
+    window.dispatchPetal("petal:quit-requested");
+    window.dispatchPetal("petal:quit-requested");
+  });
+  await warning.waitFor();
+  assert.equal((await trace()).filter(x => x === "petal:exit-blocked").length, 1);
+  assert.ok(!(await trace()).includes("quit_app"));
+  await button(warning, "Cancel").click();
+  await warning.waitFor({ state: "hidden" });
+  await writeError.waitFor();
+
+  await ask();
+  await button(modal, "Remember my choice").click();
+  await button(modal, "Quit").click();
+  await button(warning, "Retry").click();
+  assert.deepEqual((await trace()).slice(-2), ["fail:upsert_card", "petal:exit-blocked"]);
+  assert.ok(!(await trace()).includes("quit_app"));
+  await page.evaluate(() => { window.denyWrites = false; });
+  await button(warning, "Retry").click();
+  await warning.waitFor({ state: "hidden" });
+  assert.deepEqual((await trace()).slice(-3), ["upsert_card", "save_config", "quit_app"]);
+
+  // The mock keeps running after quit. Fail a different save and exercise
+  // the explicit opt-out, without retrying or silently dropping that write.
+  await button(page, "Toggle sidebar").evaluate(el => {
+    window.startupTrace.length = 0;
+    window.denyWrites = true;
+    el.click();
+    window.dispatchPetal("petal:quit-requested");
+  });
+  await warning.waitFor();
+  assert.deepEqual(await trace(), ["fail:save_config", "petal:exit-blocked"]);
+  await button(warning, "Quit Anyway").click();
+  assert.deepEqual(await trace(), ["fail:save_config", "petal:exit-blocked", "quit_app"]);
 }

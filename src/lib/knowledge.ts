@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { findInAsset } from "./assetSearch";
+import { lumenTerms } from "./lumenTerms";
 import { cardFields } from "./workspaceSearch";
 import { isTauriRuntime } from "./platform";
 import { fileType } from "./storage";
@@ -100,13 +101,20 @@ export async function readMaterial(attachment: Attachment, query: string, signal
 
 type Chunk = { id: string; content: string };
 
-// One bounded batch before retrieval. Additional batches can run independently
-// while the user reads the answer. No SQLite transaction spans a network call.
-export async function indexBatch(config: AppConfig, pageId: string | null, signal: AbortSignal) {
+// No SQLite transaction spans a provider request.
+export async function indexBatch(
+  config: AppConfig,
+  pageId: string | null,
+  signal: AbortSignal,
+  started: () => void,
+) {
+  signal.throwIfAborted();
   const key = config.openrouterApiKey.trim();
   const model = config.embeddingModel;
   const rows = await invoke<Chunk[]>("pending_chunks", { pageId, model });
-  if (!rows.length) return false;
+  signal.throwIfAborted();
+  if (!rows.length) return 0;
+  started();
   const payload = await work<ArrayBuffer>(
     {
       kind: "embed",
@@ -119,7 +127,13 @@ export async function indexBatch(config: AppConfig, pageId: string | null, signa
   );
   signal.throwIfAborted();
   await invoke("store_embeddings", payload);
-  return true;
+  return rows.length;
+}
+
+interface Retrieval {
+  hits: Hit[];
+  fallback: boolean;
+  partial: boolean;
 }
 
 export async function retrieve(
@@ -129,9 +143,14 @@ export async function retrieve(
   cards: CardRecord[],
   pages: PageRecord[],
   signal: AbortSignal,
-) {
+  started: () => void,
+): Promise<Retrieval> {
   if (!isTauriRuntime())
-    return { hits: await previewSearch(query, pageId, cards, pages, signal), fallback: false };
+    return {
+      hits: await previewSearch(query, pageId, cards, pages, signal),
+      fallback: false,
+      partial: false,
+    };
   let vector: number[] = [];
   let fallback = false;
   const model = config.embeddingModel;
@@ -139,17 +158,21 @@ export async function retrieve(
     try {
       const [queryVector, batch] = await Promise.allSettled([
         work<number[]>({ kind: "embed", key: config.openrouterApiKey.trim(), model, input: [query] }, signal),
-        indexBatch(config, pageId, signal),
+        indexBatch(config, pageId, signal, started),
       ]);
-      if (queryVector.status === "fulfilled" && batch.status === "fulfilled") vector = queryVector.value;
-      fallback = queryVector.status === "rejected" || batch.status === "rejected";
+      if (queryVector.status === "fulfilled" && batch.status === "fulfilled") {
+        // Allow one more batch for a page. Never put a whole vault rebuild
+        // on the critical path of a single user question.
+        if (pageId && batch.value) await indexBatch(config, pageId, signal, started);
+        vector = queryVector.value;
+      } else fallback = true;
     } catch {
       fallback = true;
     }
   }
   signal.throwIfAborted();
-  const hits = await invoke<Hit[]>("retrieve", { query, pageId, model, vector });
-  return { hits, fallback };
+  const result = await invoke<Retrieval>("retrieve", { query, pageId, model, vector });
+  return { ...result, fallback: fallback || result.fallback };
 }
 
 // Browser preview has no SQLite. Rank only visible fields and worker-provided
@@ -161,9 +184,7 @@ async function previewSearch(
   pages: PageRecord[],
   signal: AbortSignal,
 ) {
-  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))]
-    .filter((t) => !/^(?:a|an|on|in|this|my|the|what|is|to|of|and|about|please|for)$/i.test(t))
-    .slice(0, 16);
+  const terms = lumenTerms(query);
   const results: (Hit & { score: number })[] = [];
   for (const card of cards) {
     signal.throwIfAborted();

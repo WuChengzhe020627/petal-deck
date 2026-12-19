@@ -106,55 +106,72 @@ impl DbState {
         })
     }
 
-    pub fn append_chat(&self, session: Session, message: Message) -> Result<(), String> {
+    // A retry must never observe half a turn. Validate both messages before
+    // committing the session metadata, question and answer together.
+    pub fn append_turn(
+        &self,
+        session: Session,
+        user: Message,
+        reply: Message,
+        create: bool,
+    ) -> Result<(), String> {
         self.chat_db(|db| {
             let tx = db.transaction()?;
             let config = self.load_config()?;
             let key = config.openrouter_api_key.trim();
-            if session.id.is_empty() || message.id.is_empty() || message.session_id != session.id
+            if session.id.is_empty()
                 || !matches!(session.scope.as_str(), "page" | "global")
-                || !matches!(message.role.as_str(), "user" | "assistant")
-                || (!key.is_empty() && (session.title.contains(key)
-                    || message.content.contains(key)
-                    || contains_key(&message.citations, key)
-                    || message.stage.as_ref().is_some_and(|v| contains_key(v, key))))
+                || user.role != "user"
+                || user.stage.is_some()
+                || user.content.trim().is_empty()
+                || reply.role != "assistant"
+                || reply.created_at < user.created_at
+                || (!key.is_empty() && session.title.contains(key))
             {
-                return Err("Invalid message".into());
+                return Err("Invalid turn".into());
             }
-            if let Some(stage) = &message.stage {
+            for message in [&user, &reply] {
+                if message.id.is_empty() || message.session_id != session.id
+                    || (!key.is_empty() && (message.content.contains(key)
+                        || contains_key(&message.citations, key)
+                        || message.stage.as_ref().is_some_and(|v| contains_key(v, key))))
+                {
+                    return Err("Invalid message".into());
+                }
+            }
+            if let Some(stage) = &reply.stage {
                 let plan = proposal(stage).ok_or("Invalid proposal")?;
-                if message.role != "assistant" || stage["status"] != "pending"
+                if stage["status"] != "pending" || reply.citations["stopped"] == true
                     || plan.page_id != session.page_id || plan.space_id != session.space_id
                 {
                     return Err("Invalid proposal target".into());
                 }
             }
-            // Only a user turn may start a conversation. A late answer cannot
-            // recreate a permanently deleted session or undo a manual rename.
-            if message.role == "user" {
+            // Late turns must not resurrect a deleted conversation or replace
+            // a manual rename. New sessions cannot reuse an existing ID.
+            if create {
                 tx.execute(
                     "INSERT INTO chat_sessions(id, title, scope, space_id, page_id, created_at, updated_at)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7)
-                     ON CONFLICT(id) DO UPDATE SET scope=excluded.scope, space_id=excluded.space_id,
-                       page_id=excluded.page_id, updated_at=MAX(updated_at,excluded.updated_at)",
+                     VALUES (?1,?2,?3,?4,?5,?6,?7)",
                     params![session.id, session.title, session.scope, session.space_id, session.page_id,
                             session.created_at, session.updated_at],
                 )?;
             } else if tx.execute(
-                "UPDATE chat_sessions SET updated_at=MAX(updated_at,?1)
-                 WHERE id=?2 AND page_id=?3 AND space_id=?4 AND scope=?5",
-                params![session.updated_at,session.id,session.page_id,session.space_id,session.scope],
+                "UPDATE chat_sessions SET scope=?1,space_id=?2,page_id=?3,updated_at=MAX(updated_at,?4)
+                 WHERE id=?5 AND created_at=?6",
+                params![session.scope,session.space_id,session.page_id,session.updated_at,
+                        session.id,session.created_at],
             )? != 1 {
                 return Err("Conversation changed".into());
             }
-            // Append only. Even a replay with the original message ID cannot
-            // turn a previously applied or discarded proposal back to pending.
-            tx.execute(
-                "INSERT INTO chat_messages(id,session_id,role,content,citations_json,staging_payload_json,created_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                params![message.id,message.session_id,message.role,message.content,
-                        message.citations.to_string(),message.stage.map(|v|v.to_string()),message.created_at],
-            )?;
+            for message in [user, reply] {
+                tx.execute(
+                    "INSERT INTO chat_messages(id,session_id,role,content,citations_json,staging_payload_json,created_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                    params![message.id,message.session_id,message.role,message.content,
+                            message.citations.to_string(),message.stage.map(|v|v.to_string()),message.created_at],
+                )?;
+            }
             tx.commit()?;
             Ok(())
         })
@@ -547,20 +564,21 @@ mod tests {
         }
     }
 
+    fn question(id: &str) -> Message {
+        Message {
+            role: "user".into(),
+            content: "Question".into(),
+            citations: json!([]),
+            created_at: 1,
+            ..message(id, None)
+        }
+    }
+
     fn fixture(path: &std::path::Path) -> StorageResult<DbState> {
         let db = DbState::initialize(path.into())?;
         db.conn.lock().unwrap().execute_batch(
             "INSERT INTO spaces(id,name,created_at,updated_at) VALUES ('s','Research',1,1);
              INSERT INTO pages(id,space_id,title,created_at,updated_at) VALUES ('p','s','Samples',1,1);"
-        )?;
-        db.append_chat(
-            session(),
-            Message {
-                role: "user".into(),
-                content: "Question".into(),
-                citations: json!([]),
-                ..message("user", None)
-            },
         )?;
         Ok(db)
     }
@@ -587,11 +605,17 @@ mod tests {
         })?;
         let mut bad = message("leak", None);
         bad.citations = json!({"sources":[{"content":"echo local-key-only"}]});
-        assert!(db.append_chat(session(), bad).is_err());
+        assert!(db
+            .append_turn(session(), question("user"), bad, true)
+            .is_err());
+        assert!(db.chat_sessions()?.is_empty());
+        db.append_turn(session(), question("user"), message("a", None), true)?;
         assert!(db.rename_chat("thread", "local-key-only").is_err());
         db.rename_chat("thread", "Updated")?;
-        db.append_chat(session(), message("a", None))?;
-        assert!(db.append_chat(session(), message("a", None)).is_err());
+        // The duplicate reply must also roll back the preceding question.
+        assert!(db
+            .append_turn(session(), question("other"), message("a", None), false)
+            .is_err());
         drop(db);
         let db = DbState::initialize(root.path().into())?;
         assert_eq!(db.chat_sessions()?[0].title, "Updated");
@@ -599,9 +623,37 @@ mod tests {
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].role, "user");
         assert_eq!(history[1].citations["sources"][0]["number"], 1);
+        db.append_turn(session(), question("next"), message("b", None), false)?;
+        assert_eq!(db.chat_sessions()?[0].title, "Updated");
         db.delete_chat("thread")?;
-        assert!(db.append_chat(session(), message("late", None)).is_err());
+        assert!(db
+            .append_turn(session(), question("old"), message("late", None), false)
+            .is_err());
         assert!(db.chat_sessions()?.is_empty() && db.chat_messages("thread")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_second_insert_rolls_back_new_conversation_and_retry_writes_once() -> StorageResult<()>
+    {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        db.conn.lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_reply BEFORE INSERT ON chat_messages
+             WHEN NEW.role='assistant' BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+        )?;
+        let send = || db.append_turn(session(), question("user"), message("a", None), true);
+        assert!(send().is_err());
+        assert!(db.chat_sessions()?.is_empty());
+        assert!(db.chat_messages("thread")?.is_empty());
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_reply")?;
+        send()?;
+        assert!(send().is_err());
+        assert_eq!(db.chat_sessions()?.len(), 1);
+        assert_eq!(db.chat_messages("thread")?.len(), 2);
         Ok(())
     }
 
@@ -619,7 +671,12 @@ mod tests {
             {"before":null,"after":note("b",0)},
             {"before":old,"after":next}
         ]));
-        db.append_chat(session(), message("a", Some(plan.clone())))?;
+        db.append_turn(
+            session(),
+            question("user"),
+            message("a", Some(plan.clone())),
+            true,
+        )?;
         assert_eq!(db.load_workspace()?.cards.len(), 1);
         let mut forged = plan.clone();
         forged["changes"][1]["after"]["title"] = json!("Unexpected");
@@ -661,7 +718,12 @@ mod tests {
             {"before":null,"after":note("b",0)},
             {"before":old,"after":next}
         ]));
-        db.append_chat(session(), message("a", Some(plan.clone())))?;
+        db.append_turn(
+            session(),
+            question("user"),
+            message("a", Some(plan.clone())),
+            true,
+        )?;
         let apply = || db.resolve_stage("a", plan.clone(), true);
         let mut changed = old.clone();
         changed["data"]["html"] = json!("<p>Concurrent edit</p>");
@@ -713,7 +775,12 @@ mod tests {
         let mut after = before.clone();
         after.title = "Findings".into();
         let plan = stage(json!([{"before":before,"after":after}]));
-        db.append_chat(session(), message("media", Some(plan.clone())))?;
+        db.append_turn(
+            session(),
+            question("user"),
+            message("media", Some(plan.clone())),
+            true,
+        )?;
         assert_eq!(db.resolve_stage("media", plan, true)?, "applied");
         assert_eq!(db.search_cards("Findings")?, ["m"]);
         let raw: String = db.conn.lock().unwrap().query_row(

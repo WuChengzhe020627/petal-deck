@@ -264,6 +264,7 @@ fn now_ms() -> i64 {
 // rectangles use grid units. Embedded flowchart coordinates stay in pixels.
 pub(crate) const FINE_GRID_VERSION: i64 = 3;
 const CHUNK_INDEX_VERSION: i64 = 4;
+pub(crate) const DIRECTORY_LABEL_INDEX_VERSION: i64 = 5;
 
 pub(crate) fn upgrade_grid(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute("UPDATE cards SET y = y * 3, h = h * 3", [])?;
@@ -340,9 +341,15 @@ impl DbState {
         }
         if version < CHUNK_INDEX_VERSION {
             rebuild_index(&tx, &self.data_dir)?;
+        } else if version < DIRECTORY_LABEL_INDEX_VERSION {
+            // Only directory cards gained a searchable field. Retain unrelated
+            // embeddings and let index_card reuse unchanged directory chunks.
+            index::reindex_cards(&tx, Some("directory"))?;
+        }
+        if version < DIRECTORY_LABEL_INDEX_VERSION {
             // Only a local schema migration advances this marker. Importing
             // older rows must never downgrade a newer installed schema.
-            tx.pragma_update(None, "user_version", CHUNK_INDEX_VERSION)
+            tx.pragma_update(None, "user_version", DIRECTORY_LABEL_INDEX_VERSION)
                 .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;

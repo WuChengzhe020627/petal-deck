@@ -776,7 +776,7 @@ mod tests {
             let conn = target.conn.lock().unwrap();
             assert_eq!(
                 conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-                4
+                crate::db::DIRECTORY_LABEL_INDEX_VERSION
             );
             assert!(conn.query_row(
                 "SELECT model='' AND embedding_blob IS NULL FROM chunks",

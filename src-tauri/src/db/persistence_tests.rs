@@ -216,13 +216,97 @@ fn hybrid_search_uses_both_rankings_and_honors_scope() -> Test {
 }
 
 #[test]
+fn directory_role_upgrade_reuses_unaffected_vectors_and_retires_stale_citations() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    let mut contacts = card(
+        "directory",
+        json!({"entries":[{
+            "id":"r","primary":"Iris","secondary":"iris@example.org",
+            "tag":"Engineering","extra":"private metadata"
+        }]}),
+    );
+    let duplicate = CardRecord {
+        id: "early".into(),
+        ..card(
+            "directory",
+            json!({"entries":[{"id":"d","primary":"Platform","label":"Platform"}]}),
+        )
+    };
+    db.seed_workspace(
+        &[],
+        &[],
+        &[
+            contacts.clone(),
+            duplicate,
+            card("note", json!({"html":"<p>Unrelated</p>"})),
+        ],
+    )?;
+    enable_semantic(&db, "model")?;
+    let rows = db
+        .pending_chunks(None, "model")?
+        .into_iter()
+        .map(|chunk| rag::Embedding {
+            id: chunk.id,
+            vector: vec![1.0, 0.0],
+        })
+        .collect();
+    db.store_embeddings("model", rows)?;
+    let old = db.retrieve("Iris", None, "", vec![])?[0].id.clone();
+    // v4 stored the label in data_json but omitted it from FTS and chunks.
+    contacts.data["entries"][0]["label"] = json!("Principal Architect");
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE cards SET data_json=?1 WHERE id='directory'",
+            [contacts.data.to_string()],
+        )?;
+        conn.pragma_update(None, "user_version", CHUNK_INDEX_VERSION)?;
+    }
+    assert!(db.search_cards("Architect")?.is_empty());
+    drop(db);
+
+    let db = DbState::initialize(root.path().into())?;
+    assert!(db.search_cards("private metadata")?.is_empty());
+    assert!(db.valid_chunks(vec![old])?.is_empty());
+    let pending = db.pending_chunks(None, "model")?;
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].content.contains("Principal Architect"));
+    for field in [
+        "Principal Architect",
+        "Iris",
+        "iris@example.org",
+        "Engineering",
+    ] {
+        assert_eq!(db.search_cards(field)?, ["directory"]);
+        let matched = &db.retrieve(field, None, "", vec![])?[0];
+        assert_eq!(matched.card_id, contacts.id);
+        assert_eq!(matched.content, pending[0].content);
+    }
+    let early = &db.retrieve("Platform", None, "", vec![])?[0];
+    assert_eq!(early.content, "Platform");
+    let saved = db
+        .load_workspace()?
+        .cards
+        .into_iter()
+        .find(|c| c.id == contacts.id)
+        .unwrap();
+    assert_eq!(saved.data, contacts.data);
+    contacts.data["entries"][0]["label"] = json!("Systems Lead");
+    db.upsert_card(&contacts)?;
+    assert!(db.retrieve("Architect", None, "", vec![])?.is_empty());
+    assert_eq!(db.search_cards("Systems Lead")?, ["directory"]);
+    Ok(())
+}
+
+#[test]
 fn m2_upgrade_backfills_and_drains_only_the_selected_page_in_batches() -> Test {
     let root = tempdir()?;
     let db = fixture(root.path());
-    let cards = (0..19)
+    let cards = (0..26)
         .map(|i| CardRecord {
             id: format!("note-{i}"),
-            page_id: if i == 18 { "q".into() } else { "p".into() },
+            page_id: if i == 25 { "q".into() } else { "p".into() },
             y: i * 15,
             h: 15,
             ..card("note", json!({"html":format!("<p>Finding {i}</p>")}))
@@ -255,10 +339,10 @@ fn m2_upgrade_backfills_and_drains_only_the_selected_page_in_batches() -> Test {
         assert_eq!(db.load_workspace().unwrap().cards[1].y, 15);
     });
     enable_semantic(&db, "model")?;
-    for count in [16, 2] {
+    for count in [16, 9] {
         let batch = db.pending_chunks(Some("p"), "model")?;
         assert_eq!(batch.len(), count);
-        assert!(batch.iter().all(|item| !item.content.contains("18")));
+        assert!(batch.iter().all(|item| !item.content.contains("25")));
         let mut rows = batch
             .into_iter()
             .map(|item| rag::Embedding {
@@ -270,16 +354,31 @@ fn m2_upgrade_backfills_and_drains_only_the_selected_page_in_batches() -> Test {
         assert!(db.store_embeddings("model", rows).is_err());
         let batch = db.pending_chunks(Some("p"), "model")?;
         assert_eq!(batch.len(), count);
+        // Only the 23rd pending passage matches this query semantically.
+        let target = (count == 9).then(|| batch[6].content.clone());
         db.store_embeddings(
             "model",
             batch
                 .into_iter()
                 .map(|item| rag::Embedding {
                     id: item.id,
-                    vector: vec![1.0, 0.0],
+                    vector: if Some(&item.content) == target.as_ref() {
+                        vec![0.0, 1.0]
+                    } else {
+                        vec![1.0, 0.0]
+                    },
                 })
                 .collect(),
         )?;
+        let coverage = |page| db.retrieve_with_status("unmatched", page, "model", vec![0.0, 1.0]);
+        let page = coverage(Some("p"))?;
+        assert!(!page.fallback);
+        assert_eq!(
+            page.hits.into_iter().map(|h| h.content).collect::<Vec<_>>(),
+            target.into_iter().collect::<Vec<_>>()
+        );
+        assert_eq!(page.partial, count == 16);
+        assert!(coverage(None)?.partial, "Page q is still pending");
     }
     drop(db);
     let db = DbState::initialize(root.path().into())?;
@@ -333,9 +432,8 @@ fn model_switch_rebuild_and_edit_reject_late_embeddings() -> Test {
             .len(),
         1
     );
-    assert!(db
-        .retrieve("new", None, "second", vec![1.0, 0.0])?
-        .is_empty());
+    let reset = db.retrieve_with_status("new", None, "second", vec![1.0, 0.0])?;
+    assert!(reset.hits.is_empty() && reset.fallback && reset.partial);
     assert_eq!(pending("second")?.len(), 1);
     enable_semantic(&db, "first")?;
     store("first", &original.id, vec![1.0, 0.0])?;
@@ -813,5 +911,43 @@ fn extracts_pdf_text_layer() -> Test {
     doc.save_to(&mut bytes)?;
     let text = extract::extract("test.pdf", &bytes).unwrap();
     assert!(text.contains("Market research"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn chinese_questions_retrieve_short_subjects_and_late_terms_without_vectors() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    for (id, page, text) in [
+        ("budget", "p", "2026 Q1 预算上限为 50 万"),
+        ("meeting", "p", "今日会议纪要：确定发布节奏"),
+        ("diagram", "p", "流程图"),
+        ("noise", "p", "我的总结"),
+        ("elsewhere", "q", "我的预算，帮我找预算，总结会议，流程图"),
+    ] {
+        db.upsert_card(&CardRecord {
+            id: id.into(),
+            page_id: page.into(),
+            ..card("note", json!({"html":format!("<p>{text}</p>")}))
+        })?;
+    }
+    for (query, expected) in [
+        ("我的预算", "budget"),
+        ("帮我找预算", "budget"),
+        ("帮我找Q1的预算", "budget"),
+        ("图？", "diagram"),
+        ("总结会议", "meeting"),
+        (
+            "请你仔细阅读当前工作区里的所有笔记与文档材料然后告诉我流程图是怎么保存视角的",
+            "diagram",
+        ),
+    ] {
+        let hits = db.retrieve(query, Some("p"), "", vec![])?;
+        assert_eq!(hits.len(), 1, "{query}: {hits:?}");
+        assert_eq!(hits[0].card_id, expected, "{query}");
+    }
+    let long = "请根据过去三个月发给你的各项记录仔细分析各环节开支是否合理并告诉我年末是否还有足够的钱用于组织团队去其他城市参加大型行业交流活动请给出最终预算";
+    let hits = db.retrieve(long, Some("p"), "", vec![])?;
+    assert_eq!(hits[0].card_id, "budget");
     Ok(())
 }

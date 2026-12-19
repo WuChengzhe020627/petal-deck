@@ -4,6 +4,8 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 const editor = (page) => page.getByPlaceholder("Ask Lumen…");
 const snapshot = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1")));
 
+export { start, ask, answer, editor, button, snapshot };
+
 async function start(page) {
   await page.setViewportSize({ width: 1360, height: 860 });
   await button(page, "Settings").click();
@@ -72,6 +74,10 @@ export async function testLumen(page) {
   });
   await button(page, "Global").click();
   await ask(page, "Another space");
+  assert.deepEqual(await page.evaluate(() => window.requests.at(-1).messages.map((m) => m.role)), [
+    "system",
+    "user",
+  ]);
   assert.match(JSON.stringify(await page.evaluate(() => window.requests.at(-1))), /elsewhere/);
   await answer(page, { answer: 'Here is <img src="x" onerror="window.injected=true"> [1]', operations: [] });
   const source = page.getByRole("button", { name: "[1] Other / Remote / Hidden" });
@@ -244,6 +250,7 @@ export async function testLumenRecovery(page) {
     operations: [{ ...update, data: { html: "<script>1</script>" } }],
   });
   await page.getByText(/Invalid preview/).waitFor();
+  assert.equal((await snapshot(page)).chat.messages.length, 2);
   assert.equal(await button(page, "Apply to Canvas").count(), 0);
   assert.equal(await editor(page).inputValue(), "Update note");
   await ask(page, "Update note");
@@ -274,4 +281,97 @@ export async function testLumenRecovery(page) {
   await button(page, "Apply to Canvas").click();
   await page.getByText("Applied", { exact: true }).waitFor();
   assert.equal((await snapshot(page)).cards.find((c) => c.id === "note").title, "New title");
+}
+
+export async function testLumenRetry(page) {
+  await start(page);
+  const log = page.getByRole("log");
+  const query = "Find the note";
+  const expectDraftOnly = async () => {
+    assert.equal(await editor(page).inputValue(), query);
+    const { chat } = await snapshot(page);
+    assert.equal(chat?.messages?.length ?? 0, 0);
+    assert.equal(chat?.sessions?.length ?? 0, 0);
+    assert.equal(await log.getByText(query).count(), 0);
+  };
+  const request = () => page.evaluate(() => window.requests.at(-1)?.messages);
+  await page.locator("section input[type=file]").setInputFiles({
+    name: "blank.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("  \n\t"),
+  });
+  const remove = button(page, "Remove attachment blank.txt");
+  await remove.waitFor();
+  await editor(page).fill(query);
+  await editor(page).press("Enter");
+  await page.getByText(/No readable text/).waitFor();
+  assert.equal(await request(), undefined);
+  await expectDraftOnly();
+  await remove.click();
+  await page.evaluate(() => {
+    window.fail = 429;
+  });
+  await editor(page).press("Enter");
+  await page.getByText(/Request limit reached/).waitFor();
+  await expectDraftOnly();
+  await page.evaluate(() => {
+    window.fail = 0;
+  });
+  await editor(page).press("Enter");
+  await page.waitForFunction(() => !!window.sendPart);
+  const first = await request();
+  assert.deepEqual(
+    first.map((m) => m.role),
+    ["system", "user"],
+  );
+  assert.match(first.at(-1).content[0].text, /"cardId":"note"/);
+  await answer(page, { answer: "No relevant evidence.", operations: [] });
+  assert.equal(await log.locator('[aria-label="Sources"]').count(), 0);
+  await ask(page, "Read the note");
+  assert.deepEqual(
+    (await request()).map((m) => m.role),
+    ["system", "user", "assistant", "user"],
+  );
+  await answer(page, { answer: "Unverified [9]", operations: [] });
+  await log.getByText("Unverified [9]").waitFor();
+  assert.equal(await log.locator('[aria-label="Sources"]').count(), 0);
+  const { chat } = await snapshot(page);
+  assert.deepEqual(
+    chat.messages.map((m) => m.role),
+    ["user", "assistant", "user", "assistant"],
+  );
+  assert.ok(chat.messages.every((m) => !m.citations.sources.length));
+
+  // Old builds stored arbitrary source rows and left orphan questions on disk.
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const data = JSON.parse(localStorage.getItem(key));
+    const rows = data.chat.messages;
+    rows[1].citations.sources.push({
+      id: "note",
+      cardId: "note",
+      pageId: "p",
+      spaceId: "s",
+      assetId: null,
+      number: 1,
+      content: "Unused",
+      revision: 1,
+    });
+    rows.push({ ...rows[0], id: "orphan", content: "Old failed question" });
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  await start(page);
+  await button(page, "Recent").click();
+  await page.getByText(query, { exact: true }).click();
+  await log.getByText("No relevant evidence.").waitFor();
+  assert.equal(await log.locator('[aria-label="Sources"]').count(), 0);
+  await ask(page, "Ask again");
+  const retry = await request();
+  assert.deepEqual(
+    retry.map((m) => m.role),
+    ["system", "user", "assistant", "user", "assistant", "user"],
+  );
+  assert.doesNotMatch(JSON.stringify(retry), /Old failed question/);
+  await answer(page, { answer: "Done", operations: [] });
 }

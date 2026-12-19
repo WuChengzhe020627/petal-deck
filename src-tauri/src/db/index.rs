@@ -85,10 +85,14 @@ pub(crate) fn rebuild_index(conn: &Connection, data_dir: &Path) -> Result<(), St
          DELETE FROM chunks WHERE card_id IS NOT NULL;",
     )
     .map_err(|e| e.to_string())?;
+    reindex_cards(conn, None)
+}
+
+pub(super) fn reindex_cards(conn: &Connection, kind: Option<&str>) -> Result<(), String> {
     let ids = conn
-        .prepare("SELECT id FROM cards")
+        .prepare("SELECT id FROM cards WHERE ?1 IS NULL OR type=?1")
         .and_then(|mut s| {
-            s.query_map([], |row| row.get::<_, String>(0))?
+            s.query_map([kind], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|e| e.to_string())?;
@@ -271,6 +275,12 @@ fn card_text(kind: &str, data: &Value) -> String {
         }
         "directory" => {
             for item in list(data, "entries") {
+                // Early cards copied primary into label. Index it only once.
+                if item["label"] != item["primary"]
+                    && item["label"].as_str().is_some_and(|s| !s.is_empty())
+                {
+                    append(item, &["label"]);
+                }
                 append(item, &["primary", "secondary", "tag"]);
             }
         }

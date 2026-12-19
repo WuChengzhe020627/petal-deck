@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AppConfig, CardRecord, MediaItem, PageRecord, SpaceRecord } from "@/types/workspace";
 import type { SaveQueue } from "@/lib/saveQueue";
 import {
-  appendChat,
+  appendTurn,
   changeChat,
   listChats,
   loadChat,
@@ -57,6 +57,7 @@ export function useLumen(ctx: LumenContext) {
   const [busy, setBusy] = useState(false);
   const [stream, setStream] = useState<string>();
   const [index, setIndex] = useState<"indexing" | "fallback">();
+  const [preparingIndex, setPreparingIndex] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const latest = useRef(ctx);
@@ -132,8 +133,9 @@ export function useLumen(ctx: LumenContext) {
     const timer = window.setTimeout(async () => {
       try {
         await saves.flush();
-        while (!signal.aborted && (await indexBatch(config, filter, signal))) {
-          if (!signal.aborted) setIndex("indexing");
+        const started = () => setIndex("indexing");
+        while (!signal.aborted && (await indexBatch(config, filter, signal, started))) {
+          // Continue until the selected scope has no pending chunks.
         }
         if (!signal.aborted) setIndex(undefined);
       } catch {
@@ -226,12 +228,6 @@ export function useLumen(ctx: LumenContext) {
     }
   }
 
-  function remember(session: Session, message: Message) {
-    setSessions((prev) => [session, ...prev.filter((s) => s.id !== session.id)]);
-    setCurrent(session);
-    setMessages((prev) => [...prev, message]);
-  }
-
   async function send() {
     const query = redact(draft.trim(), key);
     const page = pages.find((p) => p.id === pageId);
@@ -301,10 +297,16 @@ export function useLumen(ctx: LumenContext) {
         cancelAnimationFrame(frame);
         controller.current = null;
         setStream(undefined);
-        await appendChat(updated, reply);
+        await appendTurn(updated, user, reply, !current);
+        stored = true;
       });
-      remember(updated, reply);
+      setSessions((prev) => [updated, ...prev.filter((s) => s.id !== updated.id)]);
+      setCurrent(updated);
+      setMessages([...messages, user, reply]);
     };
+    // Show the question immediately, but keep this turn out of history
+    // until both messages can be committed in a single write.
+    setMessages([...messages, user]);
     setStream("");
     setDraft("");
     try {
@@ -328,18 +330,19 @@ export function useLumen(ctx: LumenContext) {
           number: attached.length + 1,
         });
       }
-      await saves.transaction(async () => {
-        signal.throwIfAborted();
-        await appendChat(session, user);
-      });
-      stored = true;
-      remember(session, user);
       failure = "noText";
       const materials = [];
       for (const file of files) materials.push(await readMaterial(file, query, signal));
       signal.throwIfAborted();
       failure = "storage";
-      const { hits, fallback } = await retrieve(query, filter, config, baseline, pages, signal);
+      await saves.flush();
+      signal.throwIfAborted();
+      const {
+        hits,
+        fallback,
+        partial: incomplete,
+      } = await retrieve(query, filter, config, baseline, pages, signal, () => setPreparingIndex(true));
+      setPreparingIndex(false);
       const sources = [...attached];
       const verifiedFiles = await verifiedSources(attached);
       const live = latest.current;
@@ -347,7 +350,6 @@ export function useLumen(ctx: LumenContext) {
         verifiedFiles.length !== attached.length ||
         attached.some((c) => !sourceCard(c, live.cards, live.pages))
       ) {
-        setDraft(query);
         setError("fileScope");
         return;
       }
@@ -359,7 +361,16 @@ export function useLumen(ctx: LumenContext) {
       }
       signal.throwIfAborted();
       failure = "network";
-      const request = buildRequest(config, session, messages, query, sources, materials, baseline);
+      const request = buildRequest(
+        config,
+        session,
+        messages,
+        query,
+        sources,
+        materials,
+        baseline,
+        incomplete || fallback,
+      );
       const { answer, operations } = await streamAnswer(request.body, key, signal, progress);
       signal.throwIfAborted();
       failure = "invalidStage";
@@ -371,37 +382,39 @@ export function useLumen(ctx: LumenContext) {
       )
         throw new Error();
       const used = sources.filter((s) => answer.includes("[" + s.number + "]"));
-      const citations = (used.length ? used : sources.slice(0, 3)).map((s) => ({
+      const citations = used.map((s) => ({
         ...s,
         content: redact(s.content, key).slice(0, 160),
       }));
       failure = "storage";
       await persist(
         { content: answer, stage },
-        { sources: citations, fallback, empty: !sources.length && !files.length },
+        {
+          sources: citations,
+          fallback,
+          partial: incomplete,
+          empty: !incomplete && !fallback && !sources.length && !files.length,
+        },
       );
       setFiles([]);
     } catch (e) {
-      if (!mounted.current) return;
-      if (latest.current.vaultBusy) {
-        setDraft(query);
-        return;
-      }
-      if (signal.aborted) {
-        if (stored) {
-          try {
-            await persist({ content: partial }, { stopped: true });
-          } catch {
-            setError("storage");
-          }
+      if (!mounted.current || latest.current.vaultBusy) return;
+      if (signal.aborted && signal.reason === "stopped") {
+        try {
+          await persist({ content: partial }, { stopped: true });
+        } catch {
+          setError("storage");
         }
-      } else {
-        setDraft(query);
+      } else if (!signal.aborted) {
         setError(e instanceof StreamError ? e.code : failure);
       }
     } finally {
       task.abort();
-      if (!stored) setDraft(query);
+      if (!stored) {
+        setMessages(messages);
+        setDraft(query);
+      }
+      setPreparingIndex(false);
       cancelAnimationFrame(frame);
       controller.current = null;
       setStream(undefined);
@@ -453,7 +466,7 @@ export function useLumen(ctx: LumenContext) {
     send,
     busy,
     stream,
-    stop: () => controller.current?.abort(),
+    stop: () => controller.current?.abort("stopped"),
     scope,
     changeScope,
     verified,
@@ -462,7 +475,7 @@ export function useLumen(ctx: LumenContext) {
     remove: (i: number) => setFiles((prev) => prev.filter((_, n) => n !== i)),
     error: error && t(`lumen.${error}`),
     clear: () => setError(undefined),
-    index,
+    index: preparingIndex ? ("indexing" as const) : index,
     jump,
     decide,
     conflict,

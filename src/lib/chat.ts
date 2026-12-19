@@ -41,6 +41,7 @@ export interface Message {
     stopped?: boolean;
     empty?: boolean;
     fallback?: boolean;
+    partial?: boolean;
   };
   stage: Stage | null;
   createdAt: number;
@@ -87,24 +88,35 @@ export async function loadChat(session: Session) {
         citations: {
           scope: meta?.scope === "global" ? "global" : "page",
           pageId: typeof meta?.pageId === "string" ? meta.pageId : session.pageId,
-          sources: Array.isArray(meta?.sources) ? meta.sources.slice(0, 8).filter(citation) : [],
+          // Earlier builds also stored uncited retrieval candidates.
+          sources:
+            m.role === "assistant" && Array.isArray(meta?.sources)
+              ? meta.sources
+                  .slice(0, 8)
+                  .filter((s) => citation(s) && m.content.includes("[" + s.number + "]"))
+              : [],
           files: Array.isArray(meta?.files) ? meta.files.filter((f) => typeof f === "string") : [],
           stopped: meta?.stopped === true,
           empty: meta?.empty === true,
           fallback: meta?.fallback === true,
+          partial: meta?.partial === true,
         },
         stage: m.role === "assistant" && validStage(m.stage) ? m.stage : null,
       };
     });
 }
 
-export async function appendChat(session: Session, message: Message) {
-  if (isTauriRuntime()) return invoke<void>("append_chat", { session, message });
+export async function appendTurn(session: Session, user: Message, reply: Message, create: boolean) {
+  if (isTauriRuntime()) return invoke<void>("append_turn", { session, user, reply, create });
   const { snap, chat } = history();
-  if (message.role === "assistant" && !chat.sessions.some((s) => s.id === session.id)) throw new Error();
-  if (chat.messages.some((m) => m.id === message.id)) throw new Error();
-  chat.sessions = [session, ...chat.sessions.filter((s) => s.id !== session.id)];
-  chat.messages.push(message);
+  const existing = chat.sessions.find((s) => s.id === session.id);
+  if (create === Boolean(existing) || (existing && existing.createdAt !== session.createdAt))
+    throw new Error();
+  if (user.id === reply.id || chat.messages.some((m) => m.id === user.id || m.id === reply.id))
+    throw new Error();
+  const updated = existing ? { ...session, title: existing.title } : session;
+  chat.sessions = [updated, ...chat.sessions.filter((s) => s.id !== session.id)];
+  chat.messages.push(user, reply);
   writeLocalSnapshot({ ...snap, chat });
 }
 

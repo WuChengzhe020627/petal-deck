@@ -770,7 +770,6 @@ export function SettingsModal({
                         <button
                           disabled
                           type="button"
-                          lang="zh-CN"
                           className="pointer-events-none px-2 h-[22px] text-(--ink-muted)"
                         >
                           {t("settings.languageChinese")}

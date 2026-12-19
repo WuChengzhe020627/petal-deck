@@ -40,6 +40,13 @@ pub struct Hit {
     pub content: String,
 }
 
+#[derive(Serialize, Debug)]
+pub struct Retrieval {
+    pub hits: Vec<Hit>,
+    pub partial: bool,
+    pub fallback: bool,
+}
+
 // Split at word boundaries when available, with a hard limit even for long
 // unbroken text. Offsets and overlap count Unicode scalar values, not bytes.
 fn passages(mut text: &str) -> impl Iterator<Item = &str> {
@@ -335,6 +342,7 @@ impl DbState {
         Ok(valid)
     }
 
+    #[cfg(test)]
     pub fn retrieve(
         &self,
         query: &str,
@@ -342,21 +350,60 @@ impl DbState {
         model: &str,
         vector: Vec<f32>,
     ) -> Result<Vec<Hit>, String> {
+        Ok(self
+            .retrieve_with_status(query, page_id, model, vector)?
+            .hits)
+    }
+
+    pub fn retrieve_with_status(
+        &self,
+        query: &str,
+        page_id: Option<&str>,
+        model: &str,
+        vector: Vec<f32>,
+    ) -> Result<Retrieval, String> {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
         let keywords = keyword_matches(&conn, page_id, query).map_err(|e| e.to_string())?;
+        let mut partial = false;
+        let mut fallback = !vector.is_empty();
         let semantic = if valid_vector(&vector) && self.active_embedding(model)? {
             // If a provider changes dimensions under a stable model ID, keep
             // keyword results and queue fresh embeddings for the next pass.
-            if vector_format(&conn)?.is_some_and(|(stored, bytes)| {
-                stored != model || bytes != (vector.len() * 4) as i64
+            let format = vector_format(&conn)?;
+            if format.as_ref().is_some_and(|(stored, bytes)| {
+                stored != model || *bytes != (vector.len() * 4) as i64
             }) {
                 self.reset_vectors(&conn)?;
+            } else {
+                fallback = false;
+            }
+            // Check coverage under the same lock as ranking, after any reset.
+            // A pending chunk in a different space must not affect page status.
+            let scope = if page_id.is_some() {
+                "AND k.page_id=?1"
+            } else {
+                ""
+            };
+            partial = conn
+                .query_row(
+                    &format!("SELECT EXISTS(SELECT 1 {LIVE} AND k.model='' {scope})"),
+                    rusqlite::params_from_iter(page_id),
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if partial && format.is_none() {
+                fallback = true;
             }
             semantic_matches(&conn, page_id, model, &vector).map_err(|e| e.to_string())?
         } else {
             vec![]
         };
-        fuse(&conn, page_id, keywords, semantic).map_err(|e| e.to_string())
+        let hits = fuse(&conn, page_id, keywords, semantic).map_err(|e| e.to_string())?;
+        Ok(Retrieval {
+            hits,
+            partial,
+            fallback,
+        })
     }
 }
 
@@ -366,37 +413,61 @@ fn valid_vector(values: &[f32]) -> bool {
         && values.iter().any(|x| *x != 0.0)
 }
 
-// Use FTS5's literal trigram phrases. A small stop list prevents common
-// question words from drowning out the actual subject in natural-language queries.
-fn terms(query: &str) -> Vec<String> {
-    const STOP_WORDS: &[&str] = &[
-        "a", "an", "and", "are", "at", "can", "do", "does", "for", "from", "how", "in", "is", "it",
-        "me", "my", "of", "on", "or", "please", "the", "this", "to", "was", "what", "when",
-        "where", "which", "who", "why", "with", "you",
-    ];
-    let mut terms = Vec::new();
-    let folded = query.chars().take(2048).collect::<String>().to_lowercase();
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
+        | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
+}
+
+// Keep both ends of a long question. Short terms require a substring scan,
+// so budget them independently from indexed FTS5 phrases. See lumenTerms.ts.
+fn sample(terms: Vec<String>, limit: usize) -> Vec<String> {
+    if terms.len() <= limit {
+        return terms;
+    }
+    (0..limit)
+        .map(|i| terms[i * (terms.len() - 1) / (limit - 1)].clone())
+        .collect()
+}
+
+fn terms(query: &str) -> (Vec<String>, Vec<String>) {
+    static STOP_WORDS: std::sync::LazyLock<HashSet<&str>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/lib/lumenStopWords.json"))
+            .expect("invalid Lumen stop words")
+    });
+    let folded = query
+        .trim()
+        .chars()
+        .take(2048)
+        .collect::<String>()
+        .to_lowercase();
+    let (mut long, mut short) = (Vec::new(), Vec::new());
+    let mut seen = HashSet::new();
+    let mut add = |chars: &[char]| {
+        let term: String = chars.iter().collect();
+        // A script boundary can leave a lone particle, e.g. the 的 in AI的API.
+        if (term != folded && STOP_WORDS.contains(term.as_str())) || !seen.insert(term.clone()) {
+            return;
+        }
+        if chars.len() < 3 {
+            short.push(term);
+        } else {
+            long.push(term);
+        }
+    };
     for word in folded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
     {
-        if word != folded && STOP_WORDS.contains(&word) {
-            continue;
-        }
-        let chars: Vec<char> = word.chars().take(64).collect();
-        if chars.len() > 3 && chars.iter().any(|c| matches!(*c, '\u{3040}'..='\u{9fff}')) {
-            terms.extend(chars.windows(3).map(|w| w.iter().collect::<String>()));
-        } else {
-            terms.push(chars.into_iter().collect());
-        }
-        if terms.len() >= 24 {
-            break;
+        let chars: Vec<char> = word.chars().collect();
+        for run in chars.chunk_by(|a, b| is_cjk(*a) == is_cjk(*b)) {
+            if is_cjk(run[0]) && run.len() >= 3 {
+                run.windows(3).chain(run.windows(2)).for_each(&mut add);
+            } else {
+                add(&run[..run.len().min(64)]);
+            }
         }
     }
-    terms.truncate(24);
-    terms.sort();
-    terms.dedup();
-    terms
+    (sample(long, 40), sample(short, 12))
 }
 
 fn keyword_matches(
@@ -404,10 +475,8 @@ fn keyword_matches(
     page: Option<&str>,
     query: &str,
 ) -> rusqlite::Result<Vec<i64>> {
-    let terms = terms(query);
+    let (long, short) = terms(query);
     let mut cards = Vec::new();
-    let (long, short): (Vec<_>, Vec<_>) =
-        terms.iter().partition(|term| term.chars().nth(2).is_some());
     if !long.is_empty() {
         let phrase = long
             .iter()
@@ -425,8 +494,10 @@ fn keyword_matches(
             })?
             .collect::<rusqlite::Result<_>>()?;
     }
-    // Trigrams cannot express short terms (e.g. "AI" or "知识").
-    if !short.is_empty() {
+    // Trigrams cannot express short terms (e.g. "AI" or "知识"). Avoid an
+    // extra full-text scan for CJK pairs if FTS5 already filled the results.
+    let cjk_only = short.iter().all(|s| s.chars().all(is_cjk));
+    if !short.is_empty() && (cards.len() < RESULTS || !cjk_only) {
         let mut stmt = conn.prepare_cached(
             "SELECT card_id FROM fts_index WHERE (?2 IS NULL OR page_id=?2) AND EXISTS(
                 SELECT 1 FROM json_each(?1) WHERE instr(title,value) OR instr(plain_text,value)
@@ -450,8 +521,9 @@ fn keyword_matches(
         let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
             let text = row.get_ref(1)?.as_str()?.to_lowercase();
-            let count = terms
+            let count = long
                 .iter()
+                .chain(&short)
                 .filter(|term| text.contains(term.as_str()))
                 .count();
             if count > 0 {

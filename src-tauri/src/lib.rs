@@ -225,7 +225,7 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 // Emitting a Tauri event succeeds even when the page has no listeners.
-// Only delegate close/quit after the current document has installed both.
+// Only delegate after loading the workspace and installing both listeners.
 #[derive(Default)]
 struct ExitGate(AtomicBool);
 
@@ -283,6 +283,9 @@ pub fn run() {
             app.listen("petal:frontend-ready", move |_| {
                 handle.state::<ExitGate>().ready();
             });
+            // A quit request can come from the tray while the window is hidden.
+            let handle = app.handle().clone();
+            app.listen("petal:exit-blocked", move |_| reveal_main_window(&handle));
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -384,7 +387,7 @@ pub fn run() {
             search_cards,
             lumen::chat_sessions,
             lumen::chat_messages,
-            lumen::append_chat,
+            lumen::append_turn,
             lumen::rename_chat,
             lumen::delete_chat,
             lumen::resolve_stage,

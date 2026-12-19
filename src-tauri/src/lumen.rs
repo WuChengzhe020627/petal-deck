@@ -23,12 +23,14 @@ pub async fn chat_messages(
 }
 
 #[tauri::command]
-pub async fn append_chat(
+pub async fn append_turn(
     app: AppHandle,
     session: chat::Session,
-    message: chat::Message,
+    user: chat::Message,
+    reply: chat::Message,
+    create: bool,
 ) -> Result<(), String> {
-    run_db(app, move |db| db.append_chat(session, message)).await
+    run_db(app, move |db| db.append_turn(session, user, reply, create)).await
 }
 
 #[tauri::command]
@@ -89,9 +91,9 @@ pub async fn retrieve(
     page_id: Option<String>,
     model: String,
     vector: Vec<f32>,
-) -> Result<Vec<rag::Hit>, String> {
+) -> Result<rag::Retrieval, String> {
     run_db(app, move |db| {
-        db.retrieve(&query, page_id.as_deref(), &model, vector)
+        db.retrieve_with_status(&query, page_id.as_deref(), &model, vector)
     })
     .await
 }
