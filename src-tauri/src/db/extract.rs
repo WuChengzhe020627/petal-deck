@@ -73,8 +73,7 @@ pub(super) fn from_file(name: &str, path: &Path, size: u64) -> Option<String> {
     format.extract(&bytes)
 }
 
-#[cfg(test)]
-pub(super) fn extract(name: &str, bytes: &[u8]) -> Option<String> {
+pub(crate) fn extract(name: &str, bytes: &[u8]) -> Option<String> {
     Format::for_name(name)?.extract(bytes)
 }
 

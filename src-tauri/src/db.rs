@@ -1,8 +1,10 @@
-mod extract;
+pub(crate) mod chat;
+pub(crate) mod extract;
 mod index;
 mod media;
 #[cfg(test)]
 mod persistence_tests;
+pub(crate) mod rag;
 
 pub(crate) use index::rebuild_index;
 use rusqlite::{params, Connection};
@@ -11,7 +13,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Mutex,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +66,8 @@ pub struct CardRecord {
 #[serde(rename_all = "camelCase")]
 pub struct CardLayoutPatch {
     pub id: String,
+    #[serde(default = "now_ms")]
+    pub updated_at: i64,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -104,6 +111,8 @@ pub struct AppConfig {
     pub active_chat_model_id: String,
     #[serde(default = "default_embedding_model")]
     pub embedding_model: String,
+    #[serde(default)]
+    pub semantic_search: bool,
     #[serde(default)]
     pub embedding_model_names: BTreeMap<String, String>,
     #[serde(default = "default_locale")]
@@ -200,6 +209,7 @@ impl Default for AppConfig {
             chat_models: default_chat_models(),
             active_chat_model_id: default_active_chat_model_id(),
             embedding_model: default_embedding_model(),
+            semantic_search: false,
             embedding_model_names: BTreeMap::new(),
             locale: default_locale(),
             sidebar_width: default_sidebar_width(),
@@ -238,6 +248,9 @@ pub struct DbState {
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
     pub config_path: PathBuf,
+    ready: AtomicBool,
+    // Invalidate outstanding network batches without changing citation IDs.
+    embedding_generation: AtomicU64,
 }
 
 fn now_ms() -> i64 {
@@ -250,6 +263,7 @@ fn now_ms() -> i64 {
 // SQLite v3 uses a 20 px row pitch instead of 60 px. Only the outer card
 // rectangles use grid units. Embedded flowchart coordinates stay in pixels.
 pub(crate) const FINE_GRID_VERSION: i64 = 3;
+const CHUNK_INDEX_VERSION: i64 = 4;
 
 pub(crate) fn upgrade_grid(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute("UPDATE cards SET y = y * 3, h = h * 3", [])?;
@@ -257,16 +271,52 @@ pub(crate) fn upgrade_grid(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<(
 }
 
 impl DbState {
+    #[cfg(test)]
     pub fn initialize(data_dir: PathBuf) -> Result<Self, String> {
+        let db = Self::open(data_dir)?;
+        db.ensure_ready()?;
+        Ok(db)
+    }
+
+    pub fn open(data_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&data_dir)
             .map_err(|e| format!("Failed to create app data directory: {e}"))?;
         let db_path = data_dir.join("petal.db");
-        let mut conn = Connection::open(&db_path)
+        let conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
         crate::vault::recover(&conn, &data_dir)?;
         let files_dir = data_dir.join("files");
         fs::create_dir_all(&files_dir)
             .map_err(|e| format!("Failed to create files directory: {e}"))?;
+        let config_path = data_dir.join("config.json");
+        if !config_path.exists() {
+            let default_cfg = AppConfig::default();
+            let serialized = serde_json::to_string_pretty(&default_cfg)
+                .map_err(|e| format!("Failed to serialize default config: {e}"))?;
+            fs::write(&config_path, serialized)
+                .map_err(|e| format!("Failed to write initial config.json: {e}"))?;
+        }
+
+        Ok(Self {
+            conn: Mutex::new(conn),
+            data_dir,
+            files_dir,
+            config_path,
+            ready: AtomicBool::new(false),
+            embedding_generation: AtomicU64::new(0),
+        })
+    }
+
+    // Called by run_db on the blocking pool. Concurrent cold-start commands
+    // wait for the same commit. A failed migration can be retried on reload.
+    pub fn ensure_ready(&self) -> Result<(), String> {
+        if self.ready.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        if self.ready.load(Ordering::Acquire) {
+            return Ok(());
+        }
         Self::configure_and_migrate(&conn)?;
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -283,33 +333,21 @@ impl DbState {
                  );",
             )
             .map_err(|e| e.to_string())?;
-            media::recover_m1_assets(&tx, &data_dir).map_err(|e| e.to_string())?;
-            rebuild_index(&tx, &data_dir)?;
+            media::recover_m1_assets(&tx, &self.data_dir).map_err(|e| e.to_string())?;
         }
         if version < FINE_GRID_VERSION {
             upgrade_grid(&tx).map_err(|e| e.to_string())?;
+        }
+        if version < CHUNK_INDEX_VERSION {
+            rebuild_index(&tx, &self.data_dir)?;
             // Only a local schema migration advances this marker. Importing
             // older rows must never downgrade a newer installed schema.
-            tx.pragma_update(None, "user_version", FINE_GRID_VERSION)
+            tx.pragma_update(None, "user_version", CHUNK_INDEX_VERSION)
                 .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
-
-        let config_path = data_dir.join("config.json");
-        if !config_path.exists() {
-            let default_cfg = AppConfig::default();
-            let serialized = serde_json::to_string_pretty(&default_cfg)
-                .map_err(|e| format!("Failed to serialize default config: {e}"))?;
-            fs::write(&config_path, serialized)
-                .map_err(|e| format!("Failed to write initial config.json: {e}"))?;
-        }
-
-        Ok(Self {
-            conn: Mutex::new(conn),
-            data_dir,
-            files_dir,
-            config_path,
-        })
+        self.ready.store(true, Ordering::Release);
+        Ok(())
     }
 
     pub fn configure_and_migrate(conn: &Connection) -> Result<(), String> {
@@ -395,6 +433,7 @@ impl DbState {
             CREATE INDEX IF NOT EXISTS chunks_by_space ON chunks(space_id);
             CREATE INDEX IF NOT EXISTS chunks_by_page ON chunks(page_id);
             CREATE INDEX IF NOT EXISTS chunks_by_card ON chunks(card_id);
+            CREATE INDEX IF NOT EXISTS chunks_by_model ON chunks(model, page_id);
 
             CREATE TABLE IF NOT EXISTS chat_sessions (
                 id TEXT PRIMARY KEY,
@@ -433,6 +472,15 @@ impl DbState {
     }
 
     pub fn save_config(&self, config: &AppConfig) -> Result<AppConfig, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let current = self.load_config()?;
+        if current.embedding_model != config.embedding_model
+            || current.semantic_search != config.semantic_search
+        {
+            // Clear first. If writing the file fails the index can still be
+            // regenerated with the old settings, never read under a new model.
+            self.reset_vectors(&conn)?;
+        }
         let serialized = serde_json::to_string_pretty(config)
             .map_err(|e| format!("Failed to serialize config: {e}"))?;
         let tmp_path = self.config_path.with_extension("json.tmp");
@@ -444,6 +492,7 @@ impl DbState {
     }
 
     pub fn load_workspace(&self) -> Result<WorkspaceSnapshot, String> {
+        self.ensure_ready()?;
         let conn = self
             .conn
             .lock()
@@ -744,11 +793,17 @@ impl DbState {
             .lock()
             .map_err(|_| "Database lock poisoned".to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let ts = now_ms();
         for patch in patches {
             tx.execute(
                 "UPDATE cards SET x = ?1, y = ?2, w = ?3, h = ?4, updated_at = ?5 WHERE id = ?6",
-                params![patch.x, patch.y, patch.w, patch.h, ts, patch.id],
+                params![
+                    patch.x,
+                    patch.y,
+                    patch.w,
+                    patch.h,
+                    patch.updated_at,
+                    patch.id
+                ],
             )
             .map_err(|e| e.to_string())?;
         }

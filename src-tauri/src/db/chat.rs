@@ -1,0 +1,770 @@
+//! Local conversations. A saved preview and its canvas writes are one decision.
+use super::{media, now_ms, CardRecord, DbState};
+use crate::vault::valid_card;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    pub title: String,
+    pub scope: String,
+    pub space_id: String,
+    pub page_id: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: String,
+    pub session_id: String,
+    pub role: String,
+    pub content: String,
+    pub citations: Value,
+    pub stage: Option<Value>,
+    pub created_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Proposal {
+    space_id: String,
+    page_id: String,
+    changes: Vec<Change>,
+}
+
+#[derive(Deserialize)]
+struct Change {
+    before: Option<CardRecord>,
+    after: CardRecord,
+}
+
+// Never interpolate model/provider content into an IPC error. In particular,
+// errors parsing an imported preview can contain arbitrary strings.
+type StorageResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+impl DbState {
+    fn chat_db<T>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> StorageResult<T>,
+    ) -> Result<T, String> {
+        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        work(&mut conn).map_err(|_| "Conversation storage failed".into())
+    }
+
+    pub fn chat_sessions(&self) -> Result<Vec<Session>, String> {
+        self.chat_db(|db| {
+            let mut stmt = db.prepare(
+                "SELECT id, title, scope, space_id, COALESCE(page_id,''), created_at, updated_at
+                 FROM chat_sessions ORDER BY updated_at DESC, rowid DESC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(Session {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    scope: r.get(2)?,
+                    space_id: r.get(3)?,
+                    page_id: r.get(4)?,
+                    created_at: r.get(5)?,
+                    updated_at: r.get(6)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn chat_messages(&self, session_id: &str) -> Result<Vec<Message>, String> {
+        self.chat_db(|db| {
+            let mut stmt = db.prepare(
+                "SELECT id, role, content, citations_json, staging_payload_json, created_at
+                 FROM chat_messages WHERE session_id=?1 AND role IN ('user','assistant')
+                 ORDER BY created_at, rowid",
+            )?;
+            let rows = stmt.query_map([session_id], |r| {
+                let role: String = r.get(1)?;
+                let stage = r
+                    .get::<_, Option<String>>(4)?
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .filter(|v| role == "assistant" && proposal(v).is_some());
+                Ok(Message {
+                    id: r.get(0)?,
+                    session_id: session_id.into(),
+                    role,
+                    content: r.get(2)?,
+                    citations: serde_json::from_str(r.get_ref(3)?.as_str()?)
+                        .unwrap_or_else(|_| Value::Array(Vec::new())),
+                    stage,
+                    created_at: r.get(5)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn append_chat(&self, session: Session, message: Message) -> Result<(), String> {
+        self.chat_db(|db| {
+            let tx = db.transaction()?;
+            let config = self.load_config()?;
+            let key = config.openrouter_api_key.trim();
+            if session.id.is_empty() || message.id.is_empty() || message.session_id != session.id
+                || !matches!(session.scope.as_str(), "page" | "global")
+                || !matches!(message.role.as_str(), "user" | "assistant")
+                || (!key.is_empty() && (session.title.contains(key)
+                    || message.content.contains(key)
+                    || contains_key(&message.citations, key)
+                    || message.stage.as_ref().is_some_and(|v| contains_key(v, key))))
+            {
+                return Err("Invalid message".into());
+            }
+            if let Some(stage) = &message.stage {
+                let plan = proposal(stage).ok_or("Invalid proposal")?;
+                if message.role != "assistant" || stage["status"] != "pending"
+                    || plan.page_id != session.page_id || plan.space_id != session.space_id
+                {
+                    return Err("Invalid proposal target".into());
+                }
+            }
+            // Only a user turn may start a conversation. A late answer cannot
+            // recreate a permanently deleted session or undo a manual rename.
+            if message.role == "user" {
+                tx.execute(
+                    "INSERT INTO chat_sessions(id, title, scope, space_id, page_id, created_at, updated_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7)
+                     ON CONFLICT(id) DO UPDATE SET scope=excluded.scope, space_id=excluded.space_id,
+                       page_id=excluded.page_id, updated_at=MAX(updated_at,excluded.updated_at)",
+                    params![session.id, session.title, session.scope, session.space_id, session.page_id,
+                            session.created_at, session.updated_at],
+                )?;
+            } else if tx.execute(
+                "UPDATE chat_sessions SET updated_at=MAX(updated_at,?1)
+                 WHERE id=?2 AND page_id=?3 AND space_id=?4 AND scope=?5",
+                params![session.updated_at,session.id,session.page_id,session.space_id,session.scope],
+            )? != 1 {
+                return Err("Conversation changed".into());
+            }
+            // Append only. Even a replay with the original message ID cannot
+            // turn a previously applied or discarded proposal back to pending.
+            tx.execute(
+                "INSERT INTO chat_messages(id,session_id,role,content,citations_json,staging_payload_json,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![message.id,message.session_id,message.role,message.content,
+                        message.citations.to_string(),message.stage.map(|v|v.to_string()),message.created_at],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub fn rename_chat(&self, session_id: &str, title: &str) -> Result<(), String> {
+        self.chat_db(|db| {
+            let config = self.load_config()?;
+            let key = config.openrouter_api_key.trim();
+            if title.trim().is_empty() || (!key.is_empty() && title.contains(key)) {
+                return Err("Invalid title".into());
+            }
+            if db.execute(
+                "UPDATE chat_sessions SET title=?1,updated_at=?2 WHERE id=?3",
+                params![title.trim(), now_ms(), session_id],
+            )? != 1
+            {
+                return Err("Conversation missing".into());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_chat(&self, session_id: &str) -> Result<(), String> {
+        self.chat_db(|db| {
+            // Older installations may lack the cascading foreign key.
+            let tx = db.transaction()?;
+            tx.execute(
+                "DELETE FROM chat_messages WHERE session_id=?1",
+                [session_id],
+            )?;
+            tx.execute("DELETE FROM chat_sessions WHERE id=?1", [session_id])?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub fn resolve_stage(
+        &self,
+        message_id: &str,
+        mut expected: Value,
+        apply: bool,
+    ) -> Result<String, String> {
+        self.chat_db(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let raw: Option<String> = tx
+                .query_row(
+                    "SELECT staging_payload_json FROM chat_messages
+                 WHERE id=?1 AND role='assistant' AND staging_payload_json IS NOT NULL",
+                    [message_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(mut stored) = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+                return Ok("conflict".into());
+            };
+            if expected["status"] != "pending" && expected["status"] != stored["status"] {
+                return Ok("conflict".into());
+            }
+            if !expected.is_object() {
+                return Ok("conflict".into());
+            }
+            // Compare the entire preview, not just the ID. Restores may reuse
+            // IDs. On a retry the only difference allowed is the decision.
+            expected["status"] = stored["status"].clone();
+            if !same_json(&expected, &stored) {
+                return Ok("conflict".into());
+            }
+            match stored["status"].as_str() {
+                Some(status @ ("applied" | "discarded")) => return Ok(status.into()),
+                Some("pending") => {}
+                _ => return Ok("conflict".into()),
+            }
+            if apply {
+                let Some(plan) = proposal(&stored) else {
+                    return Ok("conflict".into());
+                };
+                if !apply_changes(&tx, plan)? {
+                    // Drop rolls back all earlier cards, FTS rows and chunks.
+                    return Ok("conflict".into());
+                }
+            }
+            let status = if apply { "applied" } else { "discarded" };
+            stored["status"] = Value::String(status.into());
+            tx.execute(
+                "UPDATE chat_messages SET staging_payload_json=?1 WHERE id=?2",
+                params![stored.to_string(), message_id],
+            )?;
+            tx.commit()?;
+            Ok(status.into())
+        })
+    }
+}
+
+fn contains_key(value: &Value, key: &str) -> bool {
+    match value {
+        Value::String(text) => text.contains(key),
+        Value::Array(list) => list.iter().any(|v| contains_key(v, key)),
+        Value::Object(map) => map
+            .iter()
+            .any(|(name, v)| name.contains(key) || contains_key(v, key)),
+        _ => false,
+    }
+}
+
+fn proposal(value: &Value) -> Option<Proposal> {
+    if !matches!(
+        value["status"].as_str(),
+        Some("pending" | "applied" | "discarded")
+    ) || !(1..=24).contains(&value["changes"].as_array()?.len())
+    {
+        return None;
+    }
+    let plan: Proposal = serde_json::from_value(value.clone()).ok()?;
+    let mut ids = HashSet::new();
+    for change in &plan.changes {
+        let c = &change.after;
+        let (min_w, min_h) = if c.card_type == "flowchart" {
+            (5, 15)
+        } else {
+            (3, 12)
+        };
+        if c.id.is_empty()
+            || !ids.insert(&c.id)
+            || c.page_id != plan.page_id
+            || !(min_w..=12).contains(&c.w)
+            || !(0..=12 - c.w).contains(&c.x)
+            || !(min_h..=1000).contains(&c.h)
+            || !(0..=1_000_000).contains(&c.y)
+            || !valid_card(&c.card_type, &c.data)
+        {
+            return None;
+        }
+        if let Some(old) = &change.before {
+            if old.id != c.id
+                || old.page_id != c.page_id
+                || old.created_at != c.created_at
+                || old.card_type != c.card_type
+                || old.tint != c.tint
+                || old.show_title != c.show_title
+                || !valid_card(&old.card_type, &old.data)
+            {
+                return None;
+            }
+        }
+        let prior = change.before.as_ref().map(|old| &old.data);
+        if !keeps_structure(&c.card_type, prior.unwrap_or(&Value::Null), &c.data) {
+            return None;
+        }
+        match c.card_type.as_str() {
+            "note" => {
+                let old = prior.and_then(|d| d["html"].as_str()).unwrap_or("");
+                let added = c.data["html"].as_str()?.strip_prefix(old)?;
+                if !plain_paragraphs(added) {
+                    return None;
+                }
+            }
+            "media" => {
+                // Only the separate upload path can introduce vault references.
+                if !prior.map_or_else(
+                    || c.data["items"].as_array().is_some_and(Vec::is_empty),
+                    |data| data == &c.data,
+                ) {
+                    return None;
+                }
+                let mut data = c.data.clone();
+                if media::strip_paths(&mut data) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(plan)
+}
+
+// Patches can add records and change fields, but must preserve the identity
+// of every existing row, column, event, entry, node and edge.
+// Unknown fields, including nested extension data, must be left alone.
+fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
+    if before == after {
+        return true;
+    }
+    let allowed: &[&str] = match kind {
+        "note" => &["html"],
+        "metric" => &["value", "label", "caption", "citation"],
+        "bookmark" => &["title", "url", "note"],
+        "media" => &["items"],
+        "table" => &["columns", "rows"],
+        "timeline" => &["events"],
+        "flowchart" => &["nodes", "edges"],
+        "directory" | "accordion" => &["entries"],
+        "columns" => &["id", "label", "kind"],
+        "rows" => &["id", "cells"],
+        "events" => &["id", "date", "title", "detail"],
+        "nodes" => &["id", "x", "y", "label", "tint"],
+        "edges" => &["id", "source", "target", "label", "bidirectional", "dashed"],
+        "contact" => &["id", "label", "primary", "secondary", "tag"],
+        "entry" => &["id", "category", "title", "detail", "source"],
+        _ => return false,
+    };
+    let Some(fields) = after.as_object() else {
+        return false;
+    };
+    if before
+        .as_object()
+        .is_some_and(|old| old.keys().any(|k| !fields.contains_key(k)))
+    {
+        return false;
+    }
+    fields.iter().all(|(key, value)| {
+        let old = before.get(key);
+        if old == Some(value) {
+            return true;
+        }
+        if !allowed.contains(&key.as_str()) {
+            return false;
+        }
+        if key == "cells" {
+            return old
+                .and_then(Value::as_object)
+                .is_none_or(|cells| cells.keys().all(|k| value.get(k).is_some()));
+        }
+        let Some(items) = value.as_array() else {
+            return true;
+        };
+        let previous = old
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let row_kind = match kind {
+            "directory" => "contact",
+            "accordion" => "entry",
+            _ => key,
+        };
+        items.len() >= previous.len()
+            && items.iter().enumerate().all(|(i, item)| {
+                let prior = previous.get(i);
+                prior.is_none_or(|p| p["id"] == item["id"])
+                    && keeps_structure(row_kind, prior.unwrap_or(&Value::Null), item)
+            })
+    })
+}
+
+// Append escaped text only. The existing TipTap document remains byte-for-byte
+// intact, even for an imported proposal.
+fn plain_paragraphs(mut html: &str) -> bool {
+    while !html.is_empty() {
+        let Some((body, rest)) = html.strip_prefix("<p>").and_then(|s| s.split_once("</p>")) else {
+            return false;
+        };
+        if body.contains('<') {
+            return false;
+        }
+        html = rest;
+    }
+    true
+}
+
+// A JS round trip normalizes 1.0 to 1. Never round a large integer just to
+// make a baseline match: it may belong to an extension field.
+fn same_json(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|other| same_json(v, other)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(l, r)| same_json(l, r))
+        }
+        (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => x
+            .as_f64()
+            .is_some_and(|n| n.abs() <= 9_007_199_254_740_991.0 && Some(n) == y.as_f64()),
+        _ => a == b,
+    }
+}
+
+fn matches_baseline(db: &Connection, old: &CardRecord, raw: &Value) -> StorageResult<bool> {
+    if old.card_type != "media" {
+        return Ok(same_json(raw, &old.data));
+    }
+    let mut display = raw.clone();
+    media::strip_paths(&mut display);
+    let Some(items) = display.get_mut("items").and_then(Value::as_array_mut) else {
+        return Ok(false);
+    };
+    let mut lookup = db.prepare_cached("SELECT rel_path, size_bytes FROM assets WHERE id=?1")?;
+    for item in items {
+        let Some(id) = item["assetId"].as_str() else {
+            continue;
+        };
+        if let Some((rel, size)) = lookup
+            .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))
+            .optional()?
+        {
+            media::resolve_metadata(item, &rel, size);
+        }
+    }
+    Ok(same_json(&display, &old.data))
+}
+
+fn apply_changes(db: &Connection, mut plan: Proposal) -> StorageResult<bool> {
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pages WHERE id=?1 AND space_id=?2)",
+        params![plan.page_id, plan.space_id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(false);
+    }
+    for change in &mut plan.changes {
+        let c = &mut change.after;
+        if let Some(old) = &change.before {
+            let data: Option<String> = db.query_row(
+                "SELECT data_json FROM cards WHERE id=?1 AND page_id=?2 AND type=?3 AND title=?4
+                 AND show_title=?5 AND x=?6 AND y=?7 AND w=?8 AND h=?9 AND tint=?10
+                 AND created_at=?11 AND updated_at=?12",
+                params![old.id, old.page_id, old.card_type, old.title, old.show_title, old.x, old.y,
+                    old.w, old.h, old.tint, old.created_at, old.updated_at], |r| r.get(0),
+            ).optional()?;
+            let Some(raw) = data.and_then(|s| serde_json::from_str(&s).ok()) else {
+                return Ok(false);
+            };
+            if !matches_baseline(db, old, &raw)? {
+                return Ok(false);
+            }
+            if old.data == c.data {
+                if old.title == c.title {
+                    // A geometry-only update cannot change any index text.
+                    db.execute(
+                        "UPDATE cards SET x=?1,y=?2,w=?3,h=?4,updated_at=?5 WHERE id=?6",
+                        params![c.x, c.y, c.w, c.h, c.updated_at, c.id],
+                    )?;
+                    continue;
+                }
+                c.data = raw;
+            }
+        } else if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cards WHERE id=?1)",
+            [&c.id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(false);
+        }
+        DbState::write_card(db, c)?;
+    }
+    // Check final positions only, so a batch can swap two cards. Even a new
+    // obstacle inserted between preview and commit aborts the whole decision.
+    for change in &plan.changes {
+        let c = &change.after;
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cards WHERE page_id=?1 AND id<>?2
+             AND x<?3 AND x+w>?4 AND y<?5 AND y+h>?6)",
+            params![c.page_id, c.id, c.x + c.w, c.x, c.y + c.h, c.y],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn session() -> Session {
+        Session {
+            id: "thread".into(),
+            title: "Question".into(),
+            scope: "page".into(),
+            space_id: "s".into(),
+            page_id: "p".into(),
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    fn message(id: &str, stage: Option<Value>) -> Message {
+        Message {
+            id: id.into(),
+            session_id: "thread".into(),
+            role: "assistant".into(),
+            content: "Answer [1]".into(),
+            citations: json!({"sources":[{"number":1}]}),
+            stage,
+            created_at: 2,
+        }
+    }
+
+    fn fixture(path: &std::path::Path) -> StorageResult<DbState> {
+        let db = DbState::initialize(path.into())?;
+        db.conn.lock().unwrap().execute_batch(
+            "INSERT INTO spaces(id,name,created_at,updated_at) VALUES ('s','Research',1,1);
+             INSERT INTO pages(id,space_id,title,created_at,updated_at) VALUES ('p','s','Samples',1,1);"
+        )?;
+        db.append_chat(
+            session(),
+            Message {
+                role: "user".into(),
+                content: "Question".into(),
+                citations: json!([]),
+                ..message("user", None)
+            },
+        )?;
+        Ok(db)
+    }
+
+    fn note(id: &str, x: i64) -> Value {
+        json!({
+            "id":id, "pageId":"p", "type":"note", "title":"Draft", "showTitle":true,
+            "x":x, "y":0, "w":6, "h":12, "tint":"white",
+            "data":{"html":"<p>Source</p>"}, "createdAt":1, "updatedAt":1
+        })
+    }
+
+    fn stage(changes: Value) -> Value {
+        json!({"status":"pending", "spaceId":"s", "pageId":"p", "changes":changes})
+    }
+
+    #[test]
+    fn history_survives_restart_and_deletion_is_permanent() -> StorageResult<()> {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        db.save_config(&super::super::AppConfig {
+            openrouter_api_key: "local-key-only".into(),
+            ..Default::default()
+        })?;
+        let mut bad = message("leak", None);
+        bad.citations = json!({"sources":[{"content":"echo local-key-only"}]});
+        assert!(db.append_chat(session(), bad).is_err());
+        assert!(db.rename_chat("thread", "local-key-only").is_err());
+        db.rename_chat("thread", "Updated")?;
+        db.append_chat(session(), message("a", None))?;
+        assert!(db.append_chat(session(), message("a", None)).is_err());
+        drop(db);
+        let db = DbState::initialize(root.path().into())?;
+        assert_eq!(db.chat_sessions()?[0].title, "Updated");
+        let history = db.chat_messages("thread")?;
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].role, "user");
+        assert_eq!(history[1].citations["sources"][0]["number"], 1);
+        db.delete_chat("thread")?;
+        assert!(db.append_chat(session(), message("late", None)).is_err());
+        assert!(db.chat_sessions()?.is_empty() && db.chat_messages("thread")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn apply_checks_exact_preview_swaps_and_replays_once() -> StorageResult<()> {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        let mut old = note("a", 0);
+        old["data"] = json!({"html":"<p><em>Original</em></p>","extension":{"extra":1}});
+        db.upsert_card(&serde_json::from_value(old.clone())?)?;
+        let mut next = old.clone();
+        next["x"] = json!(6);
+        next["data"]["html"] = json!("<p><em>Original</em></p><p>Indexed</p>");
+        let plan = stage(json!([
+            {"before":null,"after":note("b",0)},
+            {"before":old,"after":next}
+        ]));
+        db.append_chat(session(), message("a", Some(plan.clone())))?;
+        assert_eq!(db.load_workspace()?.cards.len(), 1);
+        let mut forged = plan.clone();
+        forged["changes"][1]["after"]["title"] = json!("Unexpected");
+        assert_eq!(db.resolve_stage("a", forged, true)?, "conflict");
+        // Fail only the last step, after card and index writes already ran.
+        db.conn.lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_decision BEFORE UPDATE ON chat_messages
+             BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+        )?;
+        assert!(db.resolve_stage("a", plan.clone(), true).is_err());
+        assert_eq!(db.load_workspace()?.cards.len(), 1);
+        assert!(db.search_cards("Indexed")?.is_empty());
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_decision")?;
+        drop(db);
+        let db = DbState::initialize(root.path().into())?;
+        for apply in [true, true, false] {
+            assert_eq!(db.resolve_stage("a", plan.clone(), apply)?, "applied");
+        }
+        let cards = db.load_workspace()?.cards;
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[1].data, next["data"]);
+        assert_eq!(db.search_cards("Indexed")?, ["a"]);
+        let row = db.chat_messages("thread")?.pop().unwrap();
+        assert_eq!(row.stage.unwrap()["status"], "applied");
+        Ok(())
+    }
+
+    #[test]
+    fn a_stale_or_deleted_target_and_new_obstacles_block_the_whole_batch() -> StorageResult<()> {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        let old = note("a", 6);
+        let mut next = old.clone();
+        next["title"] = json!("Revision");
+        let plan = stage(json!([
+            {"before":null,"after":note("b",0)},
+            {"before":old,"after":next}
+        ]));
+        db.append_chat(session(), message("a", Some(plan.clone())))?;
+        let apply = || db.resolve_stage("a", plan.clone(), true);
+        let mut changed = old.clone();
+        changed["data"]["html"] = json!("<p>Concurrent edit</p>");
+        db.upsert_card(&serde_json::from_value(changed)?)?;
+        assert_eq!(apply()?, "conflict");
+        assert_eq!(db.search_cards("Concurrent")?, ["a"]);
+        let mut touched = old.clone();
+        touched["updatedAt"] = json!(2);
+        db.upsert_card(&serde_json::from_value(touched)?)?;
+        assert_eq!(apply()?, "conflict");
+        db.delete_card("a")?;
+        assert_eq!(apply()?, "conflict");
+        assert!(db.load_workspace()?.cards.is_empty());
+        db.upsert_card(&serde_json::from_value(old)?)?;
+        db.upsert_card(&serde_json::from_value(note("obstacle", 0))?)?;
+        assert_eq!(apply()?, "conflict");
+        assert!(db.search_cards("Revision")?.is_empty());
+        db.delete_card("obstacle")?;
+        assert_eq!(db.resolve_stage("a", plan.clone(), false)?, "discarded");
+        assert_eq!(apply()?, "discarded");
+        assert_eq!(db.load_workspace()?.cards.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_media_metadata_and_js_number_normalization_match_the_displayed_snapshot(
+    ) -> StorageResult<()> {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        let mut card = note("m", 0);
+        card["type"] = json!("media");
+        card["data"] = json!({"items":[]});
+        db.upsert_card(&serde_json::from_value(card)?)?;
+        db.store_asset(super::super::StoreAssetInput {
+            space_id: "s".into(),
+            page_id: "p".into(),
+            card_id: "m".into(),
+            original_name: "Memo.txt".into(),
+            bytes: b"Research notes".to_vec(),
+        })?;
+        db.conn.lock().unwrap().execute(
+            "UPDATE cards SET data_json=json_set(data_json, '$.items[0].mimeType','image/png',
+              '$.items[0].sizeBytes',1) WHERE id='m'",
+            [],
+        )?;
+        let mut before = db.load_workspace()?.cards.remove(0);
+        media::strip_paths(&mut before.data);
+        assert_eq!(before.data["items"][0]["mimeType"], "text/plain");
+        let mut after = before.clone();
+        after.title = "Findings".into();
+        let plan = stage(json!([{"before":before,"after":after}]));
+        db.append_chat(session(), message("media", Some(plan.clone())))?;
+        assert_eq!(db.resolve_stage("media", plan, true)?, "applied");
+        assert_eq!(db.search_cards("Findings")?, ["m"]);
+        let raw: String = db.conn.lock().unwrap().query_row(
+            "SELECT json_extract(data_json,'$.items[0].mimeType') FROM cards WHERE id='m'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(raw, "image/png");
+        assert!(same_json(&json!({"x":[1.0]}), &json!({"x":[1]})));
+        assert!(!same_json(
+            &json!(9007199254740992.0),
+            &json!(9007199254740993_u64)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_malformed_or_destructive_payloads() {
+        let mut old = note("a", 0);
+        old["data"]["extension"] = json!("preserve");
+        for (field, value) in [
+            ("pageId", json!("q")),
+            ("x", json!(7)),
+            ("h", json!(11)),
+            ("id", json!("b")),
+            ("data", json!({"html":"<p>Source</p>"})),
+            (
+                "data",
+                json!({"html":"<p>Replaced</p>","extension":"preserve"}),
+            ),
+            (
+                "data",
+                json!({"html":"<p>Source</p><p><img src=x></p>","extension":"preserve"}),
+            ),
+        ] {
+            let mut after = old.clone();
+            after[field] = value;
+            assert!(proposal(&stage(json!([{"before":old,"after":after}]))).is_none());
+        }
+        let mut data = note("a", 0);
+        data["type"] = json!("table");
+        data["data"] = json!({"columns":[{"id":"c","label":"Name","kind":"text"}],
+                             "rows":[{"id":"r","cells":{"c":"One"},"legacy":1}]});
+        let mut patch = data.clone();
+        patch["data"]["rows"][0]["cells"]["c"] = json!("Two");
+        let valid =
+            |after: &Value| proposal(&stage(json!([{"before":data,"after":after}]))).is_some();
+        assert!(valid(&patch));
+        patch["data"]["rows"][0]["id"] = json!("replacement");
+        assert!(!valid(&patch));
+        patch["data"]["rows"][0] = json!({"id":"r","cells":{"c":"Two"},"legacy":2});
+        assert!(!valid(&patch));
+    }
+}

@@ -80,19 +80,19 @@ export function MainCanvas({
   const { t } = useI18n();
 
   const viewportRef = useRef<HTMLDivElement>(null);
-  const previous = useRef({ pageId: page?.id, count: cards.length });
+  const previous = useRef({ pageId: page?.id, count: cards.length, jump: searchJump });
   const prefersReduced = useReducedMotion();
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
-    const { pageId, count } = previous.current;
-    previous.current = { pageId: page?.id, count: cards.length };
+    const { pageId, count, jump } = previous.current;
+    previous.current = { pageId: page?.id, count: cards.length, jump: searchJump };
     if (!viewport) return;
     if (pageId !== page?.id) {
       viewport.scrollTo(0, 0);
       return;
     }
-    if (cards.length <= count) return;
+    if (cards.length <= count || (searchJump !== jump && searchJump?.cardId && !searchJump.query)) return;
 
     // The grid can mount an appended card one commit after its layout changes.
     const reveal = () => {
@@ -110,7 +110,7 @@ export function MainCanvas({
     observer.observe(viewport, { childList: true, subtree: true });
     reveal();
     return () => observer.disconnect();
-  }, [page?.id, cards.length, prefersReduced]);
+  }, [page?.id, cards.length, prefersReduced, searchJump]);
 
   usePageFind(viewportRef, cards, page?.id, editMode, findQuery, searchJump, onFind, prefersReduced);
 

@@ -5,6 +5,7 @@ import { detectHostPlatform, isTauriRuntime } from "./platform";
 import { railWidth } from "./railWidth";
 import assetTypes from "./assetTypes.json";
 import { registerAsset, resetAssetSearch } from "./assetSearch";
+import type { ChatHistory } from "./chat";
 import type {
   AppConfig,
   AssetRecord,
@@ -23,7 +24,7 @@ export const acceptedFiles = Object.keys(assetTypes).map((ext) => "." + ext).joi
 const assetPaths = new Map<string, string>();
 let previewApiKey = "";
 
-function fileType(name: string): string {
+export function fileType(name: string): string {
   if (/[/\\:\x00-\x1f\x7f-\x9f]/.test(name)) throw new Error("Invalid file name");
   const ext = name.match(/^.+\.([a-z0-9]+)$/i)?.[1].toLowerCase();
   if (!ext || !Object.hasOwn(assetTypes, ext)) throw new Error("Unsupported file type");
@@ -54,6 +55,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   chatModels: DEFAULT_CHAT_MODELS,
   activeChatModelId: "preset-gemini-flash",
   embeddingModel: "openai/text-embedding-3-small",
+  semanticSearch: false,
   embeddingModelNames: {},
   locale: "en",
   sidebarWidth: railWidth("left"),
@@ -85,7 +87,8 @@ function normalizeConfig(raw?: Partial<AppConfig>): AppConfig {
   return merged;
 }
 
-function readLocalSnapshot(): WorkspaceSnapshot {
+type Preview = WorkspaceSnapshot & { chat?: ChatHistory };
+export function readLocalSnapshot(): Preview {
   if (typeof window === "undefined") {
     return {
       spaces: [],
@@ -99,7 +102,7 @@ function readLocalSnapshot(): WorkspaceSnapshot {
   const raw = window.localStorage.getItem(LS_WORKSPACE_KEY);
   // Keep the marker and the coordinates in one atomic write. A read or
   // migration error must reach bootstrap instead of reseeding an empty vault.
-  const parsed: Partial<WorkspaceSnapshot> & { gridScale?: number } = raw ? JSON.parse(raw) : {};
+  const parsed: Partial<Preview> & { gridScale?: number } = raw ? JSON.parse(raw) : {};
   const cards = parsed.cards ?? [];
   const legacy = parsed.gridScale === undefined;
   const snapshot = {
@@ -109,6 +112,7 @@ function readLocalSnapshot(): WorkspaceSnapshot {
       ? cards.map((card) => ({ ...card, y: card.y * 3, h: card.h * 3 }))
       : cards,
     assets: parsed.assets ?? [],
+    chat: parsed.chat,
     config: normalizeConfig({ ...parsed.config, openrouterApiKey: previewApiKey }),
     dataDir: parsed.dataDir ?? en.storage.browser,
   };
@@ -116,7 +120,7 @@ function readLocalSnapshot(): WorkspaceSnapshot {
   return snapshot;
 }
 
-function writeLocalSnapshot(snapshot: WorkspaceSnapshot): void {
+export function writeLocalSnapshot(snapshot: Preview): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(LS_WORKSPACE_KEY, JSON.stringify({
     ...snapshot, gridScale: 3, config: { ...snapshot.config, openrouterApiKey: "" },

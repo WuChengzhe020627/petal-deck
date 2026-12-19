@@ -132,6 +132,15 @@ pub(super) fn strip_paths(data: &mut Value) -> bool {
     changed
 }
 
+// Old drops could carry a browser's generic or wrong MIME type. Use the
+// same display metadata in workspace snapshots and staging comparisons.
+pub(super) fn resolve_metadata(item: &mut Value, rel_path: &str, size_bytes: i64) {
+    if let Some((_, mime)) = asset_type(Path::new(rel_path)) {
+        item["mimeType"] = json!(mime);
+    }
+    item["sizeBytes"] = json!(size_bytes);
+}
+
 pub(super) fn resolve_paths(cards: &mut [CardRecord], assets: &[AssetRecord]) {
     let by_id: HashMap<_, _> = assets.iter().map(|a| (a.id.as_str(), a)).collect();
     for card in cards.iter_mut().filter(|c| c.card_type == "media") {
@@ -139,13 +148,9 @@ pub(super) fn resolve_paths(cards: &mut [CardRecord], assets: &[AssetRecord]) {
         if let Some(items) = card.data.get_mut("items").and_then(Value::as_array_mut) {
             for item in items {
                 if let Some(a) = item["assetId"].as_str().and_then(|id| by_id.get(id)) {
-                    // Old drops could carry a browser's generic or wrong MIME type.
-                    if let Some((_, mime)) = asset_type(Path::new(&a.rel_path)) {
-                        item["mimeType"] = json!(mime);
-                    }
+                    resolve_metadata(item, &a.rel_path, a.size_bytes);
                     item["absPath"] = json!(a.abs_path);
                     item["relPath"] = json!(a.rel_path);
-                    item["sizeBytes"] = json!(a.size_bytes);
                 }
             }
         }

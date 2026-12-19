@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    strategy:
+      # Each upload merges its targets into the same draft's latest.json.
+      max-parallel: 1
+      matrix:
+        include:
+          - os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin --bundles app,dmg
+          - os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc --bundles nsis,msi
+    runs-on: ${{ matrix.os }}
+    env:
+      TAURI_SIGNING_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Configure version and signed updates
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          node <<'NODE'
+          const pubkey = process.env.TAURI_SIGNING_PUBLIC_KEY.trim()
+          if (!pubkey || !process.env.TAURI_SIGNING_PRIVATE_KEY.trim()) {
+            throw new Error('Missing updater signing keys')
+          }
+          const version = process.env.GITHUB_REF_NAME.slice(1)
+          if (!/^\d+\.\d+\.\d+([-+][\w.+-]+)?$/.test(version)) {
+            throw new Error('Expected a v-prefixed version tag')
+          }
+          const config = require('./src-tauri/tauri.conf.json')
+          config.version = version
+          config.bundle.createUpdaterArtifacts = true
+          config.bundle.macOS = { ...config.bundle.macOS, signingIdentity: '-' }
+          config.plugins.updater.pubkey = pubkey
+          require('node:fs').writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(config))
+          NODE
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+      - run: npm ci
+      - name: Build installers and sign updater artifacts
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: ${{ matrix.args }}
+          tagName: ${{ github.ref_name }}
+          releaseName: PetalDeck ${{ github.ref_name }}
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          uploadUpdaterJson: true
+          uploadUpdaterSignatures: true
+          updaterJsonPreferNsis: true
+      - name: Sign the standalone disk image
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for dmg in src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg; do
+            npx tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$dmg"
+            gh release upload "$GITHUB_REF_NAME" "$dmg.sig" --clobber
+          done
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Require a complete manifest before publishing
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json
+          node <<'NODE'
+          const manifest = require('./latest.json')
+          if (manifest.version !== process.env.GITHUB_REF_NAME.slice(1)) {
+            throw new Error('Updater version does not match the release tag')
+          }
+          for (const platform of ['darwin-aarch64', 'darwin-x86_64', 'windows-x86_64-msi', 'windows-x86_64-nsis']) {
+            const entry = manifest.platforms[platform]
+            if (!entry?.url?.startsWith('https://') || !entry.signature?.trim()) {
+              throw new Error('Missing signed update for ' + platform)
+            }
+          }
+          NODE
+          gh release edit "$GITHUB_REF_NAME" --verify-tag --draft=false

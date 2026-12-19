@@ -46,7 +46,7 @@ const cachedFields = new WeakMap<
   ReturnType<typeof field>[]
 >();
 
-function cardFields(card: CardRecord) {
+export function cardFields(card: CardRecord) {
   const cached = cachedFields.get(card.data);
   if (cached) return cached;
   const fields: ReturnType<typeof field>[] = [];

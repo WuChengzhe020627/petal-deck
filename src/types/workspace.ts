@@ -225,6 +225,7 @@ export interface AppConfig {
   chatModels: SavedChatModel[];
   activeChatModelId: string;
   embeddingModel: string;
+  semanticSearch: boolean;
   embeddingModelNames: Record<string, string>;
   locale: string;
   sidebarWidth: number;

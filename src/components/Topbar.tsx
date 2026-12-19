@@ -24,6 +24,8 @@ import { WorkspaceSearch, type WorkspaceSearchProps } from "./WorkspaceSearch";
 interface TopbarProps extends WorkspaceSearchProps {
   hostPlatform: HostPlatform;
   busy: boolean;
+  update?: "update" | "installing" | "updateFailed";
+  onUpdate: () => void;
   sidebarCollapsed: boolean;
   aiPanelCollapsed: boolean;
   editMode: boolean;
@@ -37,6 +39,8 @@ interface TopbarProps extends WorkspaceSearchProps {
 export function Topbar({
   hostPlatform,
   busy,
+  update,
+  onUpdate,
   sidebarCollapsed,
   aiPanelCollapsed,
   editMode,
@@ -139,6 +143,11 @@ export function Topbar({
 
       {/* Right: Spring Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {update && (
+          <button type="button" onClick={onUpdate} className="petal-tool text-(--accent)">
+            {t(`topbar.${update}`)}
+          </button>
+        )}
         <WorkspaceSearch
           searchQuery={searchQuery}
           results={results}

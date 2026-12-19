@@ -27,6 +27,21 @@ export function usePageFind(
     if (reset) Object.assign(state, { term, pageId, index: 0, handled: null });
     if (!term) {
       if (reset) onFind({ current: 0, total: 0 });
+      if (jump?.cardId && !jump.query && jump.pageId === pageId && jump !== state.handled) {
+        const card = Array.from(viewport.querySelectorAll<HTMLElement>("article[data-card-id]"))
+          .find(el => el.dataset.cardId === jump.cardId);
+        if (card) {
+          state.handled = jump;
+          const target = Array.from(card.querySelectorAll<HTMLElement>("[data-media-id]"))
+            .find(el => el.dataset.mediaId === jump.mediaId) ?? card;
+          revealSearchResult(viewport, { card, target }, reduced);
+          card.getAnimations().filter(a => a.id === "petal-source").forEach(a => a.cancel());
+          const rose = "0 0 0 2px var(--accent), 0 0 18px #c2436b35";
+          card.animate(reduced ? [{ boxShadow: rose }, { boxShadow: rose }] : [
+            { boxShadow: "none" }, { boxShadow: rose, offset: 0.2 }, { boxShadow: "none" },
+          ], { duration: 1500, id: "petal-source", easing: "ease-out" });
+        }
+      }
       return;
     }
 

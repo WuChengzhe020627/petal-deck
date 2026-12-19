@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+
+const button = (root, name) => root.getByRole("button", { name, exact: true });
+
+export async function testDesktopLumen(page) {
+  // Keep the web worker, raw request bodies, abort signals and prompt assembly
+  // real. Only the two external boundaries (SQLite IPC and OpenRouter) are fake.
+  const key = "desktop-fixture-token";
+  const model = "openai/text-embedding-3-small";
+  const embeddings = [];
+  const requests = [];
+  await page.route("https://openrouter.ai/api/v1/embeddings", async (route) => {
+    const body = route.request().postDataJSON();
+    embeddings.push(body);
+    if (body.input[0] === "Search everywhere") {
+      return route.fulfill({ status: 429, json: { error: { message: key } } });
+    }
+    // The index batch must restore request order before pairing IDs with vectors.
+    const data = body.input
+      .map((_, index) => ({
+        index,
+        embedding: body.input.length === 1 ? [1, 0] : [index, 0.25],
+      }))
+      .reverse();
+    await route.fulfill({ json: { data } });
+  });
+  await page.route("https://openrouter.ai/api/v1/chat/completions", async (route) => {
+    requests.push(route.request().postDataJSON());
+    const content = JSON.stringify({ answer: "Result " + requests.length + " [1]", operations: [] });
+    const frame = JSON.stringify({ choices: [{ delta: { content }, finish_reason: "stop" }] });
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: "data: " + frame + "\n\ndata: [DONE]\n\n",
+    });
+  });
+
+  await page.evaluate((token) => {
+    const api = window.__TAURI_INTERNALS__;
+    const original = api.invoke;
+    const trace = (window.lumenIPC = { documents: [], pending: [], stored: [], searches: [], messages: [] });
+    api.invoke = async (cmd, args, opts) => {
+      if (cmd === "save_config") return args.config;
+      if (cmd === "chat_sessions") return [];
+      if (cmd === "append_chat") {
+        trace.messages.push(args.message);
+        return;
+      }
+      if (cmd === "valid_chunks") return args.ids;
+      if (cmd === "extract_document") {
+        const bytes = Array.from(new Uint8Array(args));
+        trace.documents.push({
+          extension: opts.headers["x-petal-extension"],
+          bytes,
+          raw: args instanceof ArrayBuffer,
+        });
+        return new TextEncoder().encode(bytes.at(-1) ? "Extracted from PDF" : "").buffer;
+      }
+      if (cmd === "pending_chunks") {
+        trace.pending.push(args);
+        if (trace.stored.length || args.pageId !== "p") return [];
+        return [
+          { id: "a", content: "Page passage" },
+          { id: "b", content: "Mask " + token },
+        ];
+      }
+      if (cmd === "store_embeddings") {
+        trace.stored.push({
+          raw: args instanceof ArrayBuffer,
+          ...JSON.parse(new TextDecoder().decode(args)),
+        });
+        return;
+      }
+      if (cmd === "retrieve") {
+        trace.searches.push(args);
+        const local = {
+          id: "a",
+          spaceId: "s",
+          pageId: "p",
+          cardId: "note",
+          assetId: null,
+          content: "Page passage",
+        };
+        const remote = {
+          id: "q1",
+          spaceId: "t",
+          pageId: "q",
+          cardId: "elsewhere",
+          assetId: null,
+          content: "Remote passage",
+        };
+        // Even an out-of-scope native hit must not leave the page in the prompt.
+        return args.pageId ? [local, remote] : [remote];
+      }
+      return original(cmd, args, opts);
+    };
+  }, key);
+  const trace = () => page.evaluate(() => window.lumenIPC);
+  const panel = page.getByRole("region", { name: "Lumen" });
+  const dialog = page.getByRole("dialog");
+  const semantic = dialog.getByRole("switch", { name: "Semantic search" });
+  const send = async (query, n) => {
+    await panel.getByPlaceholder("Ask Lumen…").fill(query);
+    await button(panel, "Send").click();
+    await panel
+      .getByRole("log")
+      .getByText("Result " + n, { exact: false })
+      .first()
+      .waitFor();
+    await button(panel, "Send").waitFor();
+  };
+
+  await button(page, "Settings").click();
+  await dialog.getByLabel("OpenRouter API Key", { exact: true }).fill(key);
+  assert.equal(await semantic.getAttribute("aria-checked"), "false");
+  await button(dialog, "Close").click();
+  await button(page, "Toggle Lumen").click();
+  await send("Page only", 1);
+  assert.equal(embeddings.length, 0);
+  assert.equal((await trace()).pending.length, 0);
+
+  const upload = async (name, lastByte) => {
+    const [picker] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      button(panel, "Attach file").click(),
+    ]);
+    await picker.setFiles({
+      name,
+      mimeType: "application/pdf",
+      buffer: Buffer.from([37, 80, 68, 70, 0, lastByte]),
+    });
+  };
+  await upload("scan.pdf", 0);
+  await panel
+    .getByRole("alert")
+    .getByText(/No readable text/)
+    .waitFor();
+  await upload("brief.PDF", 255);
+  await button(panel, "Remove attachment brief.PDF").waitFor();
+  assert.deepEqual(
+    (await trace()).documents,
+    [0, 255].map((last) => ({ raw: true, extension: "pdf", bytes: [37, 80, 68, 70, 0, last] })),
+  );
+
+  await button(page, "Settings").click();
+  await semantic.click();
+  assert.equal(await semantic.getAttribute("aria-checked"), "true");
+  await button(dialog, "Close").click();
+  await send("Summarize the brief", 2);
+  const local = await trace();
+  assert.deepEqual(local.stored, [
+    {
+      raw: true,
+      model,
+      rows: [
+        { id: "a", vector: [0, 0.25] },
+        { id: "b", vector: [1, 0.25] },
+      ],
+    },
+  ]);
+  assert.ok(local.pending.every((p) => p.pageId === "p" && p.model === model));
+  assert.deepEqual(
+    local.searches.map((s) => [s.pageId, s.vector]),
+    [
+      ["p", []],
+      ["p", [1, 0]],
+    ],
+  );
+  assert.match(JSON.stringify(requests[1]), /Extracted from PDF/);
+  assert.match(JSON.stringify(requests[1]), /Page passage/);
+  assert.doesNotMatch(JSON.stringify(requests), /Remote passage|scan\.pdf/);
+
+  await button(panel, "Global").click();
+  await send("Search everywhere", 3);
+  await panel.getByRole("log").getByText("Semantic search unavailable. Using keywords.").waitFor();
+  await button(panel, "[1] Other / Remote / Hidden").first().waitFor();
+  const result = await trace();
+  assert.deepEqual(result.searches.at(-1), { query: "Search everywhere", pageId: null, model, vector: [] });
+  assert.ok(result.pending.some((p) => p.pageId === null));
+  assert.match(JSON.stringify(requests[2]), /Remote passage/);
+  assert.ok(embeddings.some((e) => e.input[0] === "Summarize the brief"));
+  assert.ok(embeddings.every((e) => e.model === model && e.encoding_format === "float"));
+  assert.equal(result.messages.length, 6);
+  assert.ok(!JSON.stringify([result, embeddings, requests]).includes(key));
+  assert.ok(!(await panel.innerText()).includes(key));
+}

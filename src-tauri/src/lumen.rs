@@ -1,0 +1,135 @@
+//! Thin IPC adapters. Keep document parsing and vector batches off the webview.
+use crate::{
+    db::{self, chat, rag, DbState},
+    run_db,
+};
+use serde::Deserialize;
+use tauri::{
+    ipc::{InvokeBody, Request, Response},
+    AppHandle,
+};
+
+#[tauri::command]
+pub async fn chat_sessions(app: AppHandle) -> Result<Vec<chat::Session>, String> {
+    run_db(app, DbState::chat_sessions).await
+}
+
+#[tauri::command]
+pub async fn chat_messages(
+    app: AppHandle,
+    session_id: String,
+) -> Result<Vec<chat::Message>, String> {
+    run_db(app, move |db| db.chat_messages(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn append_chat(
+    app: AppHandle,
+    session: chat::Session,
+    message: chat::Message,
+) -> Result<(), String> {
+    run_db(app, move |db| db.append_chat(session, message)).await
+}
+
+#[tauri::command]
+pub async fn rename_chat(app: AppHandle, session_id: String, title: String) -> Result<(), String> {
+    run_db(app, move |db| db.rename_chat(&session_id, &title)).await
+}
+
+#[tauri::command]
+pub async fn delete_chat(app: AppHandle, session_id: String) -> Result<(), String> {
+    run_db(app, move |db| db.delete_chat(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn resolve_stage(
+    app: AppHandle,
+    message_id: String,
+    expected: serde_json::Value,
+    apply: bool,
+) -> Result<String, String> {
+    run_db(app, move |db| {
+        db.resolve_stage(&message_id, expected, apply)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pending_chunks(
+    app: AppHandle,
+    page_id: Option<String>,
+    model: String,
+) -> Result<Vec<rag::PendingChunk>, String> {
+    run_db(app, move |db| db.pending_chunks(page_id.as_deref(), &model)).await
+}
+
+#[derive(Deserialize)]
+struct Batch {
+    model: String,
+    rows: Vec<rag::Embedding>,
+}
+
+#[tauri::command]
+pub async fn store_embeddings(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected a batch".into());
+    };
+    let bytes = bytes.clone();
+    run_db(app, move |db| {
+        let batch: Batch = serde_json::from_slice(&bytes).map_err(|_| "Invalid batch")?;
+        db.store_embeddings(&batch.model, batch.rows)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn retrieve(
+    app: AppHandle,
+    query: String,
+    page_id: Option<String>,
+    model: String,
+    vector: Vec<f32>,
+) -> Result<Vec<rag::Hit>, String> {
+    run_db(app, move |db| {
+        db.retrieve(&query, page_id.as_deref(), &model, vector)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn asset_revision(
+    app: AppHandle,
+    card_id: String,
+    asset_id: String,
+) -> Result<String, String> {
+    run_db(app, move |db| db.asset_revision(&card_id, &asset_id)).await
+}
+
+#[tauri::command]
+pub async fn valid_chunks(app: AppHandle, ids: Vec<String>) -> Result<Vec<String>, String> {
+    run_db(app, move |db| db.valid_chunks(ids)).await
+}
+
+// A chat attachment never becomes a vault file or changes a media card.
+#[tauri::command]
+pub async fn extract_document(request: Request<'_>) -> Result<Response, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected document bytes".into());
+    };
+    let ext = request
+        .headers()
+        .get("x-petal-extension")
+        .and_then(|v| v.to_str().ok())
+        .filter(|ext| ext.len() <= 12 && ext.bytes().all(|c| c.is_ascii_alphanumeric()))
+        .ok_or("Invalid extension")?;
+    let name = format!("document.{ext}");
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        db::extract::extract(&name, &bytes)
+            .filter(|text| !text.trim().is_empty())
+            .map(|s| Response::new(s.into_bytes()))
+            .ok_or_else(|| "No text".to_string())
+    })
+    .await
+    .map_err(|_| "Extraction failed")?
+}

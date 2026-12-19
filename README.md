@@ -10,13 +10,22 @@ Flowcharts preserve manual zoom and pan while editing or resizing. Choose **Fit 
 
 Press **Cmd/Ctrl+F** to search locally. **Enter** and **Shift+Enter** cycle through page matches. Use the arrow keys and **Enter** to jump to another item in the workspace. **Escape** clears the search. Search temporarily reveals matching collapsed entries, citations, hidden titles and document excerpts.
 
+## Lumen
+
+Add an OpenRouter key in **Settings**, choose a chat model with JSON output support and open **Lumen**. Press **Enter** to send or **Shift+Enter** for a new line. Use **Stop streaming** to cancel. **Recent** switches, renames and permanently deletes local conversations after confirmation.
+
+- **Current Page** uses the page active when you send, including its linked documents. It only reuses previous page-scoped messages for that page. **Global** searches every Space and can use the current conversation across pages. Click a numbered citation to reveal its card or attachment. The path shows the Space and Page. A changed or missing source becomes unavailable.
+- Desktop keyword search uses SQLite FTS5. **Settings → Semantic search** is opt-in. While Lumen is open, the selected scope's text is sent in batches to the configured OpenRouter embedding model. This can incur usage charges. Switching to **Global** includes all Spaces. Vectors stay in SQLite. Ranking combines BM25 and cosine similarity with reciprocal rank fusion. If embeddings are unavailable, keyword search still works. Browser preview uses keyword matching only.
+- The chat request includes up to ten recent messages, up to eight retrieved passages, identifiers needed for edits, grid positions for layout requests, and any material you attach. Drop or paste files, use **Attach file**, or choose **Workspace files**. Desktop supports text-based PDF, DOCX, XLSX and [supported text files](src/lib/assetTypes.json). Long materials use selected passages from across the document. PNG, JPEG, GIF and WebP attachments go to the chat model as images and require a vision model. Attach up to four files, each up to 128 MiB for documents or 5 MiB for images. Chat-only files are temporary. Reattach them for a new analysis.
+- Ask Lumen to extract a timeline, compare options in a matrix or reorganize cards. **Staging Preview** lists the target page and proposed changes. Only **Apply to Canvas** writes cards. **Discard** closes a proposal permanently. If a card changed or disappeared, discard and ask again. A batch can include up to 24 changes on the original active page. Note edits append plain paragraphs. Existing structured entries keep their IDs. Media proposals can create empty containers or change titles and layout. File changes and deletions stay manual.
+
 ## Local data
 
 The desktop app keeps `petal.db`, `files/`, `config.json` and `backups/` in the app data folder. Open it from **Settings → Data Folder**. Browser preview uses separate browser storage and keeps the API key in memory only.
 
 - In Edit mode, click the empty media card or **Add files** to browse. You can also drop files, paste files into a focused card or use the clipboard button to enter a full path on desktop. The [supported file types](src/lib/assetTypes.json) include documents, images, plain text and source code. Images open in the lightbox. Source files open in a text viewer.
 - Text extraction runs locally for text-based PDFs, DOCX, XLSX, Markdown, plain text and supported source files. Scanned documents need a text layer. Extraction limits are 128 MiB per file, 256 MiB expanded Office content and 32 MiB of extracted text. Files without extracted text remain searchable by name. The desktop app loads text on demand for page matches and visible result previews.
-- **Re-index Knowledge Base** rereads supported documents and rebuilds local full-text search. No API key is needed. **Test Connection** checks the configured OpenRouter key without sending workspace content.
+- **Re-index Knowledge Base** rereads supported documents and rebuilds local passages and full-text search without an API key. Reindexing, restoring a backup or changing the embedding model clears cached vectors. Lumen rebuilds them incrementally when semantic search is enabled. Restoring keeps the local semantic search preference. **Test Connection** checks the configured OpenRouter key without sending workspace content.
 - **Export Vault (.zip)** saves a snapshot in `backups/`. The API key is excluded by default. Enabling **Include API key** stores it in plain text in the ZIP.
 - **Import Vault (.zip)** accepts a local backup, **Choose ZIP**, a dropped ZIP or a full path. Use a path for ZIPs over 256 MiB. Import replaces the current workspace after confirmation. Backups without a key preserve the local key. The archive limit is 32 GiB expanded and 100,000 entries. Compatible older backups use local defaults for missing optional fields and rebuild the search index on restore.
 
@@ -33,3 +42,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 After building the frontend, run `npx playwright install chromium webkit` and `npm run test:ui` for isolated production-preview tests. Set `CHROME_CHANNEL=chrome` to use an installed Google Chrome for the Chromium suite.
+
+## Releases
+
+The [release workflow](.github/workflows/release.yml) builds universal macOS and x64 Windows installers on version tags such as `v0.2.0`. Configure the repository variable `TAURI_SIGNING_PUBLIC_KEY` and the secrets `TAURI_SIGNING_PRIVATE_KEY` and, for password-protected keys, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the same key pair across releases. The workflow verifies the updater manifest before publishing. Tauri signatures protect updater artifacts. Apple notarization and Windows Authenticode require separate certificates.
+
+Builds without an embedded signing public key skip update checks. Signed builds check GitHub Releases on startup. **Update available** saves pending changes, verifies the update and restarts the app.

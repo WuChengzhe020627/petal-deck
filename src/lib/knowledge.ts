@@ -1,0 +1,224 @@
+import { invoke } from "@tauri-apps/api/core";
+import { findInAsset } from "./assetSearch";
+import { cardFields } from "./workspaceSearch";
+import { isTauriRuntime } from "./platform";
+import { fileType } from "./storage";
+import type { AppConfig, CardRecord, MediaCardData, MediaItem, PageRecord } from "@/types/workspace";
+import type { Citation, Hit } from "./chat";
+import type { EmbeddingRequest, ExcerptsRequest } from "./lumen.worker";
+
+function work<T>(data: EmbeddingRequest | ExcerptsRequest, signal: AbortSignal) {
+  return new Promise<T>((resolve, reject) => {
+    signal.throwIfAborted();
+    const worker = new Worker(new URL("./lumen.worker.ts", import.meta.url), { type: "module" });
+    const finish = () => {
+      worker.terminate();
+      signal.removeEventListener("abort", cancel);
+    };
+    const cancel = () => {
+      finish();
+      reject(new Error());
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    worker.onerror = cancel;
+    worker.onmessage = ({ data }) => {
+      finish();
+      if (data.failed) reject(new Error());
+      else resolve(data.result);
+    };
+    worker.postMessage(data);
+  });
+}
+
+export function redact(text: string, key: string) {
+  return key ? text.replaceAll(key, "[…]") : text;
+}
+
+export type Attachment = {
+  name: string;
+  file: Blob;
+  image: boolean;
+  cardId?: string;
+  assetId?: string;
+  revision?: string;
+};
+export type FileIssue = "fileType" | "noText" | "tooLarge" | "desktopOnly" | "fileCount";
+
+export async function readAttachment(source: File | MediaItem, cardId?: string): Promise<Attachment> {
+  const { name } = source;
+  let type;
+  try {
+    type = fileType(name);
+  } catch {
+    throw "fileType";
+  }
+  const image = ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(type);
+  const plain = type.startsWith("text/") || type === "application/json";
+  if (!plain && !image && !/\.(pdf|docx|xlsx)$/i.test(name)) throw "fileType";
+  if ((source instanceof File ? source.size : source.sizeBytes) > (image ? 5 : 128) * 1024 ** 2)
+    throw "tooLarge";
+  let file: Blob;
+  let assetId: string | undefined;
+  let revision: string | undefined;
+  if (source instanceof File) {
+    if (image || (plain && !isTauriRuntime())) file = source.slice(0, source.size, type);
+    else {
+      if (!isTauriRuntime()) throw "desktopOnly";
+      const body = await invoke<ArrayBuffer>("extract_document", await source.arrayBuffer(), {
+        headers: { "x-petal-extension": name.split(".").pop()!.toLowerCase() },
+      });
+      file = new Blob([body]);
+    }
+  } else {
+    assetId = source.assetId ?? source.id;
+    if (image) throw "fileType";
+    if (isTauriRuntime()) {
+      revision = await invoke<string>("asset_revision", { cardId, assetId });
+      file = new Blob([await invoke<ArrayBuffer>("load_asset_text", { assetId })]);
+    } else {
+      if (!plain || !source.previewUrl?.startsWith("data:")) throw "desktopOnly";
+      file = await (await fetch(source.previewUrl)).blob();
+    }
+  }
+  if (!file.size) throw "noText";
+  return { name, file, image, cardId, assetId, revision };
+}
+
+export async function readMaterial(attachment: Attachment, query: string, signal: AbortSignal) {
+  if (!attachment.image) {
+    const text = await work<string | null>({ kind: "excerpts", file: attachment.file, query }, signal);
+    if (!text) throw "noText";
+    return { name: attachment.name, text };
+  }
+  return new Promise<{ image: string }>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ image: String(reader.result) });
+    reader.onerror = () => reject("noText");
+    reader.readAsDataURL(attachment.file);
+  });
+}
+
+type Chunk = { id: string; content: string };
+
+// One bounded batch before retrieval. Additional batches can run independently
+// while the user reads the answer. No SQLite transaction spans a network call.
+export async function indexBatch(config: AppConfig, pageId: string | null, signal: AbortSignal) {
+  const key = config.openrouterApiKey.trim();
+  const model = config.embeddingModel;
+  const rows = await invoke<Chunk[]>("pending_chunks", { pageId, model });
+  if (!rows.length) return false;
+  const payload = await work<ArrayBuffer>(
+    {
+      kind: "embed",
+      model,
+      key,
+      ids: rows.map((r) => r.id),
+      input: rows.map((r) => redact(r.content, key)),
+    },
+    signal,
+  );
+  signal.throwIfAborted();
+  await invoke("store_embeddings", payload);
+  return true;
+}
+
+export async function retrieve(
+  query: string,
+  pageId: string | null,
+  config: AppConfig,
+  cards: CardRecord[],
+  pages: PageRecord[],
+  signal: AbortSignal,
+) {
+  if (!isTauriRuntime())
+    return { hits: await previewSearch(query, pageId, cards, pages, signal), fallback: false };
+  let vector: number[] = [];
+  let fallback = false;
+  const model = config.embeddingModel;
+  if (config.semanticSearch && model) {
+    try {
+      const [queryVector, batch] = await Promise.allSettled([
+        work<number[]>({ kind: "embed", key: config.openrouterApiKey.trim(), model, input: [query] }, signal),
+        indexBatch(config, pageId, signal),
+      ]);
+      if (queryVector.status === "fulfilled" && batch.status === "fulfilled") vector = queryVector.value;
+      fallback = queryVector.status === "rejected" || batch.status === "rejected";
+    } catch {
+      fallback = true;
+    }
+  }
+  signal.throwIfAborted();
+  const hits = await invoke<Hit[]>("retrieve", { query, pageId, model, vector });
+  return { hits, fallback };
+}
+
+// Browser preview has no SQLite. Rank only visible fields and worker-provided
+// snippets, never card JSON, asset paths, preview URLs or arbitrary metadata.
+async function previewSearch(
+  query: string,
+  pageId: string | null,
+  cards: CardRecord[],
+  pages: PageRecord[],
+  signal: AbortSignal,
+) {
+  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))]
+    .filter((t) => !/^(?:a|an|on|in|this|my|the|what|is|to|of|and|about|please|for)$/i.test(t))
+    .slice(0, 16);
+  const results: (Hit & { score: number })[] = [];
+  for (const card of cards) {
+    signal.throwIfAborted();
+    if (pageId && card.pageId !== pageId) continue;
+    const page = pages.find((p) => p.id === card.pageId);
+    if (!page) continue;
+    const base = { spaceId: page.spaceId, pageId: card.pageId, cardId: card.id };
+    const content = [card.title, ...cardFields(card).map((f) => f.value)].join("\n");
+    const lower = content.toLowerCase();
+    const hits = terms.filter((t) => lower.includes(t));
+    if (hits.length) {
+      const start = Math.max(0, lower.indexOf(hits[0]) - 240);
+      results.push({
+        ...base,
+        content: content.slice(start, start + 1200),
+        id: card.id,
+        assetId: null,
+        score: hits.length + hits.filter((t) => card.title.toLowerCase().includes(t)).length,
+      });
+    }
+    if (card.type === "media") {
+      for (const item of (card.data as MediaCardData).items) {
+        for (const term of terms) {
+          const found = await findInAsset(item, term, 0, signal);
+          if (found) {
+            results.push({ ...base, content: found.text, id: item.id, assetId: item.id, score: 2 });
+            break;
+          }
+        }
+      }
+    }
+  }
+  return results.sort((a, b) => b.score - a.score).slice(0, 8);
+}
+
+export function sourceCard(hit: Citation, cards: CardRecord[], pages: PageRecord[]) {
+  const card = cards.find((c) => c.id === hit.cardId && c.pageId === hit.pageId);
+  if (
+    !card ||
+    card.updatedAt !== hit.revision ||
+    !pages.some((p) => p.id === hit.pageId && p.spaceId === hit.spaceId)
+  )
+    return;
+  if (
+    hit.assetId &&
+    (card.type !== "media" ||
+      !(card.data as MediaCardData).items.some((item) => (item.assetId ?? item.id) === hit.assetId))
+  )
+    return;
+  return card;
+}
+
+export async function verifiedSources(sources: Citation[]) {
+  if (!isTauriRuntime()) return sources;
+  const ids = sources.map((s) => s.id).filter(Boolean);
+  const valid = new Set(ids.length ? await invoke<string[]>("valid_chunks", { ids }) : []);
+  return sources.filter((source) => valid.has(source.id));
+}

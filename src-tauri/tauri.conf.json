@@ -3,6 +3,13 @@
   "productName": "PetalDeck",
   "version": "0.1.0",
   "identifier": "com.petaldeck.app",
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://github.com/WuChengzhe020627/petal-deck/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
+  },
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",

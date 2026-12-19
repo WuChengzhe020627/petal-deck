@@ -176,13 +176,16 @@ impl DbState {
         recover(&conn, &self.data_dir)?;
         let source = open_snapshot(&root.join(DATABASE), &conn)?;
         let path = root.join(CONFIG);
+        let local = self.load_config()?;
         let mut config: AppConfig = if path.exists() {
             serde_json::from_slice(&fs::read(&path)?)?
         } else {
-            self.load_config()?
+            local.clone()
         };
+        // A backup cannot grant consent to send local text for embeddings.
+        config.semantic_search = local.semantic_search;
         if config.openrouter_api_key.is_empty() {
-            config.openrouter_api_key = self.load_config()?.openrouter_api_key;
+            config.openrouter_api_key = local.openrouter_api_key;
         }
         config.sidebar_width = config.sidebar_width.clamp(196, 340);
         config.ai_panel_width = config.ai_panel_width.clamp(300, 540);
@@ -221,6 +224,7 @@ impl DbState {
                 fs::rename(root.join(name), current)?;
             }
             tx.commit()?;
+            self.invalidate_embedding_jobs();
             Ok(())
         };
         let result = install();
@@ -549,7 +553,7 @@ fn validate_content(conn: &Connection, root: &Path, exporting: bool) -> Result<(
     Ok(())
 }
 
-fn valid_card(kind: &str, data: &Value) -> bool {
+pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
     fn strings(v: &Value, fields: &[&str]) -> bool {
         fields.iter().all(|key| v[*key].is_string())
     }
@@ -650,6 +654,7 @@ mod tests {
             [&id, &name],
         )?;
         fs::write(db.data_dir.join(&name), "archived document")?;
+        drop(conn);
         db.save_config(&AppConfig {
             openrouter_api_key: "source-only".into(),
             sidebar_width: 270,
@@ -719,6 +724,91 @@ mod tests {
             zip.write_all(contents)?;
         }
         Ok(zip.finish()?.into_inner())
+    }
+
+    #[test]
+    fn m2_zip_preserves_grid_content_and_conversations_in_m3() -> Result<()> {
+        let old = tempdir()?;
+        let new = tempdir()?;
+        let source = DbState::initialize(old.path().into())?;
+        let name = seed(&source)?;
+        let snapshot_path = old.path().join("m2.db");
+        let file = fs::read(old.path().join(&name))?;
+        {
+            let conn = source.conn.lock().unwrap();
+            // M2 has the same seven authoritative tables and a fine grid.
+            // No computed index in a backup is trusted to describe the cards.
+            conn.execute_batch(
+                "PRAGMA user_version=3;
+                 DROP INDEX chunks_by_model;
+                 UPDATE cards SET y=7,h=15;
+                 UPDATE assets SET size_bytes=17;
+                 DELETE FROM chunks;
+                 INSERT INTO chunks(id,space_id,page_id,card_id,content,embedding_blob,model,updated_at)
+                 VALUES('forged','s','p','c','Obsolete',X'0000803F','old-model',1);",
+            )?;
+            conn.backup(MAIN_DB, &snapshot_path, None)?;
+        }
+        let bytes = archive(&[
+            (DATABASE, &fs::read(snapshot_path)?),
+            (
+                CONFIG,
+                br#"{"embeddingModel":"old-model","sidebarWidth":259}"#,
+            ),
+            (&name, &file),
+        ])?;
+        let target = DbState::initialize(new.path().into())?;
+        target.import_vault_bytes(&bytes)?;
+        let snap = target.load_workspace()?;
+        assert_eq!((snap.cards[0].y, snap.cards[0].h), (7, 15));
+        assert_eq!(snap.config.sidebar_width, 259);
+        assert!(!snap.config.semantic_search);
+        assert_eq!(fs::read(&snap.assets[0].abs_path)?, file);
+        assert_eq!(snap.cards[0].data["items"][0]["assetId"], snap.assets[0].id);
+        assert!(target.valid_chunks(vec!["forged".into()])?.is_empty());
+        let hit = target
+            .retrieve("archived", Some("p"), "", vec![])?
+            .remove(0);
+        assert_eq!(hit.asset_id.as_ref(), Some(&snap.assets[0].id));
+        assert_eq!(target.chat_sessions()?[0].title, "Session");
+        assert_eq!(target.chat_messages("a")?[0].content, "Question");
+        {
+            let conn = target.conn.lock().unwrap();
+            assert_eq!(
+                conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
+                4
+            );
+            assert!(conn.query_row(
+                "SELECT model='' AND embedding_blob IS NULL FROM chunks",
+                [],
+                |row| row.get::<_, bool>(0)
+            )?);
+        }
+        // Even an M3 backup with semantic indexing enabled cannot opt in
+        // another installation or make the old cache authoritative.
+        target.save_config(&AppConfig {
+            semantic_search: true,
+            ..snap.config
+        })?;
+        let job = target.pending_chunks(None, "old-model")?.remove(0);
+        target.store_embeddings(
+            "old-model",
+            vec![crate::db::rag::Embedding {
+                id: job.id,
+                vector: vec![1.0],
+            }],
+        )?;
+        let current = target.export_vault(false)?;
+        let path = target.backups_dir()?.join(current);
+        source.import_vault_bytes(&fs::read(path)?)?;
+        assert!(!source.load_config()?.semantic_search);
+        assert_eq!(source.valid_chunks(vec![hit.id.clone()])?, [hit.id]);
+        assert!(source.conn.lock().unwrap().query_row(
+            "SELECT model='' AND embedding_blob IS NULL FROM chunks",
+            [],
+            |row| row.get::<_, bool>(0)
+        )?);
+        Ok(())
     }
 
     #[test]

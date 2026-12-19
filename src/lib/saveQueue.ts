@@ -29,7 +29,28 @@ export class SaveQueue {
     if (!this.failed && !this.running) this.running = this.drain();
   }
 
+  // A conditional transaction owns its own retry decision. Never silently
+  // replay a failed Apply from the workspace's generic Retry button.
+  async transaction<T>(operation: () => Promise<T>): Promise<T> {
+    // Another continuation may have enqueued a regular write between
+    // flush resolving and our resumption. Always start as the queue head.
+    do { await this.flush(); } while (this.running || this.failed || this.pending.size);
+    let outcome: { value: T } | undefined;
+    this.enqueue(async () => {
+      try {
+        outcome = { value: await operation() };
+      } catch {
+        // Rejection is local to this action. The remaining queue can drain.
+      }
+    });
+    await this.running;
+    if (!outcome) throw new Error("Transaction failed");
+    return outcome.value;
+  }
+
   private async drain() {
+    // Publish the running promise before invoking a possibly synchronous write.
+    await Promise.resolve();
     try {
       while (this.queue.length) {
         await this.queue[0]();

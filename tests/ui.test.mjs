@@ -6,6 +6,8 @@ import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
 import { testRails } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
+import { testDesktopLumen } from "./lumenDesktop.mjs";
+import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
 
 let server;
@@ -233,6 +235,16 @@ for (const engine of [chromium, webkit]) {
       assert.equal((await transform()).zoom, panned.zoom);
     });
 
+    test("desktop Lumen uses raw IPC, scoped semantic indexing and fallback", async (t) =>
+      testDesktopLumen(await open(t, workspace(), true)));
+    test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>
+      testLumen(await open(t, workspace())));
+    test("Lumen attachment, Apply, Discard and reload", async (t) =>
+      testLumenStaging(await open(t, workspace())));
+    test("Lumen blocks overwrites during streaming and inside the save debounce", async (t) =>
+      testLumenConflict(await open(t, workspace())));
+    test("Lumen validates document sources and restores pending previews after a failed write", async (t) =>
+      testLumenRecovery(await open(t, workspace())));
     test("reversible drag, edge snapping, Esc, resize and persistence", async (t) => testBento(await open(t)));
     test("corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
     test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));

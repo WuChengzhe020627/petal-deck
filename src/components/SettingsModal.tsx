@@ -14,7 +14,7 @@ import {
 import { useI18n } from "@/i18n";
 import { panelSpring, selectionSpring } from "@/lib/motion";
 import { embeddingModelName } from "@/lib/openrouter";
-import { type HostPlatform } from "@/lib/platform";
+import { isTauriRuntime, type HostPlatform } from "@/lib/platform";
 import { VaultSettings, type VaultProps } from "./VaultSettings";
 import type {
   AppConfig,
@@ -667,6 +667,20 @@ export function SettingsModal({
                     selectedId={config.embeddingModel}
                     onSelect={handleSelectEmbedding}
                   />
+                  {isTauriRuntime() && (
+                    <button type="button" role="switch" aria-checked={config.semanticSearch}
+                      aria-label={t("settings.semantic")}
+                      onClick={() => onUpdateConfig({ ...config, semanticSearch: !config.semanticSearch })}
+                      className="flex items-center w-full gap-3 rounded-[10px] px-2 py-1.5 text-left hover:bg-(--card-tint-rose)">
+                      <span className="flex-1">
+                        <span className="block text-[12.5px] font-medium">{t("settings.semantic")}</span>
+                        <span className="block text-[11.5px] text-(--ink-secondary)">{t("settings.semanticInfo")}</span>
+                      </span>
+                      <span className={`rounded-full w-8 p-0.5 transition-colors ${config.semanticSearch ? "bg-(--accent)" : "bg-(--card-border)"}`}>
+                        <span className={`block size-4 rounded-full bg-white transition-transform ${config.semanticSearch ? "translate-x-3" : ""}`} />
+                      </span>
+                    </button>
+                  )}
 
                   <AnimatePresence initial={false}>
                     {pendingEmbedding && (

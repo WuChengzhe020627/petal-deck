@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { flushSync } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
+import { resolveStage, type Decision, type Message } from "@/lib/chat";
+import { mergeStage, stageMatches } from "@/lib/staging";
 import { CloseBehaviorModal } from "@/components/CloseBehaviorModal";
 import { LumenPanel } from "@/components/LumenPanel";
 import { MainCanvas } from "@/components/MainCanvas";
@@ -70,12 +74,18 @@ export function App() {
   const [uploads, setUploads] = useState<Record<string, "busy" | "failed">>({});
   const [vaultVersion, setVaultVersion] = useState(0);
   const [vaultBusy, setVaultBusy] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [indexVersion, setIndexVersion] = useState(0);
+  const [update, setUpdate] = useState<"update" | "installing" | "updateFailed">();
+  const busy = vaultBusy || applying;
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
 
   const [activeSpaceId, setActiveSpaceId] = useState<string>("");
   const [activePageId, setActivePageId] = useState<string>("");
+  const livePages = useRef(pages);
+  livePages.current = pages;
   const [editMode, setEditMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
@@ -139,14 +149,33 @@ export function App() {
     }
     const listeners = [
       listen("petal:close-requested", () => {
-        if (!vaultBusy) setCloseModalOpen(true);
+        if (!busy) setCloseModalOpen(true);
       }),
       listen("petal:quit-requested", () => {
-        if (!vaultBusy) void saves.flush().then(quitApp).catch(() => {});
+        if (!busy) void saves.flush().then(quitApp).catch(() => {});
       }),
     ];
     return () => { for (const sub of listeners) void sub.then((stop) => stop()); };
-  }, [saves, vaultBusy]);
+  }, [saves, busy]);
+
+  useEffect(() => {
+    if (!ready || !isTauriRuntime()) return;
+    void invoke<boolean>("check_update").then(available => {
+      if (available) setUpdate("update");
+    }).catch(() => {});
+  }, [ready]);
+
+  const installUpdate = async () => {
+    if (busy || update === "installing") return;
+    flushSync(() => { setVaultBusy(true); setUpdate("installing"); });
+    try {
+      await saves.flush();
+      await invoke("install_update");
+    } catch {
+      setUpdate("updateFailed");
+      setVaultBusy(false);
+    }
+  };
 
   const persistConfigDebounced = useCallback((nextConfig: AppConfig) => {
     saves.schedule("config", () => saveConfig(nextConfig), 340);
@@ -160,7 +189,7 @@ export function App() {
     [persistConfigDebounced],
   );
 
-  const dialogOpen = settingsOpen || closeModalOpen || lightboxState.index !== null;
+  const dialogOpen = busy || settingsOpen || closeModalOpen || lightboxState.index !== null;
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -241,6 +270,7 @@ export function App() {
   };
 
   const refreshWorkspace = (snap: WorkspaceSnapshot, restore: boolean) => {
+    setIndexVersion(value => value + 1);
     setCards(snap.cards);
     if (!restore) return;
     // An earlier backup can reuse the current IDs. Remount editor and diagram state.
@@ -445,8 +475,8 @@ export function App() {
           const item = await storeMediaFile({ spaceId: activeSpaceId, pageId: card.pageId, cardId, file });
           const latest = liveCards.current.find((c) => c.id === cardId);
           if (!latest) break;
-          const data = { items: [...(latest.data as MediaCardData).items, item] };
-          const next = { ...latest, data, updatedAt: Date.now() };
+          const data = { ...latest.data, items: [...(latest.data as MediaCardData).items, item] };
+          const next = { ...latest, data, updatedAt: item.createdAt };
           if (!isTauriRuntime()) await upsertCard(next);
           setCards((prev) => prev.map((c) => c.id === cardId ? next : c));
         } catch {
@@ -489,15 +519,57 @@ export function App() {
   };
 
   const handleCommitLayout = (patches: CardLayoutPatch[]) => {
-    const patchMap = new Map(patches.map((p) => [p.id, p]));
+    const updatedAt = Date.now();
+    const revisions = patches.map(p => ({ ...p, updatedAt }));
+    const patchMap = new Map(revisions.map((p) => [p.id, p]));
     setCards((prev) =>
       prev.map((c) => {
         const patch = patchMap.get(c.id);
         return patch ? { ...c, ...patch } : c;
       }),
     );
-    saves.enqueue(() => updateCardsLayout(patches));
+    saves.enqueue(() => {
+      const latest = new Map(liveCards.current.map(c => [c.id, c.updatedAt]));
+      return updateCardsLayout(revisions.map(p => ({ ...p, updatedAt: latest.get(p.id) ?? p.updatedAt })));
+    });
   };
+
+  const revealCard = (spaceId: string, pageId: string, cardId: string, mediaId?: string) => {
+    setSearchQuery("");
+    setActiveSpaceId(spaceId);
+    setActivePageId(pageId);
+    setSearchJump({ spaceId, pageId, cardId, mediaId, query: "" });
+  };
+
+  async function decideStage(message: Message, apply: boolean): Promise<Decision> {
+    const stage = message.stage;
+    if (!stage || busy || stage.status !== "pending") return "conflict";
+    const matches = () => livePages.current.some(p => p.id === stage.pageId && p.spaceId === stage.spaceId)
+      && stageMatches(stage, liveCards.current);
+    if (apply) {
+      const notes = new Set(stage.changes.flatMap(c => c.before?.type === "note" ? [c.before.id] : []));
+      for (const node of document.querySelectorAll<HTMLElement>(".petal-canvas .petal-prosemirror")) {
+        const id = node.closest<HTMLElement>("[data-card-id]")?.dataset.cardId;
+        if (id && notes.has(id) && !node.dispatchEvent(new Event("petal:check-note", { cancelable: true })))
+          return "conflict";
+      }
+      if (!matches()) return "conflict";
+    }
+    // Editing remains available throughout generation. Close the remaining
+    // check-to-commit window only during the user's explicit decision.
+    flushSync(() => setApplying(true));
+    try {
+      return await saves.transaction(async () => {
+        if (apply && !matches()) return "conflict";
+        const status = await resolveStage(message.id, stage, apply);
+        if (apply && status === "applied") {
+          setCards(prev => mergeStage(stage, prev));
+          revealCard(stage.spaceId, stage.pageId, stage.changes[0].after.id);
+        }
+        return status;
+      });
+    } finally { setApplying(false); }
+  }
 
   const handleCloseMinimize = async (remember: boolean) => {
     setCloseModalOpen(false);
@@ -539,7 +611,9 @@ export function App() {
         )}
 
         <Topbar
-          busy={vaultBusy}
+          busy={busy}
+          update={update}
+          onUpdate={() => void installUpdate()}
           hostPlatform={hostPlatform}
           sidebarCollapsed={config.sidebarCollapsed}
           aiPanelCollapsed={config.aiPanelCollapsed}
@@ -573,7 +647,7 @@ export function App() {
           onMaximizedChange={setIsMaximized}
         />
 
-        <div key={vaultVersion} inert={vaultBusy} className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
+        <div key={vaultVersion} inert={busy} className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
           {ready && (
             <>
               <Sidebar
@@ -630,11 +704,22 @@ export function App() {
               />
 
               <LumenPanel
-                collapsed={config.aiPanelCollapsed}
-                width={config.aiPanelWidth}
-                chatModels={config.chatModels}
-                activeChatModelId={config.activeChatModelId}
-                hasApiKey={Boolean(config.openrouterApiKey.trim())}
+                config={config}
+                cards={cards}
+                pages={pages}
+                spaces={spaces}
+                pageId={activePage?.id ?? ""}
+                saves={saves}
+                vaultBusy={vaultBusy}
+                indexVersion={indexVersion}
+                onResolve={decideStage}
+                onJump={hit => {
+                  const card = liveCards.current.find(c => c.id === hit.cardId);
+                  if (!card) return;
+                  const mediaId = card.type === "media" ? (card.data as MediaCardData).items
+                    .find(item => (item.assetId ?? item.id) === hit.assetId)?.id : undefined;
+                  revealCard(hit.spaceId, hit.pageId, hit.cardId, mediaId);
+                }}
                 onWidthChange={(aiPanelWidth) =>
                   setConfig((prev) => ({ ...prev, aiPanelWidth }))
                 }

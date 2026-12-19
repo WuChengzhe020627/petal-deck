@@ -1,4 +1,6 @@
 mod db;
+mod lumen;
+mod updates;
 mod vault;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use tauri_plugin_opener::OpenerExt;
@@ -159,9 +161,13 @@ async fn run_db<R: Send + 'static>(
     app: tauri::AppHandle,
     operation: impl FnOnce(&DbState) -> Result<R, String> + Send + 'static,
 ) -> Result<R, String> {
-    tauri::async_runtime::spawn_blocking(move || operation(&app.state::<DbState>()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<DbState>();
+        db.ensure_ready()?;
+        operation(&db)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -198,12 +204,7 @@ async fn import_vault_bytes(
 
 #[tauri::command]
 async fn save_config(app: tauri::AppHandle, config: AppConfig) -> Result<AppConfig, String> {
-    run_db(app, move |db| {
-        // Serialize the temporary file and rename with vault import and export.
-        let _guard = db.conn.lock().map_err(|_| "Database lock poisoned")?;
-        db.save_config(&config)
-    })
-    .await
+    run_db(app, move |db| db.save_config(&config)).await
 }
 
 #[tauri::command]
@@ -234,12 +235,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("Could not resolve app_data_dir: {e}"))?;
-            let db_state = DbState::initialize(data_dir)?;
+            let db_state = DbState::open(data_dir)?;
             app.manage(db_state);
 
             let open_item = MenuItemBuilder::with_id("open", "Open PetalDeck").build(app)?;
@@ -327,6 +329,20 @@ pub fn run() {
             open_data_folder,
             open_vault_file,
             search_cards,
+            lumen::chat_sessions,
+            lumen::chat_messages,
+            lumen::append_chat,
+            lumen::rename_chat,
+            lumen::delete_chat,
+            lumen::resolve_stage,
+            lumen::pending_chunks,
+            lumen::store_embeddings,
+            lumen::retrieve,
+            lumen::valid_chunks,
+            lumen::asset_revision,
+            lumen::extract_document,
+            updates::check_update,
+            updates::install_update,
             reindex,
             export_vault,
             import_vault,

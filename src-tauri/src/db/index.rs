@@ -1,4 +1,4 @@
-use super::{extract, media, DbState};
+use super::{extract, media, rag::ChunkIndex, DbState};
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::path::Path;
@@ -37,7 +37,9 @@ impl DbState {
         let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         rebuild_index(&tx, &self.data_dir)?;
-        tx.commit().map_err(|e| e.to_string())
+        tx.commit().map_err(|e| e.to_string())?;
+        self.invalidate_embedding_jobs();
+        Ok(())
     }
 }
 
@@ -54,7 +56,9 @@ pub(crate) fn rebuild_index(conn: &Connection, data_dir: &Path) -> Result<(), St
         .map_err(|e| e.to_string())?;
     for (id, rel) in assets {
         let path = media::asset_path(data_dir, &id, &rel)?;
-        let Ok(metadata) = path.metadata() else {
+        let Some(metadata) = path.metadata().ok().filter(|m| m.is_file()) else {
+            conn.execute("UPDATE assets SET extracted_text='' WHERE id=?1", [&id])
+                .map_err(|e| e.to_string())?;
             continue;
         };
         conn.execute(
@@ -62,12 +66,11 @@ pub(crate) fn rebuild_index(conn: &Connection, data_dir: &Path) -> Result<(), St
             params![metadata.len() as i64, id],
         )
         .map_err(|e| e.to_string())?;
-        if !metadata.is_file() {
-            continue;
-        }
         // The UUID file's extension is authoritative, even for old browser
-        // uploads with an incorrect MIME type. Keep previous text if unreadable.
-        if let Some(text) = extract::from_file(&rel, &path, metadata.len()) {
+        // uploads with an incorrect MIME type. Do not retain an old text layer
+        // when a supported file has become unreadable or is now a scan.
+        if media::asset_type(&path).is_some() {
+            let text = extract::from_file(&rel, &path, metadata.len()).unwrap_or_default();
             conn.execute(
                 "UPDATE assets SET extracted_text=?1 WHERE id=?2",
                 params![text, id],
@@ -75,8 +78,13 @@ pub(crate) fn rebuild_index(conn: &Connection, data_dir: &Path) -> Result<(), St
             .map_err(|e| e.to_string())?;
         }
     }
-    conn.execute_batch("DELETE FROM fts_index; DELETE FROM fts_rows; DELETE FROM card_assets;")
-        .map_err(|e| e.to_string())?;
+    // Imported vectors are untrusted. Legacy chunks with no card reference
+    // are opaque backup data and never participate in retrieval.
+    conn.execute_batch(
+        "DELETE FROM fts_index; DELETE FROM fts_rows; DELETE FROM card_assets;
+         DELETE FROM chunks WHERE card_id IS NOT NULL;",
+    )
+    .map_err(|e| e.to_string())?;
     let ids = conn
         .prepare("SELECT id FROM cards")
         .and_then(|mut s| {
@@ -100,6 +108,7 @@ pub(super) fn index_card(conn: &Connection, id: &str) -> rusqlite::Result<()> {
         )?;
     conn.execute("DELETE FROM card_assets WHERE card_id=?1", [id])?;
     let mut data: Value = serde_json::from_str(&json).unwrap_or_default();
+    let mut chunks = ChunkIndex::new(conn, &space_id, &page_id, id)?;
     let text = if kind == "media" {
         if media::strip_paths(&mut data) {
             conn.execute(
@@ -114,19 +123,43 @@ pub(super) fn index_card(conn: &Connection, id: &str) -> rusqlite::Result<()> {
             params![id, json],
         )?;
         let mut names = card_text(&kind, &data);
+        let mut caption = normalize(&title);
+        for item in list(&data, "items")
+            .iter()
+            .filter(|item| item["assetId"].is_null())
+        {
+            if let Some(name) = item["name"].as_str() {
+                caption.push('\n');
+                caption.push_str(name);
+            }
+        }
+        chunks.document(None, &caption, "")?;
         let mut stmt = conn.prepare(
-            "SELECT a.extracted_text FROM card_assets ca JOIN assets a ON a.id=ca.asset_id
-             WHERE ca.card_id=?1 AND a.extracted_text<>'' ORDER BY a.created_at",
+            "SELECT a.id, a.original_name, a.rel_path, a.extracted_text
+             FROM card_assets ca JOIN assets a ON a.id=ca.asset_id
+             WHERE ca.card_id=?1 ORDER BY a.created_at, a.id",
         )?;
         let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
+            if media::asset_type(Path::new(row.get_ref(2)?.as_str()?)).is_none() {
+                continue;
+            }
+            let text = normalize(row.get_ref(3)?.as_str()?);
+            chunks.document(
+                Some(row.get_ref(0)?.as_str()?),
+                row.get_ref(1)?.as_str()?,
+                &text,
+            )?;
             names.push('\n');
-            names.push_str(&normalize(row.get_ref(0)?.as_str()?));
+            names.push_str(&text);
         }
         names
     } else {
-        card_text(&kind, &data)
+        let text = card_text(&kind, &data);
+        chunks.document(None, &normalize(&title), &text)?;
+        text
     };
+    chunks.finish()?;
     // card_id is UNINDEXED in FTS5. A stable integer key lets us replace one
     // card by rowid without scanning all documents on every debounced edit.
     conn.execute("INSERT OR IGNORE INTO fts_rows(card_id) VALUES (?1)", [id])?;

@@ -239,6 +239,19 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
 
   const showSlash = editMode && focused && slashState !== null && filteredSlash.length > 0;
   useLayoutEffect(() => {
+    if (!editor || !editMode) return;
+    // Chromium can deliver an input before ProseMirror observes the DOM
+    // mutation. A preview must not commit in that gap, including during IME.
+    const dom = editor.view.dom;
+    const check = (event: Event) => {
+      if (editor.view.composing || dom.textContent !== editor.state.doc.textContent ||
+        syncedHtml.current !== data.html) event.preventDefault();
+    };
+    dom.addEventListener("petal:check-note", check);
+    return () => dom.removeEventListener("petal:check-note", check);
+  }, [editor, editMode, data.html]);
+
+  useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!editor || !showSlash || !slashState || !menu) return;
     let anchor: { left: number; top: number };

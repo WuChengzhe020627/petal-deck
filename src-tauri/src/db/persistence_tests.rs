@@ -142,6 +142,277 @@ fn upload(bytes: &[u8]) -> StoreAssetInput {
     }
 }
 
+fn enable_semantic(db: &DbState, model: &str) -> Result<AppConfig, String> {
+    db.save_config(&AppConfig {
+        semantic_search: true,
+        embedding_model: model.into(),
+        ..db.load_config()?
+    })
+}
+
+#[test]
+fn hybrid_search_uses_both_rankings_and_honors_scope() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    db.conn.lock().unwrap().execute_batch(
+        "INSERT INTO spaces(id,name,created_at,updated_at) VALUES('t','Other',1,1);
+         INSERT INTO pages(id,space_id,title,created_at,updated_at) VALUES('r','t','Other page',1,1);",
+    )?;
+    let note = |id: &str, page: &str, title: &str, body: &str| CardRecord {
+        id: id.into(),
+        page_id: page.into(),
+        title: title.into(),
+        ..card("note", json!({"html":format!("<p>{body}</p>")}))
+    };
+    db.seed_workspace(
+        &[],
+        &[],
+        &[
+            note("keyword", "p", "Orion", "Glossary"),
+            note("both", "p", "Map", "Orion constellation"),
+            note("semantic", "r", "Stars", "Hunter"),
+            note("unrelated", "q", "Food", "Dinner"),
+        ],
+    )?;
+    let search = |page| db.retrieve("What is Orion?", page, "model-a", vec![1.0, 0.0]);
+    assert!(db.pending_chunks(None, "model-a")?.is_empty());
+    assert_eq!(search(None)?[0].card_id, "keyword");
+    enable_semantic(&db, "model-a")?;
+    assert_eq!(db.pending_chunks(Some("p"), "model-a")?.len(), 2);
+    let rows = db
+        .pending_chunks(None, "model-a")?
+        .into_iter()
+        .map(|chunk| rag::Embedding {
+            id: chunk.id,
+            vector: if chunk.content.contains("Hunter") {
+                vec![1.0, 0.0]
+            } else if chunk.content.contains("constellation") {
+                vec![8.0, 6.0]
+            } else {
+                vec![0.0, 1.0]
+            },
+        })
+        .collect();
+    db.store_embeddings("model-a", rows)?;
+    assert!(db.pending_chunks(None, "model-a")?.is_empty());
+    let hits = search(None)?;
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0].card_id, "both");
+    let remote = hits.iter().find(|hit| hit.card_id == "semantic").unwrap();
+    assert_eq!((&*remote.space_id, &*remote.page_id), ("t", "r"));
+    assert_eq!(search(Some("p"))?.len(), 2);
+    assert!(search(Some("q"))?.is_empty());
+    assert_eq!(
+        db.retrieve("Orion", None, "other-model", vec![1.0, 0.0])?
+            .len(),
+        2
+    );
+    assert_eq!(db.retrieve("Orion", None, "model-a", vec![])?.len(), 2);
+    assert!(db.retrieve("\" OR *", None, "", vec![])?.is_empty());
+    db.delete_space("t")?;
+    assert!(db.valid_chunks(vec![remote.id.clone()])?.is_empty());
+    assert_eq!(search(None)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn m2_upgrade_backfills_and_drains_only_the_selected_page_in_batches() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    let cards = (0..19)
+        .map(|i| CardRecord {
+            id: format!("note-{i}"),
+            page_id: if i == 18 { "q".into() } else { "p".into() },
+            y: i * 15,
+            h: 15,
+            ..card("note", json!({"html":format!("<p>Finding {i}</p>")}))
+        })
+        .collect::<Vec<_>>();
+    db.seed_workspace(&[], &[], &cards)?;
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("PRAGMA user_version=3; DELETE FROM chunks; DROP INDEX chunks_by_model;")?;
+    drop(db);
+    let db = DbState::open(root.path().into())?;
+    assert_eq!(
+        db.conn
+            .lock()
+            .unwrap()
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
+        3
+    );
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                db.ensure_ready().unwrap();
+                assert_eq!(
+                    db.retrieve("Finding", Some("p"), "", vec![]).unwrap().len(),
+                    8
+                );
+            });
+        }
+        assert_eq!(db.load_workspace().unwrap().cards[1].y, 15);
+    });
+    enable_semantic(&db, "model")?;
+    for count in [16, 2] {
+        let batch = db.pending_chunks(Some("p"), "model")?;
+        assert_eq!(batch.len(), count);
+        assert!(batch.iter().all(|item| !item.content.contains("18")));
+        let mut rows = batch
+            .into_iter()
+            .map(|item| rag::Embedding {
+                id: item.id,
+                vector: vec![1.0, 0.0],
+            })
+            .collect::<Vec<_>>();
+        rows[0].vector.push(0.0);
+        assert!(db.store_embeddings("model", rows).is_err());
+        let batch = db.pending_chunks(Some("p"), "model")?;
+        assert_eq!(batch.len(), count);
+        db.store_embeddings(
+            "model",
+            batch
+                .into_iter()
+                .map(|item| rag::Embedding {
+                    id: item.id,
+                    vector: vec![1.0, 0.0],
+                })
+                .collect(),
+        )?;
+    }
+    drop(db);
+    let db = DbState::initialize(root.path().into())?;
+    assert!(db.pending_chunks(Some("p"), "model")?.is_empty());
+    assert_eq!(db.pending_chunks(None, "model")?.len(), 1);
+    assert_eq!(
+        db.retrieve("unrelated", Some("p"), "model", vec![1.0, 0.0])?
+            .len(),
+        8
+    );
+    Ok(())
+}
+
+#[test]
+fn model_switch_rebuild_and_edit_reject_late_embeddings() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    let mut note = card("note", json!({"html":"<p>First revision</p>"}));
+    db.upsert_card(&note)?;
+    enable_semantic(&db, "first")?;
+    let pending = |model| db.pending_chunks(None, model);
+    let original = pending("first")?.remove(0);
+    let store = |model, id: &str, vector| {
+        db.store_embeddings(
+            model,
+            vec![rag::Embedding {
+                id: id.to_owned(),
+                vector,
+            }],
+        )
+    };
+    let citation = db.retrieve("revision", None, "", vec![])?.remove(0).id;
+    assert!(store("first", &original.id, vec![f32::NAN]).is_err());
+    assert!(store("first", &original.id, vec![0.0]).is_err());
+    store("first", &original.id, vec![0.5, -0.5])?;
+    note.tint = "rose".into();
+    db.upsert_card(&note)?;
+    assert!(pending("first")?.is_empty());
+    enable_semantic(&db, "second")?;
+    assert!(pending("first")?.is_empty());
+    assert!(db.conn.lock().unwrap().query_row(
+        "SELECT model='' AND embedding_blob IS NULL FROM chunks",
+        [],
+        |row| row.get::<_, bool>(0)
+    )?);
+    let next = pending("second")?.remove(0);
+    store("first", &original.id, vec![1.0, 1.0])?;
+    store("second", &next.id, vec![1.0, 0.0, 0.0])?;
+    assert_eq!(
+        db.retrieve("new", None, "second", vec![2.0, 0.0, 0.0])?
+            .len(),
+        1
+    );
+    assert!(db
+        .retrieve("new", None, "second", vec![1.0, 0.0])?
+        .is_empty());
+    assert_eq!(pending("second")?.len(), 1);
+    enable_semantic(&db, "first")?;
+    store("first", &original.id, vec![1.0, 0.0])?;
+    let job = pending("first")?.remove(0);
+    db.reindex()?;
+    store("first", &job.id, vec![1.0, 0.0])?;
+    assert_eq!(db.valid_chunks(vec![citation.clone()])?.len(), 1);
+    let obsolete = pending("first")?.remove(0);
+    note.data = json!({"html":"<p>Latest version</p>"});
+    db.upsert_card(&note)?;
+    store("first", &obsolete.id, vec![1.0, 0.0])?;
+    assert!(db.valid_chunks(vec![citation])?.is_empty());
+    assert!(db
+        .retrieve("revision", None, "first", vec![1.0, 0.0])?
+        .is_empty());
+    let fresh = pending("first")?.remove(0);
+    assert!(fresh.content.contains("Latest"));
+    db.delete_card(&note.id)?;
+    store("first", &fresh.id, vec![1.0, 0.0])?;
+    assert!(db
+        .retrieve("Latest", None, "first", vec![1.0, 0.0])?
+        .is_empty());
+    Ok(())
+}
+
+#[test]
+fn long_attachment_passages_follow_each_copy_and_external_reindex() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    db.upsert_card(&card("media", json!({"items":[]})))?;
+    let mut content = "研究".repeat(498);
+    content.push_str("UnicodeBoundary");
+    content.push_str(&" paragraph ".repeat(900));
+    content.push_str("知识 最终结论");
+    let file = db.store_asset(upload(content.as_bytes()))?;
+    let file_revision = db.asset_revision("media", &file.id)?;
+    assert!(file_revision.starts_with("file:"));
+    assert!(db.asset_revision("missing", &file.id).is_err());
+    assert!(db
+        .valid_chunks(vec!["file::".into(), "file:!::!.exe".into()])?
+        .is_empty());
+    db.reindex()?;
+    assert_eq!(file_revision, db.asset_revision("media", &file.id)?);
+    let search = |query| db.retrieve(query, None, "", vec![]);
+    assert!(!search("UnicodeBoundary")?.is_empty());
+    let late = search("知识")?.remove(0);
+    assert_eq!(late.asset_id.as_deref(), Some(file.id.as_str()));
+    assert!(late.content.chars().count() <= 1000);
+    assert!(late.content.contains("最终结论"));
+    let mut copy = db.load_workspace()?.cards.remove(0);
+    copy.id = "clone".into();
+    copy.page_id = "q".into();
+    db.upsert_card(&copy)?;
+    let copied = db.asset_revision("clone", &file.id)?;
+    assert_ne!(copied, file_revision);
+    assert_eq!(search("最终结论")?.len(), 2);
+    db.delete_page("p")?;
+    assert_eq!(
+        db.valid_chunks(vec![late.id, file_revision, copied.clone()])?,
+        std::slice::from_ref(&copied)
+    );
+    let surviving = search("知识")?.remove(0);
+    assert_eq!(surviving.card_id, "clone");
+    fs::write(&file.abs_path, format!("{content} Additional notes"))?;
+    db.reindex()?;
+    assert!(db.valid_chunks(vec![copied])?.is_empty());
+    fs::write(&file.abs_path, "Revised attachment")?;
+    db.reindex()?;
+    assert!(db.valid_chunks(vec![surviving.id])?.is_empty());
+    assert!(search("知识")?.is_empty());
+    assert_eq!(search("revised")?.len(), 1);
+    copy.data = json!({"items":[]});
+    db.upsert_card(&copy)?;
+    assert!(search("revised")?.is_empty());
+    Ok(())
+}
+
 #[test]
 fn media_reference_lifetime_and_atomic_upload() -> Test {
     let root = tempdir()?;
@@ -384,6 +655,14 @@ fn commit_failure_rolls_back_file_card_and_index() -> Test {
     assert!(snapshot.assets.is_empty());
     assert_eq!(snapshot.cards[0].data["items"], json!([]));
     assert!(db.search_cards("Uncommitted")?.is_empty());
+    assert_eq!(
+        db.conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT count(*) FROM chunks", [], |row| row
+                .get::<_, i64>(0))?,
+        0
+    );
     Ok(())
 }
 
