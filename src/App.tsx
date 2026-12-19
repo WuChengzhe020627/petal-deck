@@ -218,10 +218,10 @@ export function App() {
   );
 
   const term = searchQuery.trim().replace(/\s+/g, " ");
-  const indexed = useIndexedMatches(term, cards, saves);
+  const { ranks, files, pending } = useIndexedMatches(term, cards, saves, activePageId);
   const results = useMemo(
-    () => searchWorkspace(spaces, pages, cards, term, activePageId, indexed),
-    [spaces, pages, cards, term, activePageId, indexed],
+    () => searchWorkspace(spaces, pages, cards, term, activePageId, ranks, files),
+    [spaces, pages, cards, term, activePageId, ranks, files],
   );
   const matchedCardIds = useMemo(
     () => new Set(results.flatMap((hit) => hit.cardId ? [hit.cardId] : [])),
@@ -546,7 +546,7 @@ export function App() {
           editMode={editMode}
           searchQuery={searchQuery}
           results={results}
-          indexPending={indexed === null}
+          indexPending={pending}
           find={find}
           onNavigate={(step) => setSearchJump({ spaceId: activeSpaceId, pageId: activePageId, query: term, step })}
           onSelectResult={({ spaceId, pageId, cardId, mediaId }) => {
@@ -614,6 +614,7 @@ export function App() {
                 matchedCardIds={matchedCardIds}
                 searchJump={searchJump}
                 findQuery={term}
+                fileMatches={files}
                 onFind={setFind}
                 uploads={uploads}
                 onUpload={handleUpload}

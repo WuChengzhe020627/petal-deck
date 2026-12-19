@@ -3,6 +3,8 @@ import { en } from "@/i18n/en";
 import { sampleArtwork } from "@/data/seed";
 import { detectHostPlatform, isTauriRuntime } from "./platform";
 import { railWidth } from "./railWidth";
+import assetTypes from "./assetTypes.json";
+import { registerAsset, resetAssetSearch } from "./assetSearch";
 import type {
   AppConfig,
   AssetRecord,
@@ -17,28 +19,15 @@ import type {
 
 const LS_WORKSPACE_KEY = "petaldeck.workspace.v1";
 
-// Keep extracted text out of the serialized card payload.
-const assetText = new Map<string, string>();
+export const acceptedFiles = Object.keys(assetTypes).map((ext) => "." + ext).join(",");
 const assetPaths = new Map<string, string>();
 let previewApiKey = "";
 
-function isTextFile(name: string, mimeType: string) {
-  return mimeType.startsWith("text/") || /\.(md|txt|csv|tsv|json)$/i.test(name);
-}
-
-export function mediaSearchText(item: MediaItem): string {
-  const saved = assetText.get(item.assetId ?? item.id);
-  if (saved !== undefined) return saved;
-  // Browser-only workspaces keep the original file in a data URL.
-  if (!item.previewUrl || !isTextFile(item.name, item.mimeType)) return "";
-  const base64 = item.previewUrl.split(";base64,")[1];
-  if (!base64) return "";
-  try {
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
-  } catch {
-    return "";
-  }
+function fileType(name: string): string {
+  if (/[/\\:\x00-\x1f\x7f-\x9f]/.test(name)) throw new Error("Invalid file name");
+  const ext = name.match(/^.+\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+  if (!ext || !Object.hasOwn(assetTypes, ext)) throw new Error("Unsupported file type");
+  return assetTypes[ext as keyof typeof assetTypes];
 }
 
 export const DEFAULT_CHAT_MODELS: SavedChatModel[] = [
@@ -137,11 +126,11 @@ function writeLocalSnapshot(snapshot: WorkspaceSnapshot): void {
 export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
   if (isTauriRuntime()) {
     const snap = await invoke<WorkspaceSnapshot>("load_workspace");
-    assetText.clear();
+    resetAssetSearch();
     assetPaths.clear();
     for (const asset of snap.assets) {
       assetPaths.set(asset.id, asset.absPath);
-      if (asset.extractedText) assetText.set(asset.id, asset.extractedText);
+      registerAsset(asset);
     }
     return {
       ...snap,
@@ -298,20 +287,20 @@ export async function storeMediaFile(params: {
   file: File | string;
 }): Promise<MediaItem> {
   const { spaceId, pageId, cardId, file } = params;
+  const mimeType = typeof file === "string" ? "" : fileType(file.name);
   if (isTauriRuntime()) {
     const owner = { spaceId, pageId, cardId };
     const record = typeof file === "string"
       ? await invoke<AssetRecord>("store_asset_path", { path: file, ...owner })
-      : await invoke<AssetRecord>("store_asset", {
-          input: {
-            ...owner,
-            originalName: file.name,
-            mimeType: file.type || "application/octet-stream",
-            base64Data: await readFileAsBase64(file),
+      : await invoke<AssetRecord>("store_asset", await file.arrayBuffer(), {
+          headers: {
+            "x-petal-asset": btoa(String.fromCharCode(...new TextEncoder().encode(
+              JSON.stringify({ ...owner, originalName: file.name }),
+            ))),
           },
         });
     assetPaths.set(record.id, record.absPath);
-    if (record.extractedText) assetText.set(record.id, record.extractedText);
+    registerAsset(record);
     return {
       id: record.id,
       assetId: record.id,
@@ -326,11 +315,11 @@ export async function storeMediaFile(params: {
 
   if (typeof file === "string") throw new Error("Expected a dropped file");
   const base64Data = await readFileAsBase64(file);
-  const dataUrl = `data:${file.type || "application/octet-stream"};base64,${base64Data}`;
+  const dataUrl = `data:${mimeType};base64,${base64Data}`;
   return {
     id: crypto.randomUUID(),
     name: file.name,
-    mimeType: file.type || "application/octet-stream",
+    mimeType,
     sizeBytes: file.size,
     previewUrl: dataUrl,
     createdAt: Date.now(),

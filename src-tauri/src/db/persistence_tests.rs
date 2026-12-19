@@ -1,5 +1,4 @@
 use super::*;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde_json::json;
 use std::{
     io::{Cursor, Write},
@@ -139,8 +138,7 @@ fn upload(bytes: &[u8]) -> StoreAssetInput {
         page_id: "p".into(),
         card_id: "media".into(),
         original_name: "memo.md".into(),
-        mime_type: "text/markdown".into(),
-        base64_data: BASE64.encode(bytes),
+        bytes: bytes.to_vec(),
     }
 }
 
@@ -225,6 +223,147 @@ fn pasted_paths_copy_local_files_and_only_open_vault_documents() -> Test {
     assert_eq!(db.load_workspace()?.assets.len(), 2);
     fs::remove_file(&copy)?;
     assert!(db.openable_asset_path(&saved.id).is_err());
+    Ok(())
+}
+
+#[test]
+fn allowed_files_share_one_policy_for_both_upload_routes_and_opening() -> Test {
+    let root = tempdir()?;
+    let db = fixture(&root.path().join("Research workspace"));
+    db.upsert_card(&card("media", json!({"items":[]})))?;
+    let types: std::collections::BTreeMap<&str, &str> =
+        serde_json::from_str(include_str!("../../../src/lib/assetTypes.json"))?;
+    for (ext, mime) in types {
+        let name = format!("测试 Example.{}", ext.to_ascii_uppercase());
+        let contents = format!("Example contents for {ext}");
+        let source = root.path().join(&name);
+        fs::write(&source, &contents)?;
+        let mut input = upload(contents.as_bytes());
+        input.original_name = name.clone();
+        let dropped = db.store_asset(input)?;
+        let pasted = db.store_asset_path(
+            &source.to_string_lossy(),
+            "s".into(),
+            "p".into(),
+            "media".into(),
+        )?;
+        for item in [dropped, pasted] {
+            assert_eq!(item.mime_type, mime, "{ext}");
+            assert_eq!(item.original_name, name);
+            assert_eq!(fs::read_to_string(&item.abs_path)?, contents);
+            if mime.starts_with("image/") {
+                assert!(!item.has_text);
+                assert!(db.openable_asset_path(&item.id).is_err());
+                continue;
+            }
+            let copy = db.openable_asset_path(&item.id)?;
+            assert_eq!(copy.extension().unwrap(), ext);
+            let (target, viewer) = DbState::asset_opener(&copy)?;
+            if mime.starts_with("text/") || mime == "application/json" {
+                assert!(item.has_text, "{ext}");
+                assert_eq!(db.asset_text(&item.id)?, contents);
+            }
+            if mime == "text/plain" && ext != "txt" {
+                #[cfg(windows)]
+                {
+                    assert_eq!(target, format!("\"{}\"", copy.display()));
+                    let app = Path::new(viewer.as_deref().unwrap());
+                    assert!(app.is_absolute() && app.ends_with("notepad.exe"), "{app:?}");
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    assert_eq!(target, copy.to_string_lossy());
+                    assert_eq!(viewer.as_deref(), Some("/System/Applications/TextEdit.app"));
+                }
+            } else {
+                assert_eq!(target, copy.to_string_lossy());
+                assert!(viewer.is_none());
+            }
+        }
+    }
+    assert_eq!(db.search_cards("contents for rs")?, ["media"]);
+    Ok(())
+}
+
+#[test]
+fn dangerous_and_unrecognized_types_never_reach_the_vault() -> Test {
+    let root = tempdir()?;
+    let db = fixture(&root.path().join("workspace"));
+    db.upsert_card(&card("media", json!({"items":[]})))?;
+    for suffix in [
+        "EXE", "msi", "app", "cmd", "Bat", "com", "ps1", "vbs", "js", "command", "py", "sh", "lnk",
+        "url", "hta", "html", "reg", "docm", "xlsm", "unknown",
+    ] {
+        let name = format!("disguised.pdf.{suffix}");
+        let source = root.path().join(&name);
+        fs::write(&source, "Rejected")?;
+        let mut input: StoreAssetInput = serde_json::from_value(json!({
+            "spaceId":"s","pageId":"p","cardId":"media",
+            "originalName":name,"mimeType":"text/plain"
+        }))?;
+        input.bytes = b"Rejected".to_vec();
+        assert!(db.store_asset(input).is_err(), "{suffix}");
+        assert!(
+            db.store_asset_path(
+                &source.to_string_lossy(),
+                "s".into(),
+                "p".into(),
+                "media".into()
+            )
+            .is_err(),
+            "{suffix}"
+        );
+    }
+    for name in [
+        "../note.md",
+        r"dir\note.md",
+        "doc.exe:note.md",
+        "empty",
+        "a\0.md",
+        "a.md.",
+    ] {
+        let mut input = upload(b"Rejected");
+        input.original_name = name.into();
+        assert!(db.store_asset(input).is_err(), "{name:?}");
+    }
+    let snapshot = db.load_workspace()?;
+    assert!(snapshot.assets.is_empty());
+    assert_eq!(snapshot.cards[0].data["items"], json!([]));
+    assert!(fs::read_dir(&db.files_dir)?.next().is_none());
+    assert!(db.search_cards("Rejected")?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn reindex_and_open_trust_the_vault_extension_over_legacy_mime() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    db.upsert_card(&card("media", json!({"items":[]})))?;
+    let mut input = upload(b"original");
+    input.original_name = "Document.TS".into();
+    let file = db.store_asset(input)?;
+    db.conn.lock().unwrap().execute_batch(
+        "UPDATE assets SET mime_type='image/png';
+         UPDATE cards SET data_json=json_set(data_json, '$.items[0].mimeType', 'image/png');",
+    )?;
+    fs::write(&file.abs_path, "Updated source")?;
+    db.reindex()?;
+    let snapshot = db.load_workspace()?;
+    assert_eq!(snapshot.cards[0].data["items"][0]["mimeType"], "text/plain");
+    assert_eq!(db.asset_text(&file.id)?, "Updated source");
+    assert_eq!(db.search_cards("updated source")?, ["media"]);
+    assert!(db.openable_asset_path(&file.id)?.ends_with(&file.rel_path));
+
+    // A legacy attachment may have text/plain metadata but an unsafe path.
+    let rel = format!("files/{}.cmd", file.id);
+    fs::rename(&file.abs_path, root.path().join(&rel))?;
+    db.conn.lock().unwrap().execute(
+        "UPDATE assets SET original_name='Document.txt', mime_type='text/plain', rel_path=?1",
+        [rel],
+    )?;
+    db.reindex()?;
+    assert_eq!(db.asset_text(&file.id)?, "Updated source");
+    assert!(db.openable_asset_path(&file.id).is_err());
     Ok(())
 }
 
@@ -335,7 +474,7 @@ fn extracts_office_documents_and_encoded_text() {
         r#"<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t>Ri</w:t></w:r><w:r><w:t>sk &amp; re&#x77;ard</w:t></w:r></w:p></w:body></w:document>"#,
     )]);
     assert_eq!(
-        extract::extract("Test.docx", "", &doc).unwrap().trim(),
+        extract::extract("Test.docx", &doc).unwrap().trim(),
         "Risk & reward"
     );
     let book = office(&[
@@ -360,14 +499,14 @@ fn extracts_office_documents_and_encoded_text() {
             r#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>412</v></c></row></sheetData></worksheet>"#,
         ),
     ]);
-    let text = extract::extract("Test.XLSX", "", &book).unwrap();
+    let text = extract::extract("Test.XLSX", &book).unwrap();
     assert!(text.contains("Baseline") && text.contains("412"), "{text}");
     assert_eq!(
-        extract::extract("Test.txt", "", b"\xff\xfeM\0e\0m\0o\0").unwrap(),
+        extract::extract("Test.txt", b"\xff\xfeM\0e\0m\0o\0").unwrap(),
         "Memo"
     );
     for name in ["image.png", "broken.pdf", "broken.xlsx", "broken.docx"] {
-        assert!(extract::extract(name, "", b"bad bytes").is_none());
+        assert!(extract::extract(name, b"bad bytes").is_none());
     }
 }
 
@@ -393,7 +532,7 @@ fn extracts_pdf_text_layer() -> Test {
     doc.trailer.set("Root", root);
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes)?;
-    let text = extract::extract("test.pdf", "", &bytes).unwrap();
+    let text = extract::extract("test.pdf", &bytes).unwrap();
     assert!(text.contains("Market research"), "{text}");
     Ok(())
 }

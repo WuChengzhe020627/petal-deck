@@ -1,43 +1,49 @@
 use super::{extract, index, now_ms, AssetRecord, CardRecord, DbState, StoreAssetInput};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rusqlite::{params, Connection, Transaction};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs,
-    io::{self, Read},
+    io::{self, Cursor, Read},
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-fn mime_for(path: &Path) -> Option<&'static str> {
+// Shared with the browser picker. Never use a caller-supplied MIME type to
+// decide whether a file can be stored, parsed or launched.
+static ASSET_TYPES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/lib/assetTypes.json"))
+        .expect("Invalid built-in asset types")
+});
+
+pub(super) fn asset_type(path: &Path) -> Option<(String, &'static str)> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "pdf" => "application/pdf",
-        "doc" => "application/msword",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "xls" => "application/vnd.ms-excel",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "md" | "markdown" => "text/markdown",
-        "txt" => "text/plain",
-        "csv" => "text/csv",
-        "tsv" => "text/tab-separated-values",
-        "json" => "application/json",
-        "rtf" => "application/rtf",
-        "png" => "image/png",
-        "jpg" | "jpeg" | "jfif" => "image/jpeg",
-        "bmp" => "image/bmp",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "svg" => "image/svg+xml",
-        "heic" => "image/heic",
-        "heif" => "image/heif",
-        "tiff" | "tif" => "image/tiff",
-        _ => return None,
-    })
+    let mime = *ASSET_TYPES.get(ext.as_str())?;
+    Some((ext, mime))
+}
+
+fn document_type(path: &Path) -> Result<(String, &'static str), String> {
+    // Images stay in the in-app Lightbox, including SVGs.
+    asset_type(path)
+        .filter(|(_, mime)| !mime.starts_with("image/"))
+        .ok_or_else(|| "Unsupported document".into())
+}
+
+#[cfg(windows)]
+fn system_notepad() -> Result<String, String> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    // Resolve the trusted OS directory, never the current directory or PATH.
+    let mut buf = [0u16; 260];
+    // SAFETY: buf is writable for the stated number of UTF-16 code units.
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Err("Cannot locate the system directory".into());
+    }
+    let directory = String::from_utf16(&buf[..len]).map_err(|e| e.to_string())?;
+    Ok(format!(r"{directory}\notepad.exe"))
 }
 
 pub(super) fn asset_path(root: &Path, id: &str, rel: &str) -> Result<PathBuf, String> {
@@ -133,6 +139,10 @@ pub(super) fn resolve_paths(cards: &mut [CardRecord], assets: &[AssetRecord]) {
         if let Some(items) = card.data.get_mut("items").and_then(Value::as_array_mut) {
             for item in items {
                 if let Some(a) = item["assetId"].as_str().and_then(|id| by_id.get(id)) {
+                    // Old drops could carry a browser's generic or wrong MIME type.
+                    if let Some((_, mime)) = asset_type(Path::new(&a.rel_path)) {
+                        item["mimeType"] = json!(mime);
+                    }
                     item["absPath"] = json!(a.abs_path);
                     item["relPath"] = json!(a.rel_path);
                     item["sizeBytes"] = json!(a.size_bytes);
@@ -155,10 +165,29 @@ impl DbState {
             )
             .map_err(|e| e.to_string())?;
         let path = asset_path(&self.data_dir, asset_id, &rel)?;
-        if !mime_for(&path).is_some_and(|mime| !mime.starts_with("image/")) || !path.is_file() {
-            return Err("Unsupported or missing document".into());
+        document_type(&path)?;
+        if !path.is_file() {
+            return Err("Missing document".into());
         }
         Ok(path)
+    }
+
+    // Source files may have executable, video or missing file associations.
+    // Keep their suffixes for portability while opening them strictly as text.
+    pub fn asset_opener(path: &Path) -> Result<(String, Option<String>), String> {
+        let (ext, mime) = document_type(path)?;
+        let target = path.to_str().ok_or("Invalid vault path")?;
+        if mime == "text/plain" && ext != "txt" {
+            #[cfg(windows)]
+            // The opener passes lpParameters verbatim to ShellExecuteExW.
+            return Ok((format!("\"{target}\""), Some(system_notepad()?)));
+            #[cfg(target_os = "macos")]
+            return Ok((
+                target.into(),
+                Some("/System/Applications/TextEdit.app".into()),
+            ));
+        }
+        Ok((target.into(), None))
     }
 
     pub fn store_asset_path(
@@ -180,33 +209,21 @@ impl DbState {
         if folded(&source).starts_with(folded(&root)) {
             return Err("Cannot attach application data".into());
         }
-        let mime = mime_for(&source).ok_or("Unsupported file type")?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("Invalid file name")?;
         let file = fs::File::open(&source).map_err(|e| e.to_string())?;
-        self.save_asset(
-            space_id,
-            page_id,
-            card_id,
-            name.to_owned(),
-            mime.to_owned(),
-            file,
-        )
+        self.save_asset(space_id, page_id, card_id, name.to_owned(), file)
     }
 
     pub fn store_asset(&self, input: StoreAssetInput) -> Result<AssetRecord, String> {
-        let bytes = BASE64
-            .decode(input.base64_data)
-            .map_err(|e| e.to_string())?;
         self.save_asset(
             input.space_id,
             input.page_id,
             input.card_id,
             input.original_name,
-            input.mime_type,
-            bytes.as_slice(),
+            Cursor::new(input.bytes),
         )
     }
 
@@ -216,22 +233,20 @@ impl DbState {
         page_id: String,
         card_id: String,
         original_name: String,
-        mime_type: String,
         mut reader: impl Read,
     ) -> Result<AssetRecord, String> {
-        let ext = Path::new(&original_name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
-            .unwrap_or("bin")
-            .to_ascii_lowercase();
+        if original_name.contains(['/', '\\', ':']) || original_name.chars().any(char::is_control) {
+            return Err("Invalid file name".into());
+        }
+        let (ext, mime_type) =
+            asset_type(Path::new(&original_name)).ok_or("Unsupported file type")?;
         // Stage on the same volume. Path imports stream the original bytes
         // directly and extraction always sees the exact copy being committed.
         let mut file = NamedTempFile::new_in(&self.data_dir).map_err(|e| e.to_string())?;
         let size = io::copy(&mut reader, &mut file).map_err(|e| e.to_string())?;
+        drop(reader); // Release the IPC buffer before allocating parser buffers.
         file.as_file().sync_all().map_err(|e| e.to_string())?;
-        let text =
-            extract::from_file(&original_name, &mime_type, file.path(), size).unwrap_or_default();
+        let text = extract::from_file(&original_name, file.path(), size).unwrap_or_default();
         let id = Uuid::new_v4().to_string();
         let rel_path = format!("files/{id}.{ext}");
         let created_at = now_ms();
@@ -256,10 +271,10 @@ impl DbState {
             page_id,
             card_id,
             original_name,
-            mime_type,
+            mime_type: mime_type.into(),
             rel_path,
             abs_path: path.to_string_lossy().into_owned(),
-            extracted_text: text,
+            has_text: !text.is_empty(),
             size_bytes: size as i64,
             created_at,
         };
@@ -271,8 +286,9 @@ impl DbState {
             "INSERT INTO assets (id, space_id, page_id, card_id, original_name, mime_type, rel_path, extracted_text, size_bytes, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![record.id, record.space_id, record.page_id, record.card_id, record.original_name,
-                record.mime_type, record.rel_path, record.extracted_text, record.size_bytes, created_at]
+                record.mime_type, record.rel_path, text, record.size_bytes, created_at]
         ).map_err(|e| e.to_string())?;
+        drop(text);
         tx.execute(
             "UPDATE cards SET data_json=?1, updated_at=?2 WHERE id=?3",
             params![data.to_string(), created_at, record.card_id],

@@ -203,8 +203,12 @@ impl DbState {
             replace_rows(&source, &tx)?;
             // Restores copy rows only. Read the pitch from the source archive
             // even when the live database has already upgraded its grid.
-            let version = source.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            crate::db::upgrade_grid(&tx, version)?;
+            let version: i64 = source
+                .db
+                .pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if version < crate::db::FINE_GRID_VERSION {
+                crate::db::upgrade_grid(&tx)?;
+            }
             validate_content(&tx, root, false)?;
             rebuild_index(&tx, root)?;
             tx.execute("UPDATE vault_restore SET committed = 1", [])?;
@@ -291,52 +295,209 @@ fn unpack(input: impl Read + Seek, root: &Path) -> Result<()> {
     Ok(())
 }
 
-// Treat the imported database as a read-only data source. Reject unexpected
-// schema objects before integrity_check, including views and triggers. Never
-// attach an imported schema to the live connection or use its SQL to migrate.
-fn open_snapshot(path: &Path, live: &Connection) -> Result<Connection> {
+struct Snapshot {
+    db: Connection,
+    projections: Vec<Projection>,
+}
+
+struct Projection {
+    table: &'static str,
+    columns: Vec<Column>,
+}
+
+struct Column {
+    name: String,
+    kind: String,
+    primary: bool,
+    required: bool,
+}
+
+// Never attach the imported database to the app or replay its DDL. Check
+// objects before integrity_check can evaluate expressions from the schema.
+fn open_snapshot(path: &Path, live: &Connection) -> Result<Snapshot> {
     let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     source.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     source.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     source.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
     source.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
-    let schema = |conn: &Connection| -> rusqlite::Result<Vec<(String, String, String)>> {
-        conn.prepare("SELECT type, name, coalesce(sql, '') FROM sqlite_schema ORDER BY name, type")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect()
-    };
-    require(schema(&source)? == schema(live)?)?;
+    source.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
+    // Pin one read transaction from validation through the last copied row.
+    source.execute_batch("PRAGMA query_only = ON; BEGIN")?;
+    validate_objects(&source)?;
+    let mut projections = Vec::new();
+    for &table in TABLES {
+        let mut incoming = columns(&source, table)?;
+        let mut shared = Vec::new();
+        for column in columns(live, table)? {
+            if let Some(i) = incoming
+                .iter()
+                .position(|c| c.name.eq_ignore_ascii_case(&column.name))
+            {
+                let old = incoming.swap_remove(i);
+                require(old.kind == column.kind && old.primary == column.primary)?;
+                shared.push(column);
+            } else {
+                // Omit newer optional columns so SQLite applies the live defaults.
+                require(!column.required)?;
+            }
+        }
+        // Do not silently discard data from an unknown newer schema.
+        require(incoming.is_empty() && !shared.is_empty())?;
+        projections.push(Projection {
+            table,
+            columns: shared,
+        });
+    }
     require(source.query_row("PRAGMA integrity_check(1)", [], |r| r.get::<_, String>(0))? == "ok")?;
-    Ok(source)
+    Ok(Snapshot {
+        db: source,
+        projections,
+    })
+}
+
+fn validate_objects(db: &Connection) -> Result<()> {
+    const DERIVED: &[&str] = &[
+        "card_assets",
+        "fts_rows",
+        "vault_restore",
+        "fts_index_config",
+        "fts_index_content",
+        "fts_index_data",
+        "fts_index_docsize",
+        "fts_index_idx",
+    ];
+    let mut stmt =
+        db.prepare("SELECT type, name, tbl_name, rootpage, sql FROM main.sqlite_schema")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind = row.get_ref(0)?.as_str()?;
+        let name = row.get_ref(1)?.as_str()?;
+        let owner = row.get_ref(2)?.as_str()?;
+        let root: i64 = row.get(3)?;
+        let sql = row.get::<_, Option<String>>(4)?.unwrap_or_default();
+        // Only the two built-in PetalDeck FTS5 layouts can load a virtual
+        // module. The index itself may be absent; it is never copied.
+        if kind == "table" && name == "fts_index" {
+            let ddl = sql
+                .split_ascii_whitespace()
+                .collect::<String>()
+                .to_ascii_lowercase();
+            let options = ddl
+                .strip_prefix("createvirtualtablefts_indexusingfts5(")
+                .and_then(|args| {
+                    args.strip_prefix(
+                        "card_idunindexed,page_idunindexed,space_idunindexed,title,plain_text",
+                    )
+                });
+            require(
+                root == 0 && owner == name && matches!(options, Some(")" | ",tokenize='trigram')")),
+            )?;
+            continue;
+        }
+        require(root > 0 && (TABLES.contains(&owner) || DERIVED.contains(&owner)))?;
+        match kind {
+            "table" => {
+                require(name == owner && sql.starts_with("CREATE TABLE "))?;
+                // SQLite's column metadata omits CHECK expressions.
+                require(
+                    !sql.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .any(|word| word.eq_ignore_ascii_case("check")),
+                )?;
+            }
+            "index" => require(
+                sql.is_empty()
+                    || sql.starts_with("CREATE INDEX ")
+                    || sql.starts_with("CREATE UNIQUE INDEX "),
+            )?,
+            _ => return Err("Unsupported schema object".into()),
+        }
+    }
+    // Introspect only after unknown tables and virtual modules are excluded.
+    // Permit ordinary indexes regardless of name, order or existence.
+    for &name in TABLES.iter().chain(DERIVED) {
+        let expression_index: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_index_list(?1,'main') i
+              WHERE i.partial OR EXISTS(SELECT 1 FROM pragma_index_xinfo(i.name,'main') WHERE cid=-2))",
+            [name], |r| r.get(0)
+        )?;
+        require(!expression_index)?;
+        let mut columns =
+            db.prepare("SELECT hidden,dflt_value FROM pragma_table_xinfo(?1,'main')")?;
+        let mut rows = columns.query([name])?;
+        while let Some(row) = rows.next()? {
+            require(row.get::<_, i64>(0)? == 0)?;
+            if let Some(default) = row.get::<_, Option<String>>(1)? {
+                // Only numeric, string, Boolean and NULL literals. Do not
+                // accept computed defaults even for a column we won't copy.
+                require(
+                    default.parse::<f64>().is_ok()
+                        || ["null", "true", "false"]
+                            .iter()
+                            .any(|v| default.eq_ignore_ascii_case(v))
+                        || default
+                            .strip_prefix('\'')
+                            .and_then(|s| s.strip_suffix('\''))
+                            .is_some_and(|s| !s.replace("''", "").contains('\'')),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn columns(db: &Connection, name: &str) -> Result<Vec<Column>> {
+    let mut stmt = db.prepare(
+        "SELECT name, upper(type), pk, \"notnull\" AND dflt_value IS NULL
+         FROM pragma_table_info(?1,'main') ORDER BY cid",
+    )?;
+    let columns = stmt
+        .query_map([name], |r| {
+            let primary: bool = r.get(2)?;
+            Ok(Column {
+                name: r.get(0)?,
+                kind: r.get(1)?,
+                primary,
+                required: primary || r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    require(!columns.is_empty())?;
+    Ok(columns)
 }
 
 // Only copy application rows into the installed schema. Keep the restore
 // journal local and rebuild all derived FTS5 data from the validated rows.
-fn replace_rows(source: &Connection, tx: &Connection) -> Result<()> {
+fn replace_rows(source: &Snapshot, tx: &Connection) -> Result<()> {
     for name in TABLES.iter().rev() {
         tx.execute(&format!("DELETE FROM {name}"), [])?;
     }
-    for name in TABLES {
-        let types = tx
-            .prepare(&format!("PRAGMA table_info({name})"))?
-            .query_map([], |r| r.get::<_, String>(2))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut select = source.prepare(&format!("SELECT * FROM {name}"))?;
-        require(select.column_count() == types.len())?;
-        let marks = vec!["?"; types.len()].join(",");
-        let mut insert = tx.prepare(&format!("INSERT INTO {name} VALUES ({marks})"))?;
+    for Projection { table, columns } in &source.projections {
+        // Interpolate only the app's own identifiers. Read table records
+        // directly, never trusting snapshot indexes for the data transfer.
+        let names = columns
+            .iter()
+            .map(|c| format!("\"{}\"", c.name.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut select = source
+            .db
+            .prepare(&format!("SELECT {names} FROM main.{table} NOT INDEXED"))?;
+        let marks = vec!["?"; columns.len()].join(",");
+        let mut insert = tx.prepare(&format!("INSERT INTO {table} ({names}) VALUES ({marks})"))?;
         let mut rows = select.query([])?;
         while let Some(row) = rows.next()? {
-            let mut values = Vec::with_capacity(types.len());
-            for (i, column) in types.iter().enumerate() {
+            let mut values = Vec::with_capacity(columns.len());
+            for (i, column) in columns.iter().enumerate() {
                 let value = row.get_ref(i)?;
-                require(match (column.as_str(), value) {
+                require(match (column.kind.as_str(), value) {
                     ("TEXT", ValueRef::Text(bytes)) => {
                         let text = std::str::from_utf8(bytes)?;
-                        i != 0 || !text.is_empty()
+                        !column.primary || !text.is_empty()
                     }
-                    ("INTEGER", ValueRef::Integer(_)) | ("BLOB", ValueRef::Blob(_)) => true,
-                    (_, ValueRef::Null) => i != 0,
+                    ("INTEGER", ValueRef::Integer(_))
+                    | ("REAL", ValueRef::Real(_))
+                    | ("BLOB", ValueRef::Blob(_)) => true,
+                    (_, ValueRef::Null) => !column.primary,
                     _ => false,
                 })?;
                 values.push(rusqlite::types::ToSqlOutput::Borrowed(value));
@@ -561,6 +722,74 @@ mod tests {
     }
 
     #[test]
+    fn legacy_archive_restores_by_name_into_an_indexed_schema() -> Result<()> {
+        let old = tempdir()?;
+        let new = tempdir()?;
+        let source = DbState::initialize(old.path().into())?;
+        let dest = DbState::initialize(new.path().into())?;
+        seed(&source)?;
+        // Reorder a column, remove new indexes and omit derived tables. The
+        // destination owns its defaults, indexes and grid migration.
+        source.conn.lock().unwrap().execute_batch(
+            "DROP INDEX chunks_by_space;
+             DROP INDEX chunks_by_page;
+             DROP INDEX chunks_by_card;
+             DROP INDEX messages_by_session;
+             DROP TABLE card_assets;
+             DROP TABLE fts_rows;
+             DROP TABLE fts_index;
+             ALTER TABLE pages DROP COLUMN icon;
+             ALTER TABLE pages ADD COLUMN icon TEXT NOT NULL DEFAULT 'legacy';
+             CREATE INDEX old_pages ON pages(title);
+             UPDATE cards SET y=4, h=5;
+             PRAGMA user_version=2;",
+        )?;
+        dest.conn.lock().unwrap().execute_batch(
+            "ALTER TABLE pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 7;
+             ALTER TABLE pages ADD COLUMN description TEXT;
+             PRAGMA user_version=4;",
+        )?;
+        let name = source.export_vault(false)?;
+        dest.import_vault_bytes(&fs::read(source.backups_dir()?.join(name))?)?;
+        let restored = dest.load_workspace()?;
+        assert_eq!(restored.pages[0].icon, "legacy");
+        assert_eq!((restored.cards[0].y, restored.cards[0].h), (12, 15));
+        assert_eq!(dest.search_cards("archived document")?, ["c"]);
+        let conn = dest.conn.lock().unwrap();
+        assert_eq!(
+            conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+            4
+        );
+        assert!(conn.query_row(
+            "SELECT revision=7 AND description IS NULL FROM pages",
+            [],
+            |r| r.get::<_, bool>(0)
+        )?);
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='old_pages'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        for (table, column) in [
+            ("chunks", "space_id"),
+            ("chunks", "page_id"),
+            ("chunks", "card_id"),
+            ("chat_messages", "session_id"),
+        ] {
+            assert!(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_index_list(?1) AS i
+                 JOIN pragma_index_info(i.name) AS c ON c.seqno=0 AND c.name=?2)",
+                (table, column),
+                |r| r.get::<_, bool>(0)
+            )?);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn mixed_card_backup_rebuilds_search_without_reserializing_content() -> Result<()> {
         let root = tempdir()?;
         let db = DbState::initialize(root.path().into())?;
@@ -596,6 +825,43 @@ mod tests {
         }
         assert_eq!(db.search_cards("Discuss")?, ["flowchart"]);
         assert_eq!(db.search_cards("local search")?, ["note"]);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_active_schema_objects_and_incompatible_columns_even_on_empty_tables() -> Result<()> {
+        let root = tempdir()?;
+        let live = Connection::open_in_memory()?;
+        DbState::configure_and_migrate(&live)?;
+        for (i, ddl) in [
+            "CREATE VIEW unexpected AS SELECT * FROM pages",
+            "CREATE TRIGGER unexpected AFTER INSERT ON pages BEGIN DELETE FROM spaces; END",
+            "CREATE VIRTUAL TABLE fts_index USING fts5(unexpected)",
+            "CREATE VIRTUAL TABLE unknown USING fts5(content)",
+            "CREATE INDEX expr ON pages(lower(title))",
+            "CREATE INDEX filtered ON pages(title) WHERE length(title)>0",
+            "ALTER TABLE pages DROP COLUMN icon;
+             ALTER TABLE pages ADD COLUMN icon TEXT AS (upper(title))",
+            "ALTER TABLE pages DROP COLUMN icon;
+             ALTER TABLE pages ADD COLUMN icon TEXT CHECK(length(icon)>0)",
+            "ALTER TABLE pages DROP COLUMN icon;
+             ALTER TABLE pages ADD COLUMN icon TEXT DEFAULT (upper('icon'))",
+            "ALTER TABLE pages DROP COLUMN icon;
+             ALTER TABLE pages ADD COLUMN icon INTEGER DEFAULT 1",
+            "ALTER TABLE pages DROP COLUMN title",
+            "DROP TABLE chat_messages",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let path = root.path().join(format!("invalid-{i}.db"));
+            live.backup(MAIN_DB, &path, None)?;
+            if i == 0 {
+                open_snapshot(&path, &live)?;
+            }
+            Connection::open(&path)?.execute_batch(ddl)?;
+            assert!(open_snapshot(&path, &live).is_err(), "accepted {ddl}");
+        }
         Ok(())
     }
 

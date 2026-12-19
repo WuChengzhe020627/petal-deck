@@ -1,5 +1,6 @@
 mod db;
 mod vault;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use tauri_plugin_opener::OpenerExt;
 
 use db::{
@@ -77,8 +78,31 @@ async fn delete_card(app: tauri::AppHandle, card_id: String) -> Result<(), Strin
     run_db(app, move |db| db.delete_card(&card_id)).await
 }
 
+// Only the short UTF-8 metadata envelope is encoded for an ASCII HTTP header.
+// The file itself never passes through JSON or a data URL.
+fn upload_input(metadata: &[u8], body: &tauri::ipc::InvokeBody) -> Result<StoreAssetInput, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = body else {
+        return Err("Expected binary file data".into());
+    };
+    let header = BASE64
+        .decode(metadata)
+        .map_err(|_| "Invalid file metadata")?;
+    let mut input: StoreAssetInput =
+        serde_json::from_slice(&header).map_err(|_| "Invalid file metadata")?;
+    input.bytes = bytes.clone();
+    Ok(input)
+}
+
 #[tauri::command]
-async fn store_asset(app: tauri::AppHandle, input: StoreAssetInput) -> Result<AssetRecord, String> {
+async fn store_asset(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<AssetRecord, String> {
+    let metadata = request
+        .headers()
+        .get("x-petal-asset")
+        .ok_or("Missing file metadata")?;
+    let input = upload_input(metadata.as_bytes(), request.body())?;
     run_db(app, move |db| db.store_asset(input)).await
 }
 
@@ -97,7 +121,7 @@ async fn store_asset_path(
 }
 
 #[tauri::command]
-fn open_data_folder(app: tauri::AppHandle, state: State<'_, DbState>) -> Result<(), String> {
+async fn open_data_folder(app: tauri::AppHandle, state: State<'_, DbState>) -> Result<(), String> {
     app.opener()
         .open_path(state.data_dir.to_string_lossy(), None::<&str>)
         .map_err(|err| err.to_string())
@@ -105,10 +129,23 @@ fn open_data_folder(app: tauri::AppHandle, state: State<'_, DbState>) -> Result<
 
 #[tauri::command]
 async fn open_vault_file(app: tauri::AppHandle, asset_id: String) -> Result<(), String> {
-    let path = run_db(app.clone(), move |db| db.openable_asset_path(&asset_id)).await?;
+    let (path, program) = run_db(app.clone(), move |db| {
+        let path = db.openable_asset_path(&asset_id)?;
+        DbState::asset_opener(&path)
+    })
+    .await?;
     app.opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
+        .open_path(path, program)
         .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn load_asset_text(
+    app: tauri::AppHandle,
+    asset_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let text = run_db(app, move |db| db.asset_text(&asset_id)).await?;
+    Ok(tauri::ipc::Response::new(text.into_bytes()))
 }
 
 #[tauri::command]
@@ -286,6 +323,7 @@ pub fn run() {
             delete_card,
             store_asset,
             store_asset_path,
+            load_asset_text,
             open_data_folder,
             open_vault_file,
             search_cards,
@@ -323,4 +361,24 @@ pub fn run() {
             }
             let _ = (&app_handle, &event);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::ipc::InvokeBody;
+
+    #[test]
+    fn upload_accepts_raw_bytes_and_unicode_metadata_only() {
+        let encoded = BASE64
+            .encode(r#"{"spaceId":"s","pageId":"p","cardId":"c","originalName":"研究笔记.pdf"}"#);
+        let body = InvokeBody::Raw(vec![0, 255, 128, 13, 10]);
+        let input = upload_input(encoded.as_bytes(), &body).unwrap();
+        assert_eq!(input.original_name, "研究笔记.pdf");
+        assert_eq!(input.bytes, [0, 255, 128, 13, 10]);
+        assert!(upload_input(b"!", &body).is_err());
+        assert!(
+            upload_input(encoded.as_bytes(), &InvokeBody::Json(serde_json::json!({}))).is_err()
+        );
+    }
 }

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  ClipboardPaste,
   ExternalLink,
   FileSpreadsheet,
   FileText,
@@ -9,10 +10,11 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { detectHostPlatform, getModKeyLabel, isTauriRuntime } from "@/lib/platform";
+import { isTauriRuntime } from "@/lib/platform";
+import { findInAsset, type AssetSnippet } from "@/lib/assetSearch";
 import { useI18n } from "@/i18n";
 import {
-  mediaSearchText,
+  acceptedFiles,
   openVaultFile,
   resolveMediaSrc,
 } from "@/lib/storage";
@@ -22,6 +24,7 @@ import { EditTools } from "./EditTools";
 
 interface MediaCardProps {
   findQuery: string;
+  fileMatches?: Map<string, AssetSnippet>;
   upload?: "busy" | "failed";
   onUpload: (files: (File | string)[]) => void;
   data: MediaCardData;
@@ -42,6 +45,7 @@ function isImageItem(item: MediaItem): boolean {
 
 export function MediaCard({
   findQuery,
+  fileMatches,
   upload,
   onUpload,
   data,
@@ -52,22 +56,21 @@ export function MediaCard({
   const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
   const [openError, setOpenError] = useState(false);
-  const dropArea = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const [showPaste, setShowPaste] = useState(false);
   const [path, setPath] = useState("");
   const native = isTauriRuntime();
+  const busy = upload === "busy";
   useEffect(() => {
     if (!editMode) { setShowPaste(false); setPath(""); }
   }, [editMode]);
 
   const submitPath = () => {
-    if (!path.trim()) return;
+    if (!editMode || busy || !path.trim()) return;
     onUpload([path.trim()]);
     setPath("");
     setShowPaste(false);
   };
-
-  const busy = upload === "busy";
 
   const images = data.items.filter(isImageItem);
   const documents = data.items.filter((item) => !isImageItem(item));
@@ -77,9 +80,8 @@ export function MediaCard({
     void openVaultFile(item).catch(() => setOpenError(true));
   };
 
-  const pasteFiles = () => {
-    dropArea.current?.focus();
-    setShowPaste((open) => !open);
+  const browse = () => {
+    if (editMode && !busy) picker.current?.click();
   };
 
   const removeItem = (item: MediaItem) => {
@@ -89,10 +91,9 @@ export function MediaCard({
 
   return (
     <div
-      ref={dropArea}
       tabIndex={editMode ? 0 : -1}
       onPaste={(e) => {
-        if (!editMode || !e.clipboardData.files.length) return;
+        if (!editMode || busy || !e.clipboardData.files.length) return;
         e.preventDefault();
         setShowPaste(false);
         onUpload(Array.from(e.clipboardData.files));
@@ -116,10 +117,27 @@ export function MediaCard({
           : ""
       }`}
     >
-      {(busy || upload === "failed" || openError || (editMode && showPaste && !native)) && (
+      <input
+        type="file"
+        multiple
+        className="hidden"
+        accept={acceptedFiles}
+        ref={picker}
+        disabled={!editMode || busy}
+        aria-label={t("mediaCard.browse")}
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (!editMode || busy || !files.length) return;
+          setShowPaste(false);
+          setOpenError(false);
+          onUpload(files);
+        }}
+      />
+      {(busy || upload === "failed" || openError) && (
         <div data-find-ignore role="status" className="shrink-0 pb-2 text-[11.5px] text-(--ink-secondary)">
           {busy ? t("storage.adding") : upload === "failed" ? t("storage.uploadFailed") :
-            openError ? t("storage.openFailed") : t("storage.pasteHint", { mod: getModKeyLabel(detectHostPlatform()) })}
+            t("storage.openFailed")}
         </div>
       )}
 
@@ -206,6 +224,7 @@ export function MediaCard({
         {documents.length > 0 && (
           <div className="divide-y divide-[#EFE6E9]">
             {documents.map((doc) => {
+              const match = fileMatches?.get(doc.assetId ?? doc.id);
               const isSheet = /\.(xlsx|xls|csv|tsv)$/i.test(doc.name);
               const DocIcon = isSheet ? FileSpreadsheet : FileText;
               return (
@@ -253,7 +272,7 @@ export function MediaCard({
                       </PetalTooltip>
                     )}
                   </div>
-                  {findQuery && <FileExcerpt key={findQuery} item={doc} query={findQuery} />}
+                  {findQuery && match && <FileExcerpt key={findQuery} first={match} item={doc} query={findQuery} />}
                 </div>
               );
             })}
@@ -266,8 +285,8 @@ export function MediaCard({
             <button
               type="button"
               inert={!editMode}
-              disabled={!editMode}
-              onClick={pasteFiles}
+              disabled={!editMode || busy}
+              onClick={browse}
               className={`petal-fixed-ink absolute inset-0 w-full h-full rounded-[10px] border border-dashed border-[#DFC7CE] hover:border-(--accent) bg-white/55 hover:bg-white/85 flex flex-col items-center justify-center gap-1.5 text-center transition-[opacity,border-color,background-color] px-4 ${editMode ? "" : "opacity-0"}`}
             >
               <Upload className="w-4 h-4 text-(--accent)" strokeWidth={1.6} />
@@ -275,7 +294,7 @@ export function MediaCard({
                 {t("mediaCard.dropZone")}
               </span>
               <span className="text-[11px] text-(--ink-muted)">
-                {t("mediaCard.emptyVault")}
+                {t("mediaCard.browse")}
               </span>
             </button>
             <div
@@ -289,53 +308,66 @@ export function MediaCard({
         )}
       </div>
 
-      <EditTools open={editMode && data.items.length > 0}>
+      <EditTools open={editMode && (native || data.items.length > 0)}>
         <div data-find-ignore className="pt-2 flex items-center justify-between">
-          <button
+          {data.items.length > 0 && <button
             type="button"
-            onClick={pasteFiles}
-            className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
+            onClick={browse}
+            disabled={busy}
+            className="h-6 px-2 rounded-[9px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
           >
             <Plus className="w-3 h-3 text-(--accent)" strokeWidth={1.9} />
             <span>{t("mediaCard.browse")}</span>
-          </button>
-          <span className="@max-[300px]/card:hidden text-[10.5px] text-(--ink-muted)">
+          </button>}
+          {data.items.length > 0 && <span className="@max-[300px]/card:hidden text-[10.5px] text-(--ink-muted)">
             {t("mediaCard.dropZone")}
-          </span>
+          </span>}
+          {native && (
+            <PetalTooltip label={t("storage.filePath")}>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={t("storage.filePath")}
+                aria-expanded={showPaste}
+                onClick={() => setShowPaste(!showPaste)}
+                className="ml-auto size-6 rounded-[9px] grid place-items-center hover:bg-(--accent-soft) text-(--ink-secondary) hover:text-(--accent)"
+              >
+                <ClipboardPaste className="size-3.5" strokeWidth={1.5} />
+              </button>
+            </PetalTooltip>
+          )}
         </div>
       </EditTools>
     </div>
   );
 }
 
-// Show a small window of matching text instead of mounting a whole PDF in a card.
-function FileExcerpt({ item, query }: { item: MediaItem; query: string }) {
-  const { text, offsets } = useMemo(() => {
-    const text = mediaSearchText(item).replace(/\s+/g, " ");
-    const lower = text.toLowerCase();
-    const term = query.toLowerCase();
-    const offsets: number[] = [];
-    for (let i = lower.indexOf(term); i >= 0; i = lower.indexOf(term, i + term.length))
-      offsets.push(i);
-    return { text, offsets };
-  }, [item, query]);
+// The worker keeps full text and match positions. Only mount a small window.
+function FileExcerpt({ item, query, first }: { item: MediaItem; query: string; first: AssetSnippet }) {
   const [active, setActive] = useState(0);
-  if (!offsets.length) return null;
-  const offset = offsets[active] ?? offsets[0];
-  const start = Math.max(0, offset - 45);
-  const end = offset + query.length + 65;
+  const [snippet, setSnippet] = useState(first);
+  useEffect(() => {
+    if (!active) {
+      setSnippet(first);
+      return;
+    }
+    let cancelled = false;
+    void findInAsset(item, query, active).then((result) => {
+      if (!cancelled && result) setSnippet(result);
+    });
+    return () => { cancelled = true; };
+  }, [active, first, item, query]);
+  const { text, marks, selected, leading, trailing } = snippet;
   const parts = [];
-  let cursor = start;
-  for (let i = Math.max(0, active - 45); i < offsets.length && offsets[i] + query.length <= end; i++) {
-    const pos = offsets[i];
-    if (pos < start) continue;
+  let cursor = 0;
+  for (const pos of marks) {
     parts.push(text.slice(cursor, pos));
     cursor = pos + query.length;
-    parts.push(<mark key={i} className="petal-file-hit" data-selected={i === active}>{text.slice(pos, cursor)}</mark>);
+    parts.push(<mark key={pos} className="petal-file-hit" data-selected={pos === selected}>{text.slice(pos, cursor)}</mark>);
   }
   return (
     <div
-      data-file-matches={offsets.length}
+      data-file-matches={first.count}
       ref={(element) => {
         if (!element) return;
         const select = (event: Event) => setActive((event as CustomEvent<number>).detail);
@@ -344,7 +376,7 @@ function FileExcerpt({ item, query }: { item: MediaItem; query: string }) {
       }}
       className="w-full mt-1.5 pl-6 text-[11.5px] text-(--ink-secondary) [overflow-wrap:anywhere] select-text"
     >
-      {start > 0 && "…"}{parts}{text.slice(cursor, end)}{end < text.length && "…"}
+      {leading && "…"}{parts}{text.slice(cursor)}{trailing && "…"}
     </div>
   );
 }

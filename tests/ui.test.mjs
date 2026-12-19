@@ -6,6 +6,7 @@ import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
 import { testRails } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
+import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
 
 let server;
 before(async () => {
@@ -119,7 +120,19 @@ for (const engine of [chromium, webkit]) {
             transformCallback: () => 1,
             unregisterCallback() {},
             invoke: async (cmd, args) => {
-              if (cmd === "load_workspace") return { ...snap, assets: [], dataDir: "/vault" };
+              if (cmd === "load_workspace") return { assets: [], ...snap, dataDir: "/vault" };
+              if (cmd === "load_asset_text") {
+                (window.assetReads ??= []).push(args.assetId);
+                const body = args.assetId === "a"
+                  ? "A".repeat(2 * 1024 * 1024) + " one Needle\n \tcase " + "needle case ".repeat(510) + "LAST Needle Case"
+                  : "remote document content";
+                return new TextEncoder().encode(body).buffer;
+              }
+              if (cmd === "search_cards") {
+                if (args.query.toLowerCase().startsWith("needle")) return ["media", "duplicate"];
+                if (args.query === "remote document") return ["other"];
+                return [];
+              }
               if (cmd === "export_vault") {
                 window.exportOptions = args;
                 return new Promise((resolve) => { window.finishExport = resolve; });
@@ -149,6 +162,76 @@ for (const engine of [chromium, webkit]) {
       await page.locator(".petal-prosemirror").waitFor();
       return page;
     }
+
+    test("flowchart keeps its view through editing, wrapping and manual inspection", async (t) => {
+      const data = workspace();
+      const diagram = data.cards.find((c) => c.type === "flowchart");
+      // A narrow saved card wraps its toolbar when selecting a node or edge.
+      data.cards = [data.cards[0], { ...diagram, x: 6, y: 0, w: 4, h: 8 }];
+      const page = await open(t, data);
+      const plot = page.locator(".react-flow");
+      const view = page.locator(".react-flow__viewport");
+      const button = (name) => page.getByRole("button", { name, exact: true });
+      const zoomChanged = (previous) => page.waitForFunction((value) => {
+        const el = document.querySelector(".react-flow__viewport");
+        return new DOMMatrix(getComputedStyle(el).transform).a !== value;
+      }, previous);
+      const transform = () => view.evaluate(async (el) => {
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const { a, e, f } = new DOMMatrix(getComputedStyle(el).transform);
+        return { zoom: a, x: e, y: f };
+      });
+      await plot.locator(".react-flow__node").first().waitFor();
+      await zoomChanged(1);
+      const initial = await transform();
+      await button("Edit").click();
+      await button("Add node").waitFor();
+      assert.deepEqual(await transform(), initial);
+      const height = (await plot.boundingBox()).height;
+      await plot.locator(".react-flow__node").first().click();
+      await page.getByRole("textbox", { name: "Node label" }).waitFor();
+      assert.deepEqual(await transform(), initial);
+      assert.ok((await plot.boundingBox()).height < height);
+      await plot.locator(".react-flow__edgelabel-renderer [data-find-text]").click();
+      await page.getByRole("textbox", { name: "Edge label" }).waitFor();
+      assert.deepEqual(await transform(), initial);
+      await button("Done").click();
+      assert.deepEqual(await transform(), initial);
+
+      await button("Zoom in").click();
+      const zoomed = await transform();
+      assert.ok(zoomed.zoom > initial.zoom);
+      await page.setViewportSize({ width: 1200, height: 640 });
+      assert.deepEqual(await transform(), zoomed);
+      await button("Fit to view").click();
+      await zoomChanged(zoomed.zoom);
+      const fitted = await transform();
+      await page.setViewportSize({ width: 1000, height: 640 });
+      await zoomChanged(fitted.zoom);
+      assert.deepEqual(await transform(), initial);
+
+      const box = await plot.boundingBox();
+      await page.mouse.move(box.x + 24, box.y + 30);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 54, box.y + 50, { steps: 4 });
+      await page.mouse.up();
+      const panned = await transform();
+      assert.ok(panned.x > initial.x + 20);
+      await button("Edit").click();
+      assert.deepEqual(await transform(), panned);
+      await button("Done").click();
+      await page.setViewportSize({ width: 1200, height: 640 });
+      assert.deepEqual(await transform(), panned);
+      const search = page.getByRole("combobox").first();
+      await search.fill("End");
+      await zoomChanged(panned.zoom);
+      await search.press("Escape");
+      assert.deepEqual(await transform(), panned);
+      await button("Edit").click();
+      await button("Add node").click();
+      await plot.locator(".react-flow__node").nth(2).waitFor();
+      assert.equal((await transform()).zoom, panned.zoom);
+    });
 
     test("reversible drag, edge snapping, Esc, resize and persistence", async (t) => testBento(await open(t)));
     test("corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
@@ -198,6 +281,22 @@ for (const engine of [chromium, webkit]) {
       await search.press("Escape");
       await page.locator(".petal-find-layer").waitFor({ state: "detached" });
       assert.equal(await page.locator("[title],select,datalist").count(), 0);
+    });
+
+    test("lazy attachment search, shared references, cached navigation and reindex", async (t) => {
+      await testAssetSearch(await open(t, mediaFixture(workspace()), true));
+    });
+
+    test("media file picker, binary uploads, paste, path and unsafe drops", async (t) => {
+      await testMedia(await open(t, mediaFixture(workspace(), true), true));
+    });
+
+    test("browser file picker preserves source text with an ambiguous MIME type", async (t) => {
+      await testBrowserMedia(await open(t, mediaFixture(workspace(), true)));
+    });
+
+    test("ZIP picker, large-file fallback and restore confirmation", async (t) => {
+      await testZipPicker(await open(t, workspace(), true));
     });
 
     test("Escape stays locked during export and works as soon as the result appears", async (t) => {

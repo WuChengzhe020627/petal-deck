@@ -5,6 +5,7 @@ import {
   ReactFlow,
   type Dimensions,
   type ReactFlowInstance,
+  type Viewport,
   type XYPosition,
 } from "@xyflow/react";
 import { useReducedMotion } from "framer-motion";
@@ -52,6 +53,9 @@ export function FlowchartCard({
   const duration = reduced ? 0 : 180;
   const viewport = useRef<HTMLDivElement>(null);
   const graph = useRef<Graph | null>(null);
+  const cardSize = useRef<Dimensions | null>(null);
+  const manualView = useRef(false);
+  const beforeFind = useRef<Viewport | null>(null);
   const label = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [preview, setPreview] = useState<CardTint | null>(null);
@@ -121,19 +125,43 @@ export function FlowchartCard({
     });
   }, [data.edges, edge, nodes, editMode, t]);
 
+  function keepView() {
+    manualView.current = true;
+    beforeFind.current = null;
+  }
+
+  function changeZoom(action: "zoomIn" | "zoomOut") {
+    keepView();
+    void graph.current?.[action]({ duration });
+  }
+
   const fit = useCallback((ms: number) => {
+    manualView.current = false;
+    beforeFind.current = null;
     void graph.current?.fitView({ ...fitOptions, duration: ms });
   }, []);
 
+  // React Flow fits on mount. Only the outer Bento card tracks grid resizing:
+  // opening or wrapping edit tools also resizes the inner renderer.
+  const finding = Boolean(findQuery);
   useLayoutEffect(() => {
-    const element = viewport.current;
-    if (!element) return;
-    const observer = new ResizeObserver(() => {
-      if (!findQuery) fit(0);
+    const card = viewport.current?.closest("[data-card-id]");
+    if (!card || finding) return;
+    if (beforeFind.current) {
+      void graph.current?.setViewport(beforeFind.current);
+      beforeFind.current = null;
+    }
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      const { width, height } = contentRect;
+      const last = cardSize.current;
+      if (!width || !height) return;
+      if (last && Math.abs(width - last.width) < 1 && Math.abs(height - last.height) < 1) return;
+      cardSize.current = { width, height };
+      if (last && !manualView.current) fit(0);
     });
-    observer.observe(element);
+    observer.observe(card);
     return () => observer.disconnect();
-  }, [fit, findQuery]);
+  }, [fit, finding]);
 
   // Search dispatches from a matched text node. The diagram has a transformed
   // viewport instead of scroll bars, so pan it independently of the canvas.
@@ -156,6 +184,7 @@ export function FlowchartCard({
         1.1,
         ((element.clientWidth - 12) * flow.getZoom()) / Math.max(rect.width, 1),
       );
+      beforeFind.current ??= flow.getViewport();
       void flow.setCenter(point.x, point.y, { zoom });
     }
     element.addEventListener("petal:find", centerMatch);
@@ -225,7 +254,19 @@ export function FlowchartCard({
     };
     onChange({ ...data, nodes: [...data.nodes, next] });
     startLabel({ kind: "node", id: next.id });
-    if (!point) requestAnimationFrame(() => fit(duration));
+    if (!point) {
+      requestAnimationFrame(() => {
+        const flow = graph.current;
+        if (!flow) return;
+        // Reveal a toolbar-added step at the user's chosen scale.
+        if (manualView.current) {
+          void flow.setCenter(x + NODE_WIDTH / 2, y + NODE_HEIGHT / 2, {
+            zoom: flow.getZoom(),
+            duration,
+          });
+        } else fit(duration);
+      });
+    }
   }
 
   const current = node ?? edge;
@@ -336,6 +377,9 @@ export function FlowchartCard({
           edgeTypes={edgeTypes}
           onInit={(instance) => {
             graph.current = instance;
+          }}
+          onMove={(event) => {
+            if (event) keepView();
           }}
           fitView
           fitViewOptions={fitOptions}
@@ -458,12 +502,12 @@ export function FlowchartCard({
             <CardAction
               icon={ZoomOut}
               label={t("flowchartCard.zoomOut")}
-              onClick={() => void graph.current?.zoomOut({ duration })}
+              onClick={() => changeZoom("zoomOut")}
             />
             <CardAction
               icon={ZoomIn}
               label={t("flowchartCard.zoomIn")}
-              onClick={() => void graph.current?.zoomIn({ duration })}
+              onClick={() => changeZoom("zoomIn")}
             />
           </div>
           <CardAction

@@ -78,7 +78,7 @@ pub struct AssetRecord {
     pub mime_type: String,
     pub rel_path: String,
     pub abs_path: String,
-    pub extracted_text: String,
+    pub has_text: bool,
     pub size_bytes: i64,
     pub created_at: i64,
 }
@@ -229,8 +229,8 @@ pub struct StoreAssetInput {
     pub page_id: String,
     pub card_id: String,
     pub original_name: String,
-    pub mime_type: String,
-    pub base64_data: String,
+    #[serde(skip)]
+    pub bytes: Vec<u8>,
 }
 
 pub struct DbState {
@@ -251,11 +251,8 @@ fn now_ms() -> i64 {
 // rectangles use grid units. Embedded flowchart coordinates stay in pixels.
 pub(crate) const FINE_GRID_VERSION: i64 = 3;
 
-pub(crate) fn upgrade_grid(tx: &rusqlite::Transaction<'_>, version: i64) -> rusqlite::Result<()> {
-    if version < FINE_GRID_VERSION {
-        tx.execute("UPDATE cards SET y = y * 3, h = h * 3", [])?;
-        tx.pragma_update(None, "user_version", FINE_GRID_VERSION)?;
-    }
+pub(crate) fn upgrade_grid(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute("UPDATE cards SET y = y * 3, h = h * 3", [])?;
     Ok(())
 }
 
@@ -289,7 +286,13 @@ impl DbState {
             media::recover_m1_assets(&tx, &data_dir).map_err(|e| e.to_string())?;
             rebuild_index(&tx, &data_dir)?;
         }
-        upgrade_grid(&tx, version).map_err(|e| e.to_string())?;
+        if version < FINE_GRID_VERSION {
+            upgrade_grid(&tx).map_err(|e| e.to_string())?;
+            // Only a local schema migration advances this marker. Importing
+            // older rows must never downgrade a newer installed schema.
+            tx.pragma_update(None, "user_version", FINE_GRID_VERSION)
+                .map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
 
         let config_path = data_dir.join("config.json");
@@ -389,6 +392,9 @@ impl DbState {
                 model TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS chunks_by_space ON chunks(space_id);
+            CREATE INDEX IF NOT EXISTS chunks_by_page ON chunks(page_id);
+            CREATE INDEX IF NOT EXISTS chunks_by_card ON chunks(card_id);
 
             CREATE TABLE IF NOT EXISTS chat_sessions (
                 id TEXT PRIMARY KEY,
@@ -410,6 +416,7 @@ impl DbState {
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
             );
+            CREATE INDEX IF NOT EXISTS messages_by_session ON chat_messages(session_id);
             ",
         )
         .map_err(|e| format!("Failed to migrate SQLite schema: {e}"))
@@ -520,7 +527,8 @@ impl DbState {
 
         let mut assets_stmt = conn
             .prepare(
-                "SELECT id, space_id, page_id, card_id, original_name, mime_type, rel_path, extracted_text, size_bytes, created_at
+                "SELECT id, space_id, page_id, card_id, original_name, mime_type, rel_path,
+                        octet_length(extracted_text) > 0, size_bytes, created_at
                  FROM assets ORDER BY created_at ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -536,7 +544,7 @@ impl DbState {
                     mime_type: row.get(5)?,
                     rel_path,
                     abs_path: String::new(),
-                    extracted_text: row.get(7)?,
+                    has_text: row.get(7)?,
                     size_bytes: row.get(8)?,
                     created_at: row.get(9)?,
                 })
@@ -560,6 +568,16 @@ impl DbState {
             config,
             data_dir: self.data_dir.to_string_lossy().to_string(),
         })
+    }
+
+    pub fn asset_text(&self, asset_id: &str) -> Result<String, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        conn.query_row(
+            "SELECT extracted_text FROM assets WHERE id=?1",
+            [asset_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
     }
 
     pub fn upsert_space(&self, space: &SpaceRecord) -> Result<(), String> {
@@ -923,6 +941,27 @@ mod tests {
 
         drop(state);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn workspace_snapshot_omits_large_asset_text() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let db = DbState::initialize(root.path().into())?;
+        let text = "Text with 中文\n".repeat(160_000);
+        let id = Uuid::new_v4().to_string();
+        db.conn.lock().unwrap().execute(
+            "INSERT INTO assets (id,space_id,page_id,card_id,original_name,mime_type,
+             rel_path,extracted_text,created_at)
+             VALUES (?1,'s','p','c','doc.txt','text/plain',?2,?3,1)",
+            params![id, format!("files/{id}.txt"), text],
+        )?;
+        let snapshot = db.load_workspace()?;
+        assert!(snapshot.assets[0].has_text);
+        let wire = serde_json::to_string(&snapshot)?;
+        assert!(wire.len() < 4096 && !wire.contains("extractedText"));
+        assert_eq!(db.asset_text(&id)?, text);
+        assert!(db.asset_text("missing").is_err());
+        Ok(())
     }
 
     #[test]

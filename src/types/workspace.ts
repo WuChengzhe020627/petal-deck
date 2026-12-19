@@ -214,7 +214,7 @@ export interface AssetRecord {
   mimeType: string;
   relPath: string;
   absPath: string;
-  extractedText: string;
+  hasText: boolean;
   sizeBytes: number;
   createdAt: number;
 }

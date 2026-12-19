@@ -11,6 +11,7 @@ import { AccordionCard } from "./cards/AccordionCard";
 import { MetricCard } from "./cards/MetricCard";
 import { BookmarkCard } from "./cards/BookmarkCard";
 import type { SearchJump } from "@/lib/workspaceSearch";
+import type { AssetSnippet } from "@/lib/assetSearch";
 import type {
   TimelineCardData,
   AccordionCardData,
@@ -40,6 +41,7 @@ interface MainCanvasProps {
   matchedCardIds: Set<string>;
   searchJump: SearchJump | null;
   findQuery: string;
+  fileMatches?: Map<string, AssetSnippet>;
   onFind: (count: { current: number; total: number }) => void;
   uploads: Record<string, "busy" | "failed">;
   onUpload: (cardId: string, files: (File | string)[]) => void;
@@ -63,6 +65,7 @@ export function MainCanvas({
   matchedCardIds,
   searchJump,
   findQuery,
+  fileMatches,
   onFind,
   uploads,
   onUpload,
@@ -225,6 +228,7 @@ export function MainCanvas({
                   {card.type === "media" && (
                     <MediaCard
                       findQuery={findQuery}
+                      fileMatches={fileMatches}
                       upload={uploads[card.id]}
                       onUpload={(files) => onUpload(card.id, files)}
                       data={card.data as MediaCardData}

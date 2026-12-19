@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArchiveRestore, Check, FileArchive, FolderOpen, RefreshCw, Upload } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n, type TranslationKey } from "@/i18n";
@@ -26,6 +26,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
   const [backups, setBackups] = useState<string[]>([]);
   const [path, setPath] = useState("");
   const [file, setFile] = useState<File>();
+  const picker = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<TranslationKey>();
@@ -37,6 +38,17 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
     setConfirm(false);
     setStatus("");
     setError(undefined);
+  }
+
+  function chooseZip(zip: File) {
+    if (busy || !importing) return;
+    if (!/\.zip$/i.test(zip.name)) {
+      pick("");
+      setError("storage.invalid");
+    } else if (zip.size > 256 * 1024 * 1024) {
+      pick("");
+      setError("storage.large");
+    } else pick(zip);
   }
 
   async function run(action: "export" | "import" | "reindex" | "open" | "list") {
@@ -148,18 +160,27 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
               onDrop={(event) => {
                 event.preventDefault();
                 const zip = event.dataTransfer.files[0];
-                if (zip && zip.size > 256 * 1024 * 1024) {
-                  pick("");
-                  setError("storage.large");
-                } else if (zip && /\.zip$/i.test(zip.name)) pick(zip);
-                else {
-                  pick("");
-                  setError("storage.invalid");
-                }
+                if (zip) chooseZip(zip);
               }}
             >
               <div className="petal-divider mb-3" />
               <div className="flex gap-2 items-center">
+                <input
+                  ref={picker}
+                  type="file"
+                  accept=".zip"
+                  className="hidden"
+                  aria-label={t("storage.chooseZip")}
+                  onChange={(event) => {
+                    const zip = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
+                    if (zip) chooseZip(zip);
+                  }}
+                />
+                <button type="button" className={action} onClick={() => picker.current?.click()}>
+                  <FolderOpen className={icon} strokeWidth={1.5} />
+                  {t("storage.chooseZip")}
+                </button>
                 <input
                   type="text"
                   autoComplete="off"

@@ -44,20 +44,15 @@ impl DbState {
 // The caller holds one transaction across all changes to the source data and index.
 pub(crate) fn rebuild_index(conn: &Connection, data_dir: &Path) -> Result<(), String> {
     let assets = conn
-        .prepare("SELECT id, rel_path, original_name, mime_type FROM assets")
+        .prepare("SELECT id, rel_path FROM assets")
         .and_then(|mut s| {
             s.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|e| e.to_string())?;
-    for (id, rel, name, mime) in assets {
+    for (id, rel) in assets {
         let path = media::asset_path(data_dir, &id, &rel)?;
         let Ok(metadata) = path.metadata() else {
             continue;
@@ -70,7 +65,9 @@ pub(crate) fn rebuild_index(conn: &Connection, data_dir: &Path) -> Result<(), St
         if !metadata.is_file() {
             continue;
         }
-        if let Some(text) = extract::from_file(&name, &mime, &path, metadata.len()) {
+        // The UUID file's extension is authoritative, even for old browser
+        // uploads with an incorrect MIME type. Keep previous text if unreadable.
+        if let Some(text) = extract::from_file(&rel, &path, metadata.len()) {
             conn.execute(
                 "UPDATE assets SET extracted_text=?1 WHERE id=?2",
                 params![text, id],

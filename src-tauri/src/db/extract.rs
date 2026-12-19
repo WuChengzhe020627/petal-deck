@@ -1,8 +1,9 @@
 //! Pure, local extraction. An unreadable document is still a usable vault file.
+use super::media::asset_type;
 use calamine::{Data, Reader, Xlsx};
 use quick_xml::{escape::unescape, events::Event};
 use std::fmt::Write;
-use std::io::{Cursor, Read};
+use std::io::{BufRead, BufReader, Cursor, Read};
 use std::path::Path;
 use zip::ZipArchive;
 
@@ -11,40 +12,70 @@ const MAX_FILE: usize = 128 * MIB;
 const MAX_UNPACKED: usize = 256 * MIB;
 const MAX_TEXT: usize = 32 * MIB;
 
-pub(super) fn from_file(name: &str, mime: &str, path: &Path, size: u64) -> Option<String> {
-    if size > MAX_FILE as u64 || mime.starts_with("image/") {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(size as usize);
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX_FILE as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    extract(name, mime, &bytes)
+enum Format {
+    Pdf,
+    Docx,
+    Xlsx,
+    Text,
 }
 
-pub(super) fn extract(name: &str, mime: &str, bytes: &[u8]) -> Option<String> {
-    if bytes.len() > MAX_FILE {
+impl Format {
+    fn for_name(name: &str) -> Option<Self> {
+        let (ext, mime) = asset_type(Path::new(name))?;
+        match ext.as_str() {
+            "pdf" => Some(Self::Pdf),
+            "docx" => Some(Self::Docx),
+            "xlsx" => Some(Self::Xlsx),
+            _ if mime.starts_with("text/") || mime == "application/json" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    fn extract(&self, bytes: &[u8]) -> Option<String> {
+        if bytes.len() > MAX_FILE {
+            return None;
+        }
+        // Failed third-party parsers must not abort imports or poison the DB lock.
+        let mut text = std::panic::catch_unwind(|| match self {
+            Self::Pdf => pdf(bytes),
+            Self::Docx => docx(bytes),
+            Self::Xlsx => xlsx(bytes),
+            Self::Text => Some(plain(bytes)),
+        })
+        .ok()??;
+        text.truncate(text.floor_char_boundary(MAX_TEXT));
+        if text.contains('\0') {
+            text = text.replace('\0', " ");
+        }
+        Some(text)
+    }
+}
+
+pub(super) fn from_file(name: &str, path: &Path, size: u64) -> Option<String> {
+    if size > MAX_FILE as u64 {
         return None;
     }
-    let ext = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    // Keep a failed third-party parser from aborting an import or poisoning the DB lock.
-    let mut text = std::panic::catch_unwind(|| match ext.as_str() {
-        "pdf" => pdf(bytes),
-        "docx" => docx(bytes),
-        "xlsx" => xlsx(bytes),
-        "md" | "markdown" | "txt" | "csv" | "tsv" | "json" => Some(plain(bytes)),
-        _ if mime.starts_with("text/") => Some(plain(bytes)),
-        _ => None,
-    })
-    .ok()??;
-    text.truncate(text.floor_char_boundary(MAX_TEXT));
-    Some(text.replace('\0', " "))
+    // Skip images and unsupported binary formats without reading their contents.
+    let format = Format::for_name(name)?;
+    let mut source = BufReader::new(std::fs::File::open(path).ok()?);
+    let limit = if matches!(format, Format::Text) {
+        // Bound the prefix by the decoded-text limit, allowing for a BOM and
+        // a final partial code point. The complete file remains in the vault.
+        match source.fill_buf().ok()? {
+            [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => MAX_TEXT * 2 + 4,
+            _ => MAX_TEXT + 6,
+        }
+    } else {
+        MAX_FILE + 1
+    };
+    let mut bytes = Vec::with_capacity((size as usize).min(limit));
+    source.take(limit as u64).read_to_end(&mut bytes).ok()?;
+    format.extract(&bytes)
+}
+
+#[cfg(test)]
+pub(super) fn extract(name: &str, bytes: &[u8]) -> Option<String> {
+    Format::for_name(name)?.extract(bytes)
 }
 
 fn plain(bytes: &[u8]) -> String {

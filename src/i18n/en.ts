@@ -25,6 +25,7 @@ export const en = {
     keyWarning: "The ZIP will contain your API key in plain text.",
     exported: "Saved to backups/{name}",
     restore: "Restore vault",
+    chooseZip: "Choose ZIP",
     confirm: "Replace all spaces, files and settings with this backup?",
     path: "Drop a ZIP or paste its full path",
     backups: "Local backups",
@@ -38,7 +39,6 @@ export const en = {
     adding: "Adding files…",
     filePath: "Paste a file path",
     addFile: "Add file",
-    pasteHint: "Drop files or paste with {mod}+V",
   },
   defaults: {
     overview: "Overview",

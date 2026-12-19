@@ -4,6 +4,8 @@ import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { popoverMotion, selectionSpring } from "@/lib/motion";
 import type { SearchResult } from "@/lib/workspaceSearch";
+import { findInAsset } from "@/lib/assetSearch";
+import type { MediaItem } from "@/types/workspace";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
 export interface WorkspaceSearchProps {
@@ -29,6 +31,40 @@ function matchText(text: string, term: string) {
       </mark>
       {text.slice(end)}
     </>
+  );
+}
+
+// FTS has already identified this card. Request its first matching document
+// only when the option is visible, even for a query matching the whole vault.
+function RemoteExcerpt({ items, term }: { items: MediaItem[]; term: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [text, setText] = useState("");
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const controller = new AbortController();
+    const observer = new IntersectionObserver(async ([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      for (const item of items) {
+        if (controller.signal.aborted) return;
+        const hit = await findInAsset(item, term, 0, controller.signal);
+        if (!controller.signal.aborted && hit) {
+          setText((hit.leading ? "…" : "") + hit.text);
+          return;
+        }
+      }
+    });
+    observer.observe(element);
+    return () => {
+      controller.abort();
+      observer.disconnect();
+    };
+  }, [items, term]);
+  return (
+    <div ref={ref} className="truncate h-[18px] text-[12px] text-(--ink-body)">
+      {matchText(text, term)}
+    </div>
   );
 }
 
@@ -262,6 +298,7 @@ export function WorkspaceSearch({
                         {matchText(result.excerpt, term)}
                       </div>
                     )}
+                    {result.documents && <RemoteExcerpt key={term} items={result.documents} term={term} />}
                     <div className="truncate mt-0.5 text-[11.5px] text-(--ink-secondary)">
                       {result.path.join("  ›  ") || t("topbar.space")}
                     </div>

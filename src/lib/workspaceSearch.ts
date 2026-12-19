@@ -7,12 +7,13 @@ import type {
   CardRecord,
   DirectoryCardData,
   MediaCardData,
+  MediaItem,
   NoteCardData,
   PageRecord,
   SpaceRecord,
   TableCardData,
 } from "@/types/workspace";
-import { mediaSearchText } from "./storage";
+import type { AssetSnippet } from "./assetSearch";
 import { tableStatus } from "./tableStatus";
 
 interface SearchLocation {
@@ -26,6 +27,7 @@ export interface SearchResult extends SearchLocation {
   title: string;
   path: string[];
   excerpt?: string;
+  documents?: MediaItem[];
 }
 
 export interface SearchJump extends SearchLocation {
@@ -107,8 +109,6 @@ function cardFields(card: CardRecord) {
     case "media":
       for (const item of (card.data as MediaCardData).items) {
         fields.push(field(item.name, item.id));
-        const text = mediaSearchText(item);
-        if (text) fields.push(field(text, item.id));
       }
       break;
   }
@@ -123,6 +123,7 @@ export function searchWorkspace(
   query: string,
   activePageId: string,
   indexed?: Map<string, number> | null,
+  files?: Map<string, AssetSnippet>,
 ): SearchResult[] {
   const term = query.toLowerCase();
   if (!term) return [];
@@ -140,7 +141,23 @@ export function searchWorkspace(
       if (card && indexed !== undefined && card.pageId !== activePageId && !indexed?.has(card.id)) return;
       const hit =
         card && cardFields(card).find((part) => part.lower.includes(term));
-      if (!hit) return;
+      if (!hit) {
+        if (card?.type !== "media" || !files) return;
+        const { items } = card.data as MediaCardData;
+        for (const item of items) {
+          const excerpt = files.get(item.assetId ?? item.id);
+          if (!excerpt) continue;
+          result.excerpt = (excerpt.leading ? "…" : "") + excerpt.text;
+          result.mediaId = item.id;
+          matches.push({ result, rank: 3 });
+          return;
+        }
+        if (indexed?.has(card.id) && card.pageId !== activePageId) {
+          result.documents = items;
+          matches.push({ result, rank: 3 });
+        }
+        return;
+      }
       const offset = hit.lower.indexOf(term);
       const boundary = hit.value.indexOf(" ", offset - 23);
       const start =
