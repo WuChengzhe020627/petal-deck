@@ -31,5 +31,27 @@ export function lumenTerms(query: string) {
       } else add(chars.slice(0, 64));
     }
   }
-  return [...sample(long, 40), ...sample(short, 12)];
+  return [...sample(long, 96), ...sample(short, 96)];
+}
+
+// Terms contain letters and numbers only. Longest-first alternatives match
+// rag.rs: an occurrence of 工作区 should not count as three separate hits.
+export function lumenRanking(query: string) {
+  const terms = lumenTerms(query).sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(terms.join("|") || "(?!)", "gu");
+  const frequencies = new Map<string, number>();
+  function collect(text: string) {
+    const hits = new Set<string>();
+    for (const [term] of text.matchAll(pattern)) {
+      hits.add(term);
+      if (hits.size === terms.length) break;
+    }
+    for (const term of hits) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
+    return [...hits];
+  }
+  // Rank only after collecting all candidates in the selected scope.
+  function score(hits: string[], title = "") {
+    return hits.reduce((sum, term) => sum + (title.includes(term) ? 2 : 1) / frequencies.get(term)!, 0);
+  }
+  return { pattern, collect, score };
 }

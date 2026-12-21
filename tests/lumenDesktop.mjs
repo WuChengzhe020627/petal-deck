@@ -6,13 +6,13 @@ export async function testDesktopLumen(page) {
   // Keep the web worker, raw request bodies, abort signals and prompt assembly
   // real. Only the two external boundaries (SQLite IPC and OpenRouter) are fake.
   const key = "desktop-fixture-token";
-  const model = "openai/text-embedding-3-small";
+  const model = "qwen/qwen3-embedding-8b";
   const embeddings = [];
   const requests = [];
   await page.route("https://openrouter.ai/api/v1/embeddings", async (route) => {
     const body = route.request().postDataJSON();
     embeddings.push(body);
-    if (body.input[0] === "Search everywhere") {
+    if (body.input[0].endsWith("Query: Search everywhere")) {
       return route.fulfill({ status: 429, json: { error: { message: key } } });
     }
     // The index batch must restore request order before pairing IDs with vectors.
@@ -199,7 +199,8 @@ export async function testDesktopLumen(page) {
   assert.deepEqual(result.searches.at(-1), { query: "Search everywhere", pageId: null, model, vector: [] });
   assert.ok(result.pending.some((p) => p.pageId === null));
   assert.match(JSON.stringify(requests[2]), /Remote passage/);
-  assert.ok(embeddings.some((e) => e.input[0] === "Summarize the brief"));
+  assert.ok(embeddings.some((e) => /^Instruct:.+\nQuery: Summarize the brief$/.test(e.input[0])));
+  assert.ok(embeddings.some((e) => e.input[0] === "Page passage"));
   assert.ok(embeddings.every((e) => e.model === model && e.encoding_format === "float"));
   assert.equal(result.messages.length, 6);
   assert.ok(!JSON.stringify([result, embeddings, requests]).includes(key));

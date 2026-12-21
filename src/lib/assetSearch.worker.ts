@@ -78,7 +78,9 @@ self.onmessage = ({ data }: MessageEvent<AssetQuery>) => {
     self.postMessage("missing");
     return;
   }
-  const result = doc.find(term, index);
+  // Lumen preview sends one literal alternation for all query terms.
+  const literal = typeof term === "string" ? term : term.exec(doc.lower)?.[0];
+  const result = literal ? doc.find(literal, index) : null;
   // Keep at least the current file even for the largest supported extraction.
   for (const [key, entry] of cache) {
     if (retained + doc.size <= BUDGET && cache.size < 256) break;

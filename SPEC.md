@@ -5,7 +5,7 @@
 - **Bundle Identifier**: `com.petaldeck.app`
 - **Repository**: `https://github.com/WuChengzhe020627/petal-deck`
 - **Concept**: A local-first, modular Bento-canvas personal knowledge workspace with an integrated AI copilot. Built for extreme visual elegance, zero clutter, and high extensibility across arbitrary knowledge domains.
-- **UI language**. English (`en`) is the active locale. Keep copy in `src/i18n/en.ts` and use `useI18n()`. Reserve a disabled option with the native name of Simplified Chinese (`zh-CN`) until the dictionary and switching behavior are ready.
+- **UI language**. English (`en`) is the active locale. Keep copy in `src/i18n/en.ts` and use `useI18n()`. Keep the disabled **Simplified Chinese** option in English until the Chinese dictionary and locale switching are ready.
 
 ---
 
@@ -187,6 +187,9 @@ Data rules:
 4. **Empty-State Dissolve & Typewriter Streaming**: In a fresh empty conversation, render the backgroundless `LumenMark` bulb icon centrally; gently fade it away once the first prompt is submitted, and stream assistant answers with crisp typewriter pacing.
 
 ### 6.4 Unified Chat + File Dropzone (Intent Router + Staging Preview)
+- While streaming, keep one follow-up draft separate from the active request. Enter queues it. Edit or remove it before dispatch. Only a successfully saved answer without a new preview may trigger automatic dispatch. Stop, failure, a change of page or model, or closing the panel returns the queue to a draft.
+- Offer **Edit stopped request** to restore the text and attachments from memory. Never attach them to another turn automatically. Keep temporary files out of saved history.
+- **Web search** is off by default and applies to one draft. Use a separate OpenRouter request with only the current question, a one-search budget and up to four excerpts. Send those excerpts as untrusted evidence to the ordinary answer request. Display cited HTTPS sources separately from workspace links. Only an explicit user action may open a URL.
 - The chat input accepts both text prompts AND dragged/attached files (PDF, DOCX, XLSX, TXT, PNG/JPG).
 - **Intent Classification** (via structured tool-calling / JSON mode):
   - **Query / Synthesize**: Answers directly with clickable citations.

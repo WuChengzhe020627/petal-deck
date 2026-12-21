@@ -1,4 +1,4 @@
-import { lumenTerms } from "./lumenTerms";
+import { lumenRanking } from "./lumenTerms";
 
 // Long documents and vector batches never pass through React state as strings.
 export interface EmbeddingRequest {
@@ -61,15 +61,18 @@ async function excerpts({ file, query }: ExcerptsRequest) {
   const width = 1400;
   const count = Math.ceil(text.length / width);
   if (count <= 8) return text;
-  const terms = lumenTerms(query);
+  const ranking = lumenRanking(query);
   const selected = new Set([0, Math.floor(count / 3), Math.floor((2 * count) / 3), count - 1]);
-  const scores: { i: number; score: number }[] = [];
+  const windows: { i: number; hits: string[] }[] = [];
   for (let i = 0; i < count; i++) {
     if (selected.has(i)) continue;
     const lower = text.slice(i * width, (i + 1) * width + 100).toLowerCase();
-    scores.push({ i, score: terms.filter((term) => lower.includes(term)).length });
+    const hits = ranking.collect(lower);
+    if (hits.length) windows.push({ i, hits });
   }
+  const scores = windows.map(({ i, hits }) => ({ i, score: ranking.score(hits) }));
   for (const { i } of scores.sort((a, b) => b.score - a.score).slice(0, 4)) selected.add(i);
+  for (let i = 0; selected.size < 8; i++) selected.add(i);
   return [...selected]
     .sort((a, b) => a - b)
     .map((i) => text.slice(i * width, (i + 1) * width + 100))

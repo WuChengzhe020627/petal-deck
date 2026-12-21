@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { AppConfig, CardRecord, MediaItem, PageRecord, SpaceRecord } from "@/types/workspace";
 import type { SaveQueue } from "@/lib/saveQueue";
 import {
   appendTurn,
   changeChat,
+  citedIds,
   listChats,
   loadChat,
   type Message,
@@ -21,9 +22,10 @@ import {
   sourceCard,
   verifiedSources,
   type FileIssue,
-  type Attachment,
 } from "@/lib/knowledge";
-import { buildRequest, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
+import { buildRequest, errorFor, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
+import { composer, emptyComposer } from "@/lib/lumenComposer";
+import { searchWeb, WebSearchError, type WebResult } from "@/lib/lumenWeb";
 import { makeStage } from "@/lib/staging";
 import { isTauriRuntime } from "@/lib/platform";
 import { useI18n } from "@/i18n";
@@ -41,7 +43,17 @@ export interface LumenContext {
   onResolve: (message: Message, apply: boolean) => Promise<Decision>;
 }
 
-type Issue = FileIssue | StreamIssue | "storage" | "invalidStage" | "missing" | "fileScope" | "needKey";
+type Issue =
+  | FileIssue
+  | StreamIssue
+  | "storage"
+  | "invalidStage"
+  | "missing"
+  | "fileScope"
+  | "needKey"
+  | "webFailed"
+  | "webEmpty"
+  | "onlineModel";
 
 export function useLumen(ctx: LumenContext) {
   const { t } = useI18n();
@@ -49,9 +61,13 @@ export function useLumen(ctx: LumenContext) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [current, setCurrent] = useState<Session>();
   const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState("");
+  const [input, dispatch] = useReducer(composer, emptyComposer);
+  const { text: draft, files, web } = input.draft;
+  const queued = input.state === "queued";
+  const [searching, setSearching] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const readingFile = useRef(false);
   const [scope, changeScope] = useState<Scope>("page");
-  const [files, setFiles] = useState<Attachment[]>([]);
   const [error, setError] = useState<Issue>();
   const [conflict, setConflict] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,16 +83,26 @@ export function useLumen(ctx: LumenContext) {
   const open = !config.aiPanelCollapsed;
   const [verified, setVerified] = useState<Set<Citation>>(new Set());
 
+  // A queued turn must see the just-committed history, current cards and
+  // latest draft, never a closure captured when the previous stream began.
+  const sendQueued = useEffectEvent(() => {
+    void send();
+  });
   useLayoutEffect(() => {
     const previous = latest.current.config;
+    const pageChanged = latest.current.pageId !== pageId;
     latest.current = ctx;
-    if (
+    const invalidate =
       vaultBusy ||
       previous.openrouterApiKey !== config.openrouterApiKey ||
       previous.semanticSearch !== config.semanticSearch ||
-      previous.embeddingModel !== config.embeddingModel
-    )
-      controller.current?.abort();
+      previous.embeddingModel !== config.embeddingModel;
+    if (invalidate) controller.current?.abort();
+    if (queued) {
+      if (invalidate || pageChanged || !pageId || !open || previous.llmModel !== config.llmModel)
+        dispatch({ type: "pause" });
+      else if (!busy && !attaching) sendQueued();
+    }
   });
   useLayoutEffect(() => {
     mounted.current = true;
@@ -160,7 +186,7 @@ export function useLumen(ctx: LumenContext) {
   ]);
 
   function lock() {
-    if (locked.current || latest.current.vaultBusy) return false;
+    if (locked.current || readingFile.current || latest.current.vaultBusy) return false;
     locked.current = true;
     setBusy(true);
     setError(undefined);
@@ -174,8 +200,7 @@ export function useLumen(ctx: LumenContext) {
   function reset(session?: Session, rows: Message[] = []) {
     setCurrent(session);
     setMessages(rows);
-    setDraft("");
-    setFiles([]);
+    dispatch({ type: "clear" });
     setError(undefined);
     setConflict("");
     changeScope(session?.scope === "global" ? "global" : "page");
@@ -211,7 +236,17 @@ export function useLumen(ctx: LumenContext) {
   }
 
   async function attach(input: (File | MediaItem)[], cardId?: string) {
-    if (!input.length || !lock()) return;
+    if (
+      !input.length ||
+      queued ||
+      readingFile.current ||
+      latest.current.vaultBusy ||
+      (locked.current && !controller.current)
+    )
+      return;
+    readingFile.current = true;
+    setAttaching(true);
+    setError(undefined);
     try {
       if (files.length + input.length > 4) {
         setError("fileCount");
@@ -219,24 +254,35 @@ export function useLumen(ctx: LumenContext) {
       }
       for (const source of input) {
         const file = await readAttachment(source, cardId);
-        setFiles((prev) => [...prev, file]);
+        if (!mounted.current) return;
+        dispatch({ type: "attach", file });
       }
     } catch (e) {
       setError(e === "tooLarge" || e === "fileType" || e === "desktopOnly" ? e : "noText");
     } finally {
-      unlock();
+      readingFile.current = false;
+      setAttaching(false);
     }
+  }
+
+  function submit() {
+    if (queued || readingFile.current || latest.current.vaultBusy) return;
+    if (stream !== undefined) {
+      if (controller.current && !controller.current.signal.aborted && pageId && open)
+        dispatch({ type: "queue" });
+    } else void send();
   }
 
   async function send() {
     const query = redact(draft.trim(), key);
     const page = pages.find((p) => p.id === pageId);
-    if (!page || !query || !lock()) return;
-    if (!key) {
-      setError("needKey");
-      unlock();
+    if (!page || !query || !key || /:online(?=:|$)/i.test(config.llmModel.trim())) {
+      dispatch({ type: "pause" });
+      if (!key) setError("needKey");
+      else if (page && query) setError("onlineModel");
       return;
     }
+    if (!lock()) return;
     const task = new AbortController();
     controller.current = task;
     const { signal } = task;
@@ -260,7 +306,7 @@ export function useLumen(ctx: LumenContext) {
       content: query,
       stage: null,
       createdAt: now,
-      citations: { scope, pageId, sources: [], files: files.map((f) => redact(f.name, key)) },
+      citations: { scope, pageId, sources: [], files: files.map((f) => redact(f.name, key)), searched: web },
     };
     let partial = "";
     let stored = false;
@@ -308,7 +354,7 @@ export function useLumen(ctx: LumenContext) {
     // until both messages can be committed in a single write.
     setMessages([...messages, user]);
     setStream("");
-    setDraft("");
+    dispatch({ type: "start" });
     try {
       const attached: Citation[] = [];
       for (const f of files) {
@@ -337,6 +383,21 @@ export function useLumen(ctx: LumenContext) {
       failure = "storage";
       await saves.flush();
       signal.throwIfAborted();
+      let results: WebResult[] = [];
+      if (web) {
+        // Only the redacted question is visible to the search pass. Private
+        // history, attachments and workspace hits stay in the synthesis pass.
+        failure = "webFailed";
+        setSearching(true);
+        results = await searchWeb(query, config.llmModel, key, signal);
+        setSearching(false);
+        signal.throwIfAborted();
+        if (!results.length) {
+          setError("webEmpty");
+          return;
+        }
+        failure = "storage";
+      }
       const {
         hits,
         fallback,
@@ -370,6 +431,7 @@ export function useLumen(ctx: LumenContext) {
         materials,
         baseline,
         incomplete || fallback,
+        results,
       );
       const { answer, operations } = await streamAnswer(request.body, key, signal, progress);
       signal.throwIfAborted();
@@ -381,7 +443,8 @@ export function useLumen(ctx: LumenContext) {
           JSON.stringify(stage).includes(key))
       )
         throw new Error();
-      const used = sources.filter((s) => answer.includes("[" + s.number + "]"));
+      const ids = citedIds(answer);
+      const used = sources.filter((s) => ids.has(String(s.number)));
       const citations = used.map((s) => ({
         ...s,
         content: redact(s.content, key).slice(0, 160),
@@ -391,29 +454,49 @@ export function useLumen(ctx: LumenContext) {
         { content: answer, stage },
         {
           sources: citations,
+          searched: web,
+          web: results
+            .filter((s) => ids.has("W" + s.number))
+            .map(({ number, title, url }) => ({ number, title, url })),
           fallback,
           partial: incomplete,
-          empty: !incomplete && !fallback && !sources.length && !files.length,
+          empty: !web && !incomplete && !fallback && !sources.length && !files.length,
         },
       );
-      setFiles([]);
+      // Let the user review a proposed edit before the next request reads
+      // the canvas. Never assume an unapplied preview has taken effect.
+      if (stage) dispatch({ type: "pause" });
     } catch (e) {
       if (!mounted.current || latest.current.vaultBusy) return;
       if (signal.aborted && signal.reason === "stopped") {
         try {
           await persist({ content: partial }, { stopped: true });
+          dispatch({
+            type: "recover",
+            reason: "stopped",
+            request: { text: query, files, web },
+            attaching: readingFile.current,
+          });
         } catch {
           setError("storage");
         }
       } else if (!signal.aborted) {
-        setError(e instanceof StreamError ? e.code : failure);
+        if (e instanceof WebSearchError && [401, 402, 403, 429].includes(e.status))
+          setError(errorFor(e.status).code);
+        else setError(e instanceof StreamError ? e.code : failure);
       }
     } finally {
       task.abort();
       if (!stored) {
         setMessages(messages);
-        setDraft(query);
+        dispatch({
+          type: "recover",
+          reason: "failed",
+          request: { text: query, files, web },
+          attaching: readingFile.current,
+        });
       }
+      setSearching(false);
       setPreparingIndex(false);
       cancelAnimationFrame(frame);
       controller.current = null;
@@ -462,9 +545,23 @@ export function useLumen(ctx: LumenContext) {
     modify,
     messages,
     draft,
-    setDraft,
-    send,
-    busy,
+    setDraft: (text: string) => dispatch({ type: "change", patch: { text } }),
+    send: submit,
+    busy: busy || attaching,
+    composerLocked: queued || attaching || (busy && stream === undefined),
+    queued,
+    paused: input.state === "paused",
+    alternate: input.alternate,
+    editQueued: () => dispatch({ type: "edit" }),
+    removeQueued: () => dispatch({ type: "clear" }),
+    swapDraft: () => {
+      setError(undefined);
+      dispatch({ type: "swap" });
+    },
+    dismissDraft: () => dispatch({ type: "dismiss" }),
+    web,
+    toggleWeb: () => dispatch({ type: "change", patch: { web: !web } }),
+    searching,
     stream,
     stop: () => controller.current?.abort("stopped"),
     scope,
@@ -472,7 +569,7 @@ export function useLumen(ctx: LumenContext) {
     verified,
     files,
     attach,
-    remove: (i: number) => setFiles((prev) => prev.filter((_, n) => n !== i)),
+    remove: (i: number) => dispatch({ type: "change", patch: { files: files.filter((_, n) => n !== i) } }),
     error: error && t(`lumen.${error}`),
     clear: () => setError(undefined),
     index: preparingIndex ? ("indexing" as const) : index,

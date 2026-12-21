@@ -10,6 +10,8 @@ import { testDesktopStartup, testDesktopExitFailures, testStaleModule } from "./
 import { testLumenCjk } from "./cjk.mjs";
 import { testDirectory } from "./directory.mjs";
 import { testDesktopLumen } from "./lumenDesktop.mjs";
+import { testLumenFollowup, testLumenStopEdit, testLumenPaused } from "./lumenFollowup.mjs";
+import { testLumenWeb } from "./lumenWeb.mjs";
 import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
 
@@ -255,6 +257,14 @@ for (const engine of [chromium, webkit]) {
       testLumen(await open(t, workspace())));
     test("Lumen retries failed turns once and never attributes uncited sources", async (t) =>
       testLumenRetry(await open(t, workspace())));
+    test("Lumen queues a single editable follow-up and keeps attachments separate", async (t) =>
+      testLumenFollowup(await open(t, workspace())));
+    test("Lumen can revise a stopped question without resending files or losing a draft", async (t) =>
+      testLumenStopEdit(await open(t, workspace())));
+    test("Lumen pauses queued drafts on failure, preview, page change and collapse", async (t) =>
+      testLumenPaused(await open(t, workspace())));
+    test("Lumen isolates web searches from private context and validates links", async (t) =>
+      testLumenWeb(await open(t, workspace())));
     test("Lumen attachment, Apply, Discard and reload", async (t) =>
       testLumenStaging(await open(t, workspace())));
     test("Lumen blocks overwrites during streaming and inside the save debounce", async (t) =>

@@ -54,7 +54,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   llmModel: "google/gemini-2.5-flash",
   chatModels: DEFAULT_CHAT_MODELS,
   activeChatModelId: "preset-gemini-flash",
-  embeddingModel: "openai/text-embedding-3-small",
+  embeddingModel: "qwen/qwen3-embedding-8b",
   semanticSearch: false,
   embeddingModelNames: {},
   locale: "en",

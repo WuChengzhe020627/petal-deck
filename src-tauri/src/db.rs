@@ -165,7 +165,7 @@ fn default_active_chat_model_id() -> String {
 }
 
 fn default_embedding_model() -> String {
-    "openai/text-embedding-3-small".to_string()
+    "qwen/qwen3-embedding-8b".to_string()
 }
 
 fn default_locale() -> String {
@@ -1050,6 +1050,12 @@ mod tests {
         }"#;
         let cfg: AppConfig = serde_json::from_str(legacy_json).expect("parse legacy config");
         assert_eq!(cfg.openrouter_api_key, "sk-test");
+        assert_eq!(cfg.embedding_model, "openai/text-embedding-3-small");
+        assert_eq!(
+            AppConfig::default().embedding_model,
+            "qwen/qwen3-embedding-8b"
+        );
+        assert!(!AppConfig::default().semantic_search);
         assert_eq!(cfg.chat_models.len(), 3);
         assert_eq!(cfg.active_chat_model_id, "preset-gemini-flash");
         assert!(cfg.embedding_model_names.is_empty());

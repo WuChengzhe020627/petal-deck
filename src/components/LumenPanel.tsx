@@ -1,6 +1,18 @@
 import { useEffect, useRef } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUp, Check, ChevronDown, Paperclip, Plus, SlidersHorizontal, Square, X } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Clock3,
+  Globe2,
+  Paperclip,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Square,
+  X,
+} from "lucide-react";
 import { useButtonMenu } from "@/hooks/useButtonMenu";
 import { useRailResize } from "@/hooks/useRailResize";
 import { useI18n } from "@/i18n";
@@ -26,6 +38,8 @@ export function LumenPanel(props: LumenPanelProps) {
   const chat = useLumen(props);
   const { scope, draft, setDraft, busy } = chat;
   const picker = useRef<HTMLInputElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const resume = () => requestAnimationFrame(() => editor.current?.focus());
   const streaming = chat.stream !== undefined;
   const models = useButtonMenu();
   const { startResize, resizing } = useRailResize({
@@ -202,6 +216,12 @@ export function LumenPanel(props: LumenPanelProps) {
               }}
               className="petal-field rounded-[15px] p-2.5"
             >
+              <DraftActions chat={chat} resume={resume} />
+              {chat.web && (
+                <p role="status" className="mb-1.5 text-[11.5px] text-(--accent-hover)">
+                  {t("lumen.webNotice")}
+                </p>
+              )}
               {chat.files.length > 0 && (
                 <div className="flex flex-wrap gap-1 mb-1 petal-scroll max-h-16">
                   {chat.files.map((file, i) => (
@@ -209,19 +229,20 @@ export function LumenPanel(props: LumenPanelProps) {
                       type="button"
                       key={i}
                       aria-label={t("lumen.removeFile") + " " + file.name}
-                      disabled={busy}
+                      disabled={chat.composerLocked}
                       onClick={() => chat.remove(i)}
                       className="flex items-center gap-1 bg-(--accent-soft) text-(--accent-hover) max-w-full text-[11.5px] px-2 py-1 rounded-[9px]"
                     >
                       <span className="truncate">{file.name}</span>
-                      <X className="size-3 shrink-0" strokeWidth={1.5} />
+                      {!chat.queued && <X className="size-3 shrink-0" strokeWidth={1.5} />}
                     </button>
                   ))}
                 </div>
               )}
               <textarea
+                ref={editor}
                 maxLength={16000}
-                readOnly={busy}
+                readOnly={chat.composerLocked}
                 onPaste={(e) => {
                   if (!e.clipboardData.files.length) return;
                   e.preventDefault();
@@ -234,7 +255,7 @@ export function LumenPanel(props: LumenPanelProps) {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    e.currentTarget.form?.requestSubmit();
+                    if (!e.repeat && !chat.composerLocked) e.currentTarget.form?.requestSubmit();
                   }
                 }}
                 placeholder={t("lumen.inputPlaceholder")}
@@ -298,6 +319,18 @@ export function LumenPanel(props: LumenPanelProps) {
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  <PetalTooltip label={t("lumen.webHint")} side="top">
+                    <button
+                      type="button"
+                      aria-label={t("lumen.web")}
+                      aria-pressed={chat.web}
+                      disabled={chat.composerLocked}
+                      onClick={chat.toggleWeb}
+                      className="size-6 rounded-full grid place-items-center text-(--ink-secondary) hover:bg-(--accent-soft) aria-pressed:bg-(--accent-soft) aria-pressed:text-(--accent)"
+                    >
+                      <Globe2 className="size-3.5" strokeWidth={1.5} />
+                    </button>
+                  </PetalTooltip>
                   <WorkspaceFiles chat={chat} ctx={props} />
                   <input
                     ref={picker}
@@ -314,26 +347,43 @@ export function LumenPanel(props: LumenPanelProps) {
                     <button
                       type="button"
                       aria-label={t("lumen.attach")}
-                      disabled={busy}
+                      disabled={chat.composerLocked}
                       onClick={() => picker.current?.click()}
                       className="w-6 h-6 rounded-full hover:bg-[#FBF1F3] flex items-center justify-center text-(--ink-secondary) hover:text-(--ink-primary) transition-colors"
                     >
                       <Paperclip className="w-3.5 h-3.5" strokeWidth={1.6} />
                     </button>
                   </PetalTooltip>
+                  {streaming && !!draft.trim() && !chat.queued && (
+                    <PetalTooltip label={t("lumen.queueMessage")} shortcut="Enter" side="top">
+                      <button
+                        type="submit"
+                        aria-label={t("lumen.queueMessage")}
+                        disabled={chat.composerLocked}
+                        className="h-6 px-2 rounded-full bg-(--accent-soft) hover:bg-[#FCE8EE] text-[11.5px] font-medium text-(--accent-hover)"
+                      >
+                        {t("lumen.queue")}
+                      </button>
+                    </PetalTooltip>
+                  )}
                   {streaming ? (
-                    <PetalTooltip label={t("lumen.stop")} side="top">
+                    <PetalTooltip key="stop" label={t("lumen.stop")} side="top">
                       <button
                         type="button"
                         aria-label={t("lumen.stop")}
-                        onClick={chat.stop}
+                        onClick={(event) => {
+                          // The stream can settle before the browser finishes this click.
+                          // Never let Stop submit the follow-up left in the composer.
+                          event.preventDefault();
+                          chat.stop();
+                        }}
                         className="size-6 grid place-items-center rounded-full bg-(--accent) text-white"
                       >
                         <Square className="size-2.5" fill="currentColor" strokeWidth={1.5} />
                       </button>
                     </PetalTooltip>
                   ) : (
-                    <PetalTooltip label={t("lumen.send")} side="top">
+                    <PetalTooltip key="send" label={t("lumen.send")} side="top">
                       <button
                         type="submit"
                         aria-label={t("lumen.send")}
@@ -351,5 +401,78 @@ export function LumenPanel(props: LumenPanelProps) {
         </div>
       </section>
     </motion.div>
+  );
+}
+
+function DraftActions({ chat, resume }: { chat: ReturnType<typeof useLumen>; resume: () => void }) {
+  const { t } = useI18n();
+  const { alternate, queued, paused } = chat;
+  if (!queued && !alternate && !paused) return null;
+  const label = t(
+    alternate?.resume
+      ? "lumen.resumeDraft"
+      : alternate?.reason === "stopped"
+        ? "lumen.editStopped"
+        : "lumen.editFailed",
+  );
+  const remove = t(queued ? "lumen.removeQueued" : "lumen.dismiss");
+  const icon = "grid place-items-center size-6 rounded-full hover:bg-white hover:text-(--accent)";
+  return (
+    <div className="mb-1.5 flex items-center gap-1 px-1 py-0.5 bg-(--accent-soft) text-[11.5px] text-(--ink-secondary) rounded-[10px]">
+      {(queued || paused) && (
+        <span role="status" className="ml-1 flex items-center gap-1">
+          {queued && <Clock3 className="size-3" strokeWidth={1.5} />}
+          {t(queued ? "lumen.queued" : "lumen.paused")}
+        </span>
+      )}
+      {queued && (
+        <div className="ml-auto flex items-center">
+          <PetalTooltip label={t("lumen.editQueued")} side="top">
+            <button
+              type="button"
+              className={icon}
+              aria-label={t("lumen.editQueued")}
+              onClick={() => {
+                chat.editQueued();
+                resume();
+              }}
+            >
+              <Pencil className="size-3" strokeWidth={1.5} />
+            </button>
+          </PetalTooltip>
+        </div>
+      )}
+      {alternate && (
+        <button
+          type="button"
+          className="flex items-center gap-1.5 px-1.5 min-w-0 text-(--accent-hover) hover:underline"
+          disabled={chat.composerLocked}
+          onClick={() => {
+            chat.swapDraft();
+            resume();
+          }}
+        >
+          <Pencil className="size-3 shrink-0" strokeWidth={1.5} />
+          <span className="truncate">{label}</span>
+        </button>
+      )}
+      <div className={queued ? "flex" : "ml-auto flex"}>
+        <PetalTooltip label={remove} side="top">
+          <button
+            type="button"
+            aria-label={remove}
+            className={icon}
+            onClick={() => {
+              if (queued) chat.removeQueued();
+              else if (alternate) chat.dismissDraft();
+              else chat.editQueued();
+              resume();
+            }}
+          >
+            <X className="size-3.5" strokeWidth={1.5} />
+          </button>
+        </PetalTooltip>
+      </div>
+    </div>
   );
 }

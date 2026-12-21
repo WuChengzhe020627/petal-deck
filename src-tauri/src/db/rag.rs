@@ -2,11 +2,11 @@
 //! Network requests hold no SQLite lock. Only a matching generation and a still
 //! live content ID can accept the result of an outstanding embedding request.
 use super::{media, now_ms, DbState};
+use aho_corasick::{AhoCorasick, MatchKind};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::cmp::Reverse;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -418,8 +418,8 @@ fn is_cjk(c: char) -> bool {
         | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
 }
 
-// Keep both ends of a long question. Short terms require a substring scan,
-// so budget them independently from indexed FTS5 phrases. See lumenTerms.ts.
+// Keep complete runs for ordinary questions. Bound both term sets for pasted
+// text and retain both ends if we do sample. See lumenTerms.ts.
 fn sample(terms: Vec<String>, limit: usize) -> Vec<String> {
     if terms.len() <= limit {
         return terms;
@@ -467,7 +467,31 @@ fn terms(query: &str) -> (Vec<String>, Vec<String>) {
             }
         }
     }
-    (sample(long, 40), sample(short, 12))
+    (sample(long, 96), sample(short, 96))
+}
+
+// Match the longest term at each location so 工作区 does not also count
+// as 工作 and 作区. Repetition within one document adds no extra votes.
+fn matched_terms(matcher: &AhoCorasick, fields: &[&[u8]]) -> Vec<usize> {
+    let mut seen = vec![false; matcher.patterns_len()];
+    let mut hits = Vec::new();
+    for m in fields.iter().flat_map(|field| matcher.find_iter(*field)) {
+        let term = m.pattern().as_usize();
+        if !seen[term] {
+            seen[term] = true;
+            hits.push(term);
+        }
+        if hits.len() == seen.len() {
+            break;
+        }
+    }
+    hits
+}
+
+fn term_score(hits: &[usize], frequencies: &[usize]) -> f64 {
+    hits.iter()
+        .map(|&i| 1.0 / frequencies[i].max(1) as f64)
+        .sum()
 }
 
 fn keyword_matches(
@@ -476,6 +500,14 @@ fn keyword_matches(
     query: &str,
 ) -> rusqlite::Result<Vec<i64>> {
     let (long, short) = terms(query);
+    if long.is_empty() && short.is_empty() {
+        return Ok(Vec::new());
+    }
+    let matcher = AhoCorasick::builder()
+        .match_kind(MatchKind::LeftmostLongest)
+        .build(long.iter().chain(&short))
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let mut frequencies = vec![0; matcher.patterns_len()];
     let mut cards = Vec::new();
     if !long.is_empty() {
         let phrase = long
@@ -494,44 +526,66 @@ fn keyword_matches(
             })?
             .collect::<rusqlite::Result<_>>()?;
     }
-    // Trigrams cannot express short terms (e.g. "AI" or "知识"). Avoid an
-    // extra full-text scan for CJK pairs if FTS5 already filled the results.
-    let cjk_only = short.iter().all(|s| s.chars().all(is_cjk));
-    if !short.is_empty() && (cards.len() < RESULTS || !cjk_only) {
-        let mut stmt = conn.prepare_cached(
-            "SELECT card_id FROM fts_index WHERE (?2 IS NULL OR page_id=?2) AND EXISTS(
-                SELECT 1 FROM json_each(?1) WHERE instr(title,value) OR instr(plain_text,value)
-             ) ORDER BY card_id LIMIT ?3",
-        )?;
-        let short = serde_json::json!(short).to_string();
-        for id in stmt.query_map(params![short, page, CANDIDATES as i64], |row| {
-            row.get::<_, String>(0)
-        })? {
-            let id = id?;
-            if !cards.contains(&id) {
-                cards.push(id);
+    // FTS5 trigrams cannot represent short subjects. Scan each folded field
+    // once for all terms, even when common trigrams filled the BM25 shortlist.
+    // Count documents per term to downweight recurring background phrases.
+    if !short.is_empty() {
+        // In page scope seek by rowid to avoid fetching the large text
+        // columns of attachments in other spaces.
+        let mut stmt = conn.prepare_cached(if page.is_some() {
+            "SELECT card_id, title, plain_text FROM fts_index WHERE page_id=?1 AND rowid IN
+                (SELECT f.id FROM cards c JOIN fts_rows f ON f.card_id=c.id WHERE c.page_id=?1)"
+        } else {
+            "SELECT card_id, title, plain_text FROM fts_index"
+        })?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(page))?;
+        let mut extra = Vec::new();
+        while let Some(row) = rows.next()? {
+            let hits = matched_terms(
+                &matcher,
+                &[row.get_ref(1)?.as_bytes()?, row.get_ref(2)?.as_bytes()?],
+            );
+            let mut keep = false;
+            for &term in &hits {
+                frequencies[term] += 1;
+                // Bound candidates per term so one frequent match cannot
+                // exhaust the budget before a rare subject is encountered.
+                keep |= term >= long.len() && frequencies[term] <= CANDIDATES;
+            }
+            if keep {
+                let id = row.get::<_, String>(0)?;
+                if !cards.contains(&id) {
+                    extra.push((id, hits));
+                }
             }
         }
+        extra.sort_by(|a, b| {
+            term_score(&b.1, &frequencies).total_cmp(&term_score(&a.1, &frequencies))
+        });
+        cards.extend(extra.into_iter().take(CANDIDATES).map(|(id, _)| id));
     }
     // BM25 ranks whole cards. Within each hit select the passages that
     // actually contain query terms, even at the end of a large attachment.
+    let cjk_only = long.iter().chain(&short).all(|s| s.chars().all(is_cjk));
     let mut stmt = conn.prepare_cached("SELECT rowid, content FROM chunks WHERE card_id=?1")?;
     let mut hits = Vec::new();
     for (rank, id) in cards.into_iter().enumerate() {
         let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
-            let text = row.get_ref(1)?.as_str()?.to_lowercase();
-            let count = long
-                .iter()
-                .chain(&short)
-                .filter(|term| text.contains(term.as_str()))
-                .count();
-            if count > 0 {
-                hits.push((Reverse(count), rank, row.get::<_, i64>(0)?));
+            let folded;
+            let text = if cjk_only {
+                row.get_ref(1)?.as_bytes()?
+            } else {
+                folded = row.get_ref(1)?.as_str()?.to_lowercase();
+                folded.as_bytes()
+            };
+            let score = term_score(&matched_terms(&matcher, &[text]), &frequencies);
+            if score > 0.0 {
+                hits.push((score, rank, row.get::<_, i64>(0)?));
             }
         }
     }
-    hits.sort_unstable();
+    hits.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     Ok(hits
         .into_iter()
         .take(CANDIDATES)

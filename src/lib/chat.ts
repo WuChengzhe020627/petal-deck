@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./platform";
 import { readLocalSnapshot, writeLocalSnapshot } from "./storage";
 import { mergeStage, stageMatches, validStage, type Stage } from "./staging";
+import { webSource, type WebSource } from "./lumenWeb";
 
 export type Scope = "page" | "global";
 export interface Session {
@@ -35,6 +36,8 @@ export interface Message {
   content: string;
   citations: {
     sources: Citation[];
+    web?: WebSource[];
+    searched?: boolean;
     scope: Scope;
     pageId: string;
     files?: string[];
@@ -73,6 +76,31 @@ function citation(c: Citation) {
   );
 }
 
+// Keep code samples, array subscripts and Markdown link text literal. Use the
+// same markers for storing, restoring and rendering both kinds of evidence.
+export function citationParts(text: string) {
+  const parts: (string | { id: string })[] = [];
+  let code = "";
+  let offset = 0;
+  for (const match of text.matchAll(/`{1,3}|\[(W[1-4]|[1-8])\]/g)) {
+    const [token, id] = match;
+    if (!id) {
+      if (!code || token === code) code = code ? "" : token;
+      continue;
+    }
+    if (code || /[a-zA-Z0-9_$]/.test(text[match.index - 1] ?? "") || text[match.index + token.length] === "(")
+      continue;
+    parts.push(text.slice(offset, match.index), { id });
+    offset = match.index + token.length;
+  }
+  parts.push(text.slice(offset));
+  return parts;
+}
+
+export function citedIds(text: string) {
+  return new Set(citationParts(text).flatMap((part) => (typeof part === "string" ? [] : [part.id])));
+}
+
 export async function loadChat(session: Session) {
   const rows = isTauriRuntime()
     ? await invoke<Message[]>("chat_messages", { sessionId: session.id })
@@ -83,6 +111,13 @@ export async function loadChat(session: Session) {
     .filter((m) => m.role === "user" || m.role === "assistant")
     .map((m): Message => {
       const meta = m.citations;
+      const ids = m.role === "assistant" && !meta?.stopped ? citedIds(m.content) : new Set<string>();
+      const web = Array.isArray(meta?.web)
+        ? meta.web
+            .slice(0, 4)
+            .map(webSource)
+            .filter((s): s is WebSource => !!s && ids.has("W" + s.number))
+        : [];
       return {
         ...m,
         citations: {
@@ -91,10 +126,10 @@ export async function loadChat(session: Session) {
           // Earlier builds also stored uncited retrieval candidates.
           sources:
             m.role === "assistant" && Array.isArray(meta?.sources)
-              ? meta.sources
-                  .slice(0, 8)
-                  .filter((s) => citation(s) && m.content.includes("[" + s.number + "]"))
+              ? meta.sources.slice(0, 8).filter((s) => citation(s) && ids.has(String(s.number)))
               : [],
+          web: web.filter((s, i) => web.findIndex((w) => w.number === s.number || w.url === s.url) === i),
+          searched: meta?.searched === true,
           files: Array.isArray(meta?.files) ? meta.files.filter((f) => typeof f === "string") : [],
           stopped: meta?.stopped === true,
           empty: meta?.empty === true,

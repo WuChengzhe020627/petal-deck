@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { findInAsset } from "./assetSearch";
-import { lumenTerms } from "./lumenTerms";
+import { lumenRanking } from "./lumenTerms";
 import { cardFields } from "./workspaceSearch";
 import { isTauriRuntime } from "./platform";
 import { fileType } from "./storage";
@@ -156,8 +156,15 @@ export async function retrieve(
   const model = config.embeddingModel;
   if (config.semanticSearch && model) {
     try {
+      // Qwen3 Embedding expects the retrieval task on the query side only.
+      const question = /^qwen\/qwen3-embedding-/i.test(model)
+        ? "Instruct: Retrieve workspace passages that answer the user's question.\nQuery: " + query
+        : query;
       const [queryVector, batch] = await Promise.allSettled([
-        work<number[]>({ kind: "embed", key: config.openrouterApiKey.trim(), model, input: [query] }, signal),
+        work<number[]>(
+          { kind: "embed", key: config.openrouterApiKey.trim(), model, input: [question] },
+          signal,
+        ),
         indexBatch(config, pageId, signal, started),
       ]);
       if (queryVector.status === "fulfilled" && batch.status === "fulfilled") {
@@ -184,8 +191,8 @@ async function previewSearch(
   pages: PageRecord[],
   signal: AbortSignal,
 ) {
-  const terms = lumenTerms(query);
-  const results: (Hit & { score: number })[] = [];
+  const ranking = lumenRanking(query);
+  const results: { hit: Hit; matches: string[]; title: string }[] = [];
   for (const card of cards) {
     signal.throwIfAborted();
     if (pageId && card.pageId !== pageId) continue;
@@ -194,30 +201,33 @@ async function previewSearch(
     const base = { spaceId: page.spaceId, pageId: card.pageId, cardId: card.id };
     const content = [card.title, ...cardFields(card).map((f) => f.value)].join("\n");
     const lower = content.toLowerCase();
-    const hits = terms.filter((t) => lower.includes(t));
-    if (hits.length) {
-      const start = Math.max(0, lower.indexOf(hits[0]) - 240);
+    const matches = ranking.collect(lower);
+    if (matches.length) {
+      const start = Math.max(0, lower.indexOf(matches[0]) - 240);
       results.push({
-        ...base,
-        content: content.slice(start, start + 1200),
-        id: card.id,
-        assetId: null,
-        score: hits.length + hits.filter((t) => card.title.toLowerCase().includes(t)).length,
+        hit: { ...base, content: content.slice(start, start + 1200), id: card.id, assetId: null },
+        matches,
+        title: card.title.toLowerCase(),
       });
     }
     if (card.type === "media") {
       for (const item of (card.data as MediaCardData).items) {
-        for (const term of terms) {
-          const found = await findInAsset(item, term, 0, signal);
-          if (found) {
-            results.push({ ...base, content: found.text, id: item.id, assetId: item.id, score: 2 });
-            break;
-          }
+        const found = await findInAsset(item, ranking.pattern, 0, signal);
+        if (found) {
+          results.push({
+            hit: { ...base, content: found.text, id: item.id, assetId: item.id },
+            matches: ranking.collect(found.text.toLowerCase()),
+            title: item.name.toLowerCase(),
+          });
         }
       }
     }
   }
-  return results.sort((a, b) => b.score - a.score).slice(0, 8);
+  return results
+    .map(({ hit, matches, title }) => ({ hit, score: ranking.score(matches, title) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 8)
+    .map(({ hit }) => hit);
 }
 
 export function sourceCard(hit: Citation, cards: CardRecord[], pages: PageRecord[]) {

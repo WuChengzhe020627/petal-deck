@@ -1,11 +1,12 @@
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Check, ChevronDown, FileText, Library, Pencil, Trash2 } from "lucide-react";
+import { Check, ChevronDown, FileText, Globe2, Library, Pencil, Trash2 } from "lucide-react";
 import type { LumenContext, useLumen } from "@/hooks/useLumen";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
 import { popoverMotion, selectionSpring } from "@/lib/motion";
-import type { Citation, Session } from "@/lib/chat";
+import { citationParts, type Citation, type Session } from "@/lib/chat";
+import { WebLink } from "./cards/WebLink";
 import { sourceCard } from "@/lib/knowledge";
 import type { MediaCardData } from "@/types/workspace";
 import { PetalTooltip } from "./ui/PetalTooltip";
@@ -205,7 +206,7 @@ export function WorkspaceFiles({ chat, ctx }: Props) {
           type="button"
           className={iconButton}
           aria-expanded={open}
-          disabled={chat.busy}
+          disabled={chat.composerLocked}
           aria-label={t("lumen.files")}
           onClick={() => setOpen(!open)}
         >
@@ -295,7 +296,11 @@ export function Transcript({ ctx, chat }: Props) {
       <SavedMessages chat={chat} ctx={ctx} />
       {chat.stream !== undefined && (
         <div className="whitespace-pre-wrap" role="status">
-          {chat.stream || <span className="text-(--ink-secondary)">{t("lumen.pending")}</span>}
+          {chat.stream || (
+            <span className="text-(--ink-secondary)">
+              {t(chat.searching ? "lumen.webSearching" : "lumen.pending")}
+            </span>
+          )}
           <span aria-hidden className="ml-1 inline-block h-3 w-0.5 bg-(--accent) animate-pulse" />
         </div>
       )}
@@ -314,6 +319,7 @@ const SavedMessages = memo(
         return (
           <div key={message.id} className="max-w-[88%] w-fit ml-auto">
             <div className="mb-1 text-right text-[11px] text-(--ink-muted)">
+              {citations.searched && <span>{t("lumen.web")} · </span>}
               {citations.scope === "global"
                 ? t("lumen.all")
                 : location(ctx, citations.pageId) || t("lumen.missing")}
@@ -332,10 +338,10 @@ const SavedMessages = memo(
       return (
         <div key={message.id}>
           <div className="whitespace-pre-wrap">
-            {content.split(/(\[[1-8]\])/g).map((part, i) => {
-              if (!(i % 2)) return part;
-              const hit = citations.sources.find((s) => s.number === Number(part.slice(1, -1)));
-              return hit ? <Source key={i} chat={chat} ctx={ctx} hit={hit} inline /> : part;
+            {citationParts(content).map((part, i) => {
+              if (typeof part === "string") return part;
+              const hit = citations.sources.find((s) => String(s.number) === part.id);
+              return hit ? <Source key={i} chat={chat} ctx={ctx} hit={hit} inline /> : "[" + part.id + "]";
             })}
           </div>
           {citations.sources.length > 0 && (
@@ -347,6 +353,34 @@ const SavedMessages = memo(
                 <Source key={hit.number} chat={chat} ctx={ctx} hit={hit} />
               ))}
             </div>
+          )}
+          {!!citations.web?.length && (
+            <div
+              className="mt-2 space-y-1 text-[11.5px] text-(--ink-secondary)"
+              aria-label={t("lumen.webSources")}
+            >
+              <div className="flex items-center gap-1">
+                <Globe2 className="size-3" strokeWidth={1.5} />
+                {t("lumen.webSources")}
+              </div>
+              {citations.web.map((source) => (
+                <WebLink
+                  key={source.number}
+                  address={source.url}
+                  label={source.title}
+                  className="w-full px-1.5 py-1 hover:bg-(--accent-soft)"
+                >
+                  <span className="text-(--accent-hover)">[W{source.number}]</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block truncate text-(--ink-body)">{source.title}</span>
+                    <span className="block truncate">{new URL(source.url).hostname}</span>
+                  </span>
+                </WebLink>
+              ))}
+            </div>
+          )}
+          {citations.searched && !citations.web?.length && (
+            <p className="mt-1 text-[11.5px] text-(--ink-secondary)">{t("lumen.webUncited")}</p>
           )}
           {(["stopped", "empty", "fallback", "partial"] as const).map(
             (k) =>

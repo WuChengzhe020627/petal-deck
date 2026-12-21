@@ -374,4 +374,8 @@ export async function testLumenRetry(page) {
   );
   assert.doesNotMatch(JSON.stringify(retry), /Old failed question/);
   await answer(page, { answer: "Done", operations: [] });
+  await ask(page, "Find the note");
+  await answer(page, { answer: "Use arr[1] and `[1]` as code.", operations: [] });
+  assert.equal(await log.locator('[aria-label="Sources"]').count(), 0);
+  assert.deepEqual((await snapshot(page)).chat.messages.at(-1).citations.sources, []);
 }

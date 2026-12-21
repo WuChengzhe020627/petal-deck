@@ -4,7 +4,7 @@ import { isTauriRuntime } from "./platform";
 
 export interface AssetQuery {
   id: string;
-  term: string;
+  term: string | RegExp;
   index: number;
   source?: ArrayBuffer | string;
 }
@@ -58,7 +58,7 @@ function request(query: AssetQuery) {
 
 // One in-flight body at a time, even for a card with many large attachments.
 // A duplicate card or a new search term reuses the worker's decoded copy.
-export function findInAsset(item: MediaItem, term: string, index = 0, signal?: AbortSignal) {
+export function findInAsset(item: MediaItem, term: string | RegExp, index = 0, signal?: AbortSignal) {
   const id = item.assetId ?? item.id;
   const native = isTauriRuntime();
   const previewText = item.mimeType.startsWith("text/") || /\.(md|txt|csv|tsv|json)$/i.test(item.name);
@@ -68,7 +68,7 @@ export function findInAsset(item: MediaItem, term: string, index = 0, signal?: A
   const version = generation;
   const task = queue.then(async () => {
     if (version !== generation || signal?.aborted) return null;
-    const query = { id, term: term.toLowerCase(), index };
+    const query = { id, term: typeof term === "string" ? term.toLowerCase() : term, index };
     const cached = await request(query);
     if (cached !== "missing") return cached;
     if (version !== generation || signal?.aborted) return null;

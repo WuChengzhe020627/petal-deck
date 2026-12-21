@@ -949,5 +949,48 @@ fn chinese_questions_retrieve_short_subjects_and_late_terms_without_vectors() ->
     let long = "请根据过去三个月发给你的各项记录仔细分析各环节开支是否合理并告诉我年末是否还有足够的钱用于组织团队去其他城市参加大型行业交流活动请给出最终预算";
     let hits = db.retrieve(long, Some("p"), "", vec![])?;
     assert_eq!(hits[0].card_id, "budget");
+    for (ending, target) in [
+        ("请给出最终预算是多少", "budget"),
+        ("流程图怎么画才最清晰明了", "diagram"),
+    ] {
+        let query = long.replace("请给出最终预算", ending);
+        let hits = db.retrieve(&query, Some("p"), "", vec![])?;
+        assert_eq!(
+            hits.first().map(|h| h.card_id.as_str()),
+            Some(target),
+            "{query}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn chinese_subjects_outrank_repeated_background_terms() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    let note = |id: String, title: &str, text: &str| CardRecord {
+        id,
+        title: title.into(),
+        ..card("note", json!({"html":format!("<p>{text}</p>")}))
+    };
+    for i in 0..8 {
+        db.upsert_card(&note(format!("noise-{i}"), "工作区", "工作区日常说明记录"))?;
+    }
+    db.upsert_card(&note(
+        "target".into(),
+        "财务归档",
+        "2026 Q1 预算上限为 50 万",
+    ))?;
+    let hits = db.retrieve("查看工作区里的预算", Some("p"), "", vec![])?;
+    assert_eq!(hits.first().map(|h| h.card_id.as_str()), Some("target"));
+
+    // Exceed the FTS candidate limit too. A rare standalone subject late in
+    // insertion and ID order must get a chance even in a global search.
+    for i in 0..70 {
+        db.upsert_card(&note(format!("group-{i}"), "", "项目组成员名单"))?;
+    }
+    db.upsert_card(&note("z-contract".into(), "", "合同截止日期"))?;
+    let hits = db.retrieve("帮我查项目组的合同", None, "", vec![])?;
+    assert_eq!(hits.first().map(|h| h.card_id.as_str()), Some("z-contract"));
     Ok(())
 }
