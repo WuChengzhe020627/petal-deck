@@ -3,6 +3,7 @@ import { findInAsset } from "./assetSearch";
 import { lumenRanking } from "./lumenTerms";
 import { cardFields } from "./workspaceSearch";
 import { isTauriRuntime } from "./platform";
+import assetTypes from "./assetTypes.json";
 import { fileType } from "./storage";
 import type { AppConfig, CardRecord, MediaCardData, MediaItem, PageRecord } from "@/types/workspace";
 import type { Citation, Hit } from "./chat";
@@ -45,6 +46,49 @@ export type Attachment = {
 };
 export type FileIssue = "fileType" | "noText" | "tooLarge" | "desktopOnly" | "fileCount";
 
+function attachmentKind(extension: string, type: string) {
+  if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(type)) return "image";
+  if (type.startsWith("text/") || type === "application/json") return "plain";
+  if (["pdf", "docx", "xlsx"].includes(extension)) return "document";
+}
+
+// The vault can also store formats that Lumen cannot read. Keep the native
+// filter small while applying exactly the same checks to files, drops and paste.
+export const acceptedAttachments = Object.entries(assetTypes)
+  .filter(([extension, type]) => attachmentKind(extension, type))
+  .map(([extension]) => "." + extension)
+  .join(",");
+
+// The native command accepts only a count. It returns actual selected file
+// names and prepared bodies, never a path that another request could reopen.
+export async function pickLumenFiles(remaining: number): Promise<Attachment[]> {
+  const data = await invoke<ArrayBuffer>("pick_lumen_files", { remaining });
+  const frame = new DataView(data);
+  let offset = 0;
+  const next = () => {
+    const length = frame.getUint32(offset, true);
+    offset += 4;
+    if (!length || length > frame.byteLength - offset) throw "pickerFailed";
+    const part = new Uint8Array(data, offset, length);
+    offset += length;
+    return part;
+  };
+  const files: Attachment[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  while (offset < frame.byteLength) {
+    if (files.length >= remaining) throw "fileCount";
+    const name = decoder.decode(next());
+    const type = fileType(name);
+    const kind = attachmentKind(name.split(".").pop()!.toLowerCase(), type);
+    if (!kind) throw "fileType";
+    const image = kind === "image";
+    const bytes = next();
+    if (bytes.length > (image ? 5 : 32) * 1024 ** 2) throw "tooLarge";
+    files.push({ name, image, file: new Blob([bytes], { type: image ? type : "text/plain" }) });
+  }
+  return files;
+}
+
 export async function readAttachment(source: File | MediaItem, cardId?: string): Promise<Attachment> {
   const { name } = source;
   let type;
@@ -53,9 +97,11 @@ export async function readAttachment(source: File | MediaItem, cardId?: string):
   } catch {
     throw "fileType";
   }
-  const image = ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(type);
-  const plain = type.startsWith("text/") || type === "application/json";
-  if (!plain && !image && !/\.(pdf|docx|xlsx)$/i.test(name)) throw "fileType";
+  const extension = name.split(".").pop()!.toLowerCase();
+  const kind = attachmentKind(extension, type);
+  if (!kind) throw "fileType";
+  const image = kind === "image";
+  const plain = kind === "plain";
   if ((source instanceof File ? source.size : source.sizeBytes) > (image ? 5 : 128) * 1024 ** 2)
     throw "tooLarge";
   let file: Blob;
@@ -66,7 +112,7 @@ export async function readAttachment(source: File | MediaItem, cardId?: string):
     else {
       if (!isTauriRuntime()) throw "desktopOnly";
       const body = await invoke<ArrayBuffer>("extract_document", await source.arrayBuffer(), {
-        headers: { "x-petal-extension": name.split(".").pop()!.toLowerCase() },
+        headers: { "x-petal-extension": extension },
       });
       file = new Blob([body]);
     }

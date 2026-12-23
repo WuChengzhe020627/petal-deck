@@ -408,6 +408,8 @@ pub fn run() {
             lumen::valid_chunks,
             lumen::asset_revision,
             lumen::extract_document,
+            #[cfg(windows)]
+            db::picker::pick_lumen_files,
             updates::check_update,
             updates::download_update,
             updates::cancel_update,

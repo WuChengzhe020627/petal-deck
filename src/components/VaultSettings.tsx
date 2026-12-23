@@ -107,9 +107,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
           </button>
         )}
       </div>
-      <div className="text-[11.5px] text-(--ink-muted)">
-        {t(native ? "settings.savedNotice" : "storage.desktop")}
-      </div>
+      {!native && <div className="text-[11.5px] text-(--ink-muted)">{t("storage.desktop")}</div>}
       {native && (
         <>
           <div className="flex gap-1.5 flex-wrap">

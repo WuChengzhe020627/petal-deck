@@ -271,7 +271,7 @@ export function createSampleWorkspaceSeed(): {
             id: "tok-1",
             cells: {
               "col-token": "--shell-bg",
-              "col-hex": "#FFF5F7",
+              "col-hex": "#FFF9F9",
               "col-role": "Seamless Sakura frame",
             },
           },

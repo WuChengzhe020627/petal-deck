@@ -15,6 +15,7 @@ import {
 } from "@/lib/chat";
 import {
   indexBatch,
+  pickLumenFiles,
   readAttachment,
   readMaterial,
   redact,
@@ -51,6 +52,7 @@ type Issue =
   | "ambiguousEdit"
   | "missing"
   | "fileScope"
+  | "pickerFailed"
   | "needKey"
   | "webFailed"
   | "webEmpty"
@@ -236,7 +238,7 @@ export function useLumen(ctx: LumenContext) {
     }
   }
 
-  async function attach(input: (File | MediaItem)[], cardId?: string) {
+  async function attach(input: (File | MediaItem)[] | "windowsPicker", cardId?: string) {
     if (
       !input.length ||
       queued ||
@@ -249,6 +251,13 @@ export function useLumen(ctx: LumenContext) {
     setAttaching(true);
     setError(undefined);
     try {
+      if (input === "windowsPicker") {
+        const selected = await pickLumenFiles(4 - files.length);
+        if (mounted.current) {
+          for (const file of selected) dispatch({ type: "attach", file });
+        }
+        return;
+      }
       if (files.length + input.length > 4) {
         setError("fileCount");
         return;
@@ -259,7 +268,11 @@ export function useLumen(ctx: LumenContext) {
         dispatch({ type: "attach", file });
       }
     } catch (e) {
-      setError(e === "tooLarge" || e === "fileType" || e === "desktopOnly" ? e : "noText");
+      if (e === "tooLarge" || e === "fileType" || e === "desktopOnly" || e === "fileCount" || e === "noText") {
+        setError(e);
+      } else {
+        setError(input === "windowsPicker" ? "pickerFailed" : "noText");
+      }
     } finally {
       readingFile.current = false;
       setAttaching(false);
@@ -573,6 +586,7 @@ export function useLumen(ctx: LumenContext) {
     verified,
     files,
     attach,
+    pickerFailed: () => setError("pickerFailed"),
     remove: (i: number) => dispatch({ type: "change", patch: { files: files.filter((_, n) => n !== i) } }),
     error: error && t(`lumen.${error}`),
     clear: () => setError(undefined),

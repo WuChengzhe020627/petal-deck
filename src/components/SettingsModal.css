@@ -1,0 +1,108 @@
+.petal-settings-group > h3 {
+  padding: 0 4px 6px;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 18px;
+}
+
+.petal-settings-card {
+  padding-inline: 14px;
+  background: white;
+  border: 1px solid var(--card-border);
+  border-radius: 15px;
+  box-shadow: 0 1px 3px #48222f05;
+  font-size: 13px;
+}
+
+.petal-settings-card > :not(.petal-storage-drawer) {
+  padding-block: 11px;
+}
+
+.petal-settings-card > :not(:first-child, .petal-storage-drawer) {
+  border-top: 1px solid var(--card-border);
+}
+
+.petal-settings-key {
+  display: grid;
+  grid-template-columns: 155px minmax(0, 1fr) 118px;
+  gap: 0 10px;
+  align-items: center;
+  font-weight: 500;
+}
+
+.petal-connection {
+  display: contents;
+  font-size: 12px;
+}
+
+.petal-connection [role="status"] {
+  grid-area: 2 / 2 / 3 / -1;
+  justify-self: end;
+  font-weight: 400;
+  margin-top: 4px;
+  animation: petalReveal .15s ease-out;
+}
+
+.petal-settings-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: 500;
+}
+
+.petal-settings-segments {
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: 74px 74px;
+  padding: 3px;
+  border-radius: 20px;
+  background: #f6eff1;
+  box-shadow: inset 0 0 0 1px #52223608;
+  font-size: 12px;
+}
+
+.petal-settings-segments button {
+  height: 24px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.petal-close-choice {
+  grid-template-columns: 70px 118px 56px;
+}
+
+.petal-storage-disclosure {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  width: 96px;
+  color: var(--ink-body);
+  font-size: 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  transition: background-color 150ms;
+}
+
+.petal-settings-line:hover .petal-storage-disclosure { background: var(--accent-soft); }
+.petal-storage-disclosure svg { transition: transform 200ms cubic-bezier(.22, 1, .36, 1); }
+[aria-expanded="true"] > .petal-storage-disclosure svg { transform: rotate(180deg); }
+
+/* The selector moves on its own. Everything behind it, including the blurred
+   canvas, crossfades in place without duplicating any live input elements. */
+@media (prefers-reduced-motion: no-preference) {
+  .petal-language { view-transition-name: language; }
+  ::view-transition-group(root),
+  ::view-transition-group(language) {
+    animation-duration: 200ms;
+    animation-timing-function: ease-out;
+    pointer-events: none;
+  }
+  ::view-transition-old(language) { animation: none; opacity: 0; }
+  ::view-transition-new(language) { animation: none; }
+}

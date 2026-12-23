@@ -40,6 +40,33 @@
   opacity: var(--pages-below, 0);
 }
 
-.petal-page-row + .petal-page-row > div {
+.petal-sidebar-row + .petal-sidebar-row > div {
   margin-top: 2px;
+}
+
+.petal-space-dot {
+  position: relative;
+}
+
+.petal-space-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 1px solid currentColor;
+  opacity: 0;
+  transform: scale(.7);
+  transition: transform 190ms cubic-bezier(.2,.8,.2,1), opacity 130ms ease-out;
+}
+
+.petal-space-dot[data-selected="true"]::after {
+  transform: scale(1);
+  opacity: .85;
+}
+
+@starting-style {
+  .petal-space-dot[data-selected="true"]::after {
+    opacity: 0;
+    transform: scale(.7);
+  }
 }

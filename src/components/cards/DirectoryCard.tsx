@@ -74,7 +74,7 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
   return (
     <div className="h-full flex flex-col @container">
       {/* Borderless De-boxified Structured Rows separated by Hairline Dividers */}
-      <div ref={surface} className="flex-1 petal-scroll pr-0.5 divide-y divide-[#EFE6E9]">
+      <div ref={surface} className="flex-1 petal-scroll pr-0.5 divide-y divide-(--card-border)">
         {data.entries.map((entry) => {
           const isCopied = copiedId === entry.id;
           const label = visibleLabel(entry);
@@ -84,9 +84,9 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
             <div
               key={entry.id}
               data-entry={entry.id}
-              className="group/dir relative min-h-12 py-3 pr-[30px] first:pt-1 last:pb-1 flex items-center justify-between gap-3 @max-[280px]:flex-col @max-[280px]:items-stretch @max-[280px]:gap-1"
+              className="group/dir relative min-h-12 py-3 first:pt-1 last:pb-1 flex items-center gap-1.5 @max-[280px]:flex-col @max-[280px]:items-start @max-[280px]:pr-7 @max-[280px]:gap-1"
             >
-              <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="min-w-0 flex-1 space-y-0.5 @max-[280px]:w-full">
                 {(label || fieldsOpen) && (
                   <InlineField
                     label={t("directoryCard.labelPlaceholder")}
@@ -114,15 +114,17 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
                 )}
               </div>
               {(entry.tag || fieldsOpen) && (
-                <InlineField
-                  label={t("directoryCard.tagPlaceholder")}
-                  value={entry.tag ?? ""}
-                  editMode={editMode}
-                  onChange={(tag) => updateEntry(entry.id, { tag })}
-                  className="min-w-8 max-w-[50%] @max-[280px]:max-w-none font-mono-petal text-[12px] text-(--ink-body)"
-                />
+                <div className="order-last max-w-[48%] @max-[280px]:max-w-full px-2 py-1 rounded-[7px] bg-(--ink-primary)/5">
+                  <InlineField
+                    label={t("directoryCard.tagPlaceholder")}
+                    value={entry.tag ?? ""}
+                    editMode={editMode}
+                    onChange={(tag) => updateEntry(entry.id, { tag })}
+                    className="min-w-5 font-mono-petal text-[11.5px] leading-4 text-(--ink-secondary)"
+                  />
+                </div>
               )}
-              <div className="absolute right-0 top-1/2 -translate-y-1/2 flex flex-col opacity-0 group-hover/dir:opacity-100 focus-within:opacity-100 transition-opacity">
+              <div className="size-6 shrink-0 flex flex-col justify-center @max-[280px]:absolute @max-[280px]:right-0 @max-[280px]:top-1/2 @max-[280px]:-translate-y-1/2 [&>button]:shrink-0 opacity-0 group-hover/dir:opacity-100 focus-within:opacity-100 transition-opacity">
                 {editMode ? (
                   <>
                     {(hasDetails || fieldsOpen) && (

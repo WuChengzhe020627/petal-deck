@@ -4,6 +4,8 @@ mod index;
 mod media;
 #[cfg(test)]
 mod persistence_tests;
+#[cfg(any(windows, test))]
+pub(crate) mod picker;
 pub(crate) mod rag;
 
 pub(crate) use index::rebuild_index;

@@ -7,7 +7,6 @@ import {
   useReducedMotion,
 } from "framer-motion";
 import {
-  Check,
   ChevronsUpDown,
   Pencil,
   Pipette,
@@ -255,7 +254,7 @@ function observePageEdges(rows: HTMLDivElement | null) {
 // Keep page navigation local to the list. scrollIntoView can also pan its
 // ancestors horizontally while the drawer is still narrower than its content.
 function revealPage(row: HTMLDivElement | null) {
-  const nav = row?.closest("nav");
+  const nav = row?.closest<HTMLElement>("nav, [data-spaces]");
   if (!row || !nav) return;
   const bounds = nav.getBoundingClientRect();
   const item = row.getBoundingClientRect();
@@ -306,13 +305,15 @@ function PageList({
   );
 }
 
-function PageRow({
+function SidebarRow({
+  kind,
   children,
   title,
   confirming,
   onCancel,
   onDelete,
 }: {
+  kind: "page" | "space";
   children: React.ReactNode;
   title: string;
   confirming: boolean;
@@ -329,7 +330,7 @@ function PageRow({
   return (
     <motion.div
       inert={!present}
-      className={`petal-page-row flow-root ${present ? "" : "overflow-clip"}`}
+      className={`petal-sidebar-row flow-root ${present ? "" : "overflow-clip"}`}
       initial={false}
       exit={{ height: 0, opacity: 0 }}
       transition={transition}
@@ -350,15 +351,15 @@ function PageRow({
             {confirming && (
               <motion.div
                 ref={revealConfirmation}
-                initial={{ height: 34, opacity: 0 }}
+                initial={{ height: kind === "space" ? 32 : 34, opacity: 0 }}
                 animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 34, opacity: 0 }}
+                exit={{ height: kind === "space" ? 32 : 34, opacity: 0, pointerEvents: "none" }}
                 transition={transition}
                 className="overflow-clip rounded-[12px]"
               >
                 <div className="rounded-[12px] bg-white/95 border border-[#F3CCD9] px-2.5 py-2 space-y-1.5">
                   <div className="text-[12px] text-(--ink-primary) line-clamp-3 [overflow-wrap:anywhere]">
-                    {t("sidebar.confirmDeletePage", { name: title })}
+                    {t(kind === "space" ? "sidebar.confirmDeleteSpace" : "sidebar.confirmDeletePage", { name: title })}
                   </div>
                   <div className="flex items-center justify-end gap-1">
                     <button
@@ -642,154 +643,126 @@ export function Sidebar({
                     transition={prefersReduced ? { duration: 0 } : panelSpring}
                     className="overflow-hidden"
                   >
-                    <div className="petal-divider mx-3" />
-
                     <div className="@container petal-scroll max-h-[calc(100vh-100px)] overscroll-contain p-2 space-y-2">
                       <div className="text-[11.5px] font-semibold text-(--ink-secondary) px-1.5">
                         {t("sidebar.spaces")}
                       </div>
 
-                      <div className="space-y-0.5 max-h-44 petal-scroll">
-                        {spaces.map((space) => {
-                          const isActive = space.id === activeSpace?.id;
-                          const isRenaming = renamingSpaceId === space.id;
-                          const isConfirmingDelete =
-                            confirmDeleteSpaceId === space.id;
+                      <div data-spaces className="max-h-44 petal-scroll overscroll-contain scroll-py-1">
+                        <AnimatePresence initial={false}>
+                          {spaces.map((space) => {
+                            const isActive = space.id === activeSpace?.id;
+                            const isRenaming = renamingSpaceId === space.id;
+                            const isConfirmingDelete =
+                              confirmDeleteSpaceId === space.id;
 
-                          if (isConfirmingDelete) {
-                            return (
-                              <div
-                                key={space.id}
-                                className="rounded-[10px] bg-(--accent-soft) border border-[#F3CCD9] p-2 space-y-1.5"
-                              >
-                                <div className="text-[12px] text-(--ink-primary) leading-snug [overflow-wrap:anywhere]">
-                                  {t("sidebar.confirmDeleteSpace", {
-                                    name: space.name,
-                                  })}
-                                </div>
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <button
-                                    autoFocus
-                                    type="button"
-                                    onClick={() => setConfirmDeleteSpaceId(null)}
-                                    className="px-2 py-0.5 rounded-[7px] text-[11px] text-(--ink-secondary) hover:bg-white"
-                                  >
-                                    {t("sidebar.cancel")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      onDeleteSpace(space.id);
-                                      setConfirmDeleteSpaceId(null);
-                                    }}
-                                    className="px-2 py-0.5 rounded-[7px] text-[11px] font-medium bg-(--danger) text-white hover:opacity-90"
-                                  >
-                                    {t("sidebar.delete")}
-                                  </button>
-                                </div>
-                              </div>
+                            const dot = (
+                              <span
+                                className="petal-space-dot size-2 rounded-full shrink-0 border border-black/10 transition-colors"
+                                data-selected={isActive}
+                                style={{ color: accentHex(space.accent), backgroundColor: "currentColor" }}
+                              />
                             );
-                          }
-
-                          const dot = (
-                            <span
-                              className="size-2 rounded-full shrink-0 border border-black/10 transition-colors"
-                              style={{ backgroundColor: accentHex(space.accent) }}
-                            />
-                          );
-                          return (
-                            <div
-                              key={space.id}
-                              data-editing={isRenaming}
-                              className={`petal-name-line petal-space-name group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[9px] transition-colors ${
-                                isActive
-                                  ? "bg-(--accent-soft)"
-                                  : "hover:bg-(--card-tint-rose)"
-                              }`}
-                            >
-                              {isRenaming ? (
-                                <div className="flex flex-1 items-center gap-2 min-w-0 text-[13px] font-medium">
-                                  {dot}
-                                  <InlineRename
-                                    label={t("sidebar.renameSpace")}
-                                    name={space.name}
-                                    onSave={(name) => onRenameSpace(space.id, name)}
-                                    onClose={() => setRenamingSpaceId(null)}
-                                  />
-                                </div>
-                              ) : (
-                                <div className="flex flex-1 items-center gap-2 min-w-0">
-                                  <PetalTooltip label={t("palette.changeSpace")}>
-                                    <button
-                                      type="button"
-                                      aria-label={t("palette.changeSpace")}
-                                      aria-description={space.name}
-                                      aria-expanded={palette?.space?.id === space.id}
-                                      onClick={(event) => togglePalette(event.currentTarget, space)}
-                                      className="relative grid place-items-center size-2 rounded-full before:absolute before:-inset-1.5 hover:ring-2 hover:ring-white aria-expanded:ring-1 aria-expanded:ring-offset-2 aria-expanded:ring-(--accent)"
-                                    >
+                            return (
+                              <SidebarRow
+                                key={space.id}
+                                kind="space"
+                                title={space.name}
+                                confirming={isConfirmingDelete}
+                                onCancel={() => setConfirmDeleteSpaceId(null)}
+                                onDelete={() => {
+                                  onDeleteSpace(space.id);
+                                  setConfirmDeleteSpaceId(null);
+                                }}
+                              >
+                                <div
+                                  data-editing={isRenaming}
+                                  className={`petal-name-line petal-space-name group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[9px] transition-colors ${
+                                    isActive
+                                      ? "bg-(--accent-soft)"
+                                      : "hover:bg-(--card-tint-rose)"
+                                  }`}
+                                >
+                                  {isRenaming ? (
+                                    <div className="flex flex-1 items-center gap-2 min-w-0 text-[13px] font-medium">
                                       {dot}
-                                    </button>
-                                  </PetalTooltip>
-                                  <button
-                                    type="button"
-                                    aria-pressed={isActive}
-                                    onClick={() => {
-                                      onSelectSpace(space.id);
-                                      setSpaceMenuOpen(false);
-                                      spaceButtonRef.current?.focus();
-                                    }}
-                                    className="flex-1 flex items-center min-w-0 text-left text-[13px] font-medium text-(--ink-primary)"
-                                  >
-                                    <SidebarLabel>{space.name}</SidebarLabel>
-                                  </button>
-                                </div>
-                              )}
-
-                              {!isRenaming && (
-                                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 transition-opacity shrink-0">
-                                  <PetalTooltip label={t("sidebar.renameSpace")}>
-                                    <button
-                                      type="button"
-                                      aria-label={t("sidebar.renameSpace")}
-                                      onClick={() => {
-                                        setPalette(null);
-                                        setRenamingSpaceId(space.id);
-                                      }}
-                                      className="w-5 h-5 rounded-[6px] flex items-center justify-center text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
-                                    >
-                                      <Pencil className="w-3 h-3" strokeWidth={1.5} />
-                                    </button>
-                                  </PetalTooltip>
-                                  {spaces.length > 1 && (
-                                    <PetalTooltip label={t("sidebar.deleteSpace")}>
+                                      <InlineRename
+                                        label={t("sidebar.renameSpace")}
+                                        name={space.name}
+                                        onSave={(name) => onRenameSpace(space.id, name)}
+                                        onClose={() => setRenamingSpaceId(null)}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-1 items-center gap-2 min-w-0">
+                                      <PetalTooltip label={t("palette.changeSpace")}>
+                                        <button
+                                          type="button"
+                                          aria-label={t("palette.changeSpace")}
+                                          aria-description={space.name}
+                                          aria-expanded={palette?.space?.id === space.id}
+                                          onClick={(event) => togglePalette(event.currentTarget, space)}
+                                          className="relative grid place-items-center size-2 rounded-full before:absolute before:-inset-1.5 hover:ring-2 hover:ring-white aria-expanded:ring-1 aria-expanded:ring-offset-2 aria-expanded:ring-(--accent)"
+                                        >
+                                          {dot}
+                                        </button>
+                                      </PetalTooltip>
                                       <button
                                         type="button"
-                                        aria-label={t("sidebar.deleteSpace")}
+                                        aria-pressed={isActive}
                                         onClick={() => {
-                                          setPalette(null);
-                                          setConfirmDeleteSpaceId(space.id);
+                                          onSelectSpace(space.id);
+                                          setSpaceMenuOpen(false);
+                                          spaceButtonRef.current?.focus();
                                         }}
-                                        className="w-5 h-5 rounded-[6px] flex items-center justify-center text-(--ink-secondary) hover:bg-white hover:text-(--danger)"
+                                        className="flex-1 flex items-center min-w-0 text-left text-[13px] font-medium text-(--ink-primary)"
                                       >
-                                        <Trash2
-                                          className="w-3 h-3"
-                                          strokeWidth={1.5}
-                                        />
+                                        <SidebarLabel>{space.name}</SidebarLabel>
                                       </button>
-                                    </PetalTooltip>
+                                    </div>
                                   )}
-                                  {isActive && (
-                                    <Check
-                                      className="w-3.5 h-3.5 text-(--accent) ml-0.5"
-                                      strokeWidth={1.5}
-                                    />
+
+                                  {!isRenaming && (
+                                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 transition-opacity shrink-0">
+                                      <PetalTooltip label={t("sidebar.renameSpace")}>
+                                        <button
+                                          type="button"
+                                          aria-label={t("sidebar.renameSpace")}
+                                          onClick={() => {
+                                            setPalette(null);
+                                            setConfirmDeleteSpaceId(null);
+                                            setRenamingSpaceId(space.id);
+                                          }}
+                                          className="w-5 h-5 rounded-[6px] flex items-center justify-center text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
+                                        >
+                                          <Pencil className="w-3 h-3" strokeWidth={1.5} />
+                                        </button>
+                                      </PetalTooltip>
+                                      {spaces.length > 1 && (
+                                        <PetalTooltip label={t("sidebar.deleteSpace")}>
+                                          <button
+                                            type="button"
+                                            aria-label={t("sidebar.deleteSpace")}
+                                            onClick={() => {
+                                              setPalette(null);
+                                              setConfirmDeleteSpaceId(space.id);
+                                            }}
+                                            className="w-5 h-5 rounded-[6px] flex items-center justify-center text-(--ink-secondary) hover:bg-white hover:text-(--danger)"
+                                          >
+                                            <Trash2
+                                              className="w-3 h-3"
+                                              strokeWidth={1.5}
+                                            />
+                                          </button>
+                                        </PetalTooltip>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
+                              </SidebarRow>
+                            );
+                          })}
+                        </AnimatePresence>
                       </div>
 
                       <div>
@@ -974,8 +947,9 @@ export function Sidebar({
               const title = page.title || t("canvas.untitledPage");
 
               return (
-                <PageRow
+                <SidebarRow
                   key={page.id}
+                  kind="page"
                   title={title}
                   confirming={isConfirming}
                   onCancel={() => setConfirmDeletePageId(null)}
@@ -1087,7 +1061,7 @@ export function Sidebar({
                       </div>
                     )}
                   </div>
-                </PageRow>
+                </SidebarRow>
               );
             })}
           </PageList>

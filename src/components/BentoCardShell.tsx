@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Copy, Eye, EyeOff, GripHorizontal, Trash2 } from "lucide-react";
 import { cardInk, cardSurface } from "@/lib/color";
+import { observeCardFade } from "@/lib/cardFade";
+import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { CardTintPicker } from "./ui/CardTintPicker";
 import { useI18n } from "@/i18n";
 import type { CardRecord, CardTint } from "@/types/workspace";
@@ -32,6 +34,10 @@ export function BentoCardShell({
   const reduced = useReducedMotion();
   const [preview, setPreview] = useState<CardTint | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
+  const trash = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useDismissMenu(confirmDelete, actions, setConfirmDelete);
   const showTitle = card.showTitle || (!!findQuery &&
     card.title.replace(/\s+/g, " ").toLowerCase().includes(findQuery.toLowerCase()));
   const tint = editMode && preview ? preview : card.tint;
@@ -43,11 +49,14 @@ export function BentoCardShell({
     }
   }, [editMode]);
 
-  useEffect(() => {
-    if (!confirmDelete) return;
-    const timer = window.setTimeout(() => setConfirmDelete(false), 3200);
-    return () => window.clearTimeout(timer);
+  useLayoutEffect(() => {
+    if (confirmDelete) cancel.current?.focus({ preventScroll: true });
   }, [confirmDelete]);
+
+  function dismiss(restoreFocus: boolean) {
+    setConfirmDelete(false);
+    if (restoreFocus) requestAnimationFrame(() => trash.current?.focus({ preventScroll: true }));
+  }
 
   return (
     <article
@@ -81,10 +90,27 @@ export function BentoCardShell({
       )}
 
       {/* Edit Mode Floating Action Pill */}
-      <div data-find-ignore inert={!editMode} className="contents">
+      <div
+        data-find-ignore
+        inert={!editMode}
+        className="petal-card-actions petal-fixed-ink bento-no-drag absolute -top-3.5 right-3 @max-[200px]/card:right-0 z-20"
+      >
         <AnimatePresence>
           {editMode && (
             <motion.div
+              ref={actions}
+              data-confirming={confirmDelete}
+              onBlur={(event) => {
+                if (confirmDelete && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+                  setConfirmDelete(false);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (confirmDelete && event.key === "Escape" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  dismiss(true);
+                }
+              }}
               initial={{ opacity: 0, y: -3, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -3, scale: 0.96 }}
@@ -92,61 +118,54 @@ export function BentoCardShell({
                 duration: reduced ? 0 : 0.19,
                 ease: [0.25, 0.72, 0.28, 1],
               }}
-              className="petal-card-actions petal-fixed-ink bento-no-drag absolute -top-3.5 right-3 @max-[200px]/card:right-0 z-20 flex items-center gap-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-(--card-border) px-1 py-0.5 shadow-[0_2px_10px_rgba(100,37,61,0.1)]"
+              className="relative rounded-full bg-white/95 backdrop-blur-sm border border-(--card-border) px-1 py-0.5 shadow-[0_2px_10px_rgba(100,37,61,0.1)]"
             >
-              <CardTintPicker
-                value={card.tint}
-                onPreview={setPreview}
-                onChange={(tint) => onUpdateCard({ tint })}
-              />
+              <div inert={confirmDelete} aria-hidden={confirmDelete} className="petal-card-options flex items-center gap-0.5">
+                <CardTintPicker
+                  value={card.tint}
+                  onPreview={setPreview}
+                  onChange={(tint) => onUpdateCard({ tint })}
+                />
 
-              <PetalTooltip
-                label={
-                  card.showTitle
-                    ? t("cardActions.hideTitle")
-                    : t("cardActions.showTitle")
-                }
-              >
-                <button
-                  type="button"
-                  aria-label={
+                <PetalTooltip
+                  label={
                     card.showTitle
                       ? t("cardActions.hideTitle")
                       : t("cardActions.showTitle")
                   }
-                  onClick={() => onUpdateCard({ showTitle: !card.showTitle })}
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary) transition-colors"
                 >
-                  {card.showTitle ? (
-                    <Eye className="w-3.5 h-3.5" strokeWidth={1.6} />
-                  ) : (
-                    <EyeOff className="w-3.5 h-3.5" strokeWidth={1.6} />
-                  )}
-                </button>
-              </PetalTooltip>
+                  <button
+                    type="button"
+                    aria-label={
+                      card.showTitle
+                        ? t("cardActions.hideTitle")
+                        : t("cardActions.showTitle")
+                    }
+                    onClick={() => onUpdateCard({ showTitle: !card.showTitle })}
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary) transition-colors"
+                  >
+                    {card.showTitle ? (
+                      <Eye className="w-3.5 h-3.5" strokeWidth={1.6} />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5" strokeWidth={1.6} />
+                    )}
+                  </button>
+                </PetalTooltip>
 
-              <PetalTooltip label={t("cardActions.duplicate")}>
-                <button
-                  type="button"
-                  aria-label={t("cardActions.duplicate")}
-                  onClick={onDuplicate}
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary) transition-colors"
-                >
-                  <Copy className="w-3.5 h-3.5" strokeWidth={1.6} />
-                </button>
-              </PetalTooltip>
+                <PetalTooltip label={t("cardActions.duplicate")}>
+                  <button
+                    type="button"
+                    aria-label={t("cardActions.duplicate")}
+                    onClick={onDuplicate}
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-[#FBECF0] hover:text-(--ink-primary) transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5" strokeWidth={1.6} />
+                  </button>
+                </PetalTooltip>
 
-              {confirmDelete ? (
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  className="h-6 px-2 @max-[180px]/card:px-0.5 rounded-full bg-(--danger) text-white text-[11px] font-medium hover:opacity-90 transition-opacity"
-                >
-                  {t("cardActions.confirmDelete")}
-                </button>
-              ) : (
                 <PetalTooltip label={t("cardActions.delete")}>
                   <button
+                    ref={trash}
                     type="button"
                     aria-label={t("cardActions.delete")}
                     onClick={() => setConfirmDelete(true)}
@@ -155,7 +174,29 @@ export function BentoCardShell({
                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                   </button>
                 </PetalTooltip>
-              )}
+              </div>
+              {/* Place Cancel over the original trash target so a double click is safe. */}
+              <div
+                inert={!confirmDelete}
+                aria-hidden={!confirmDelete}
+                className="petal-card-options absolute inset-x-1 top-0.5 flex items-center gap-0.5 whitespace-nowrap text-[11px] font-medium"
+              >
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  className="h-6 flex-auto rounded-full bg-(--danger) text-white hover:opacity-90 transition-opacity"
+                >
+                  {t("cardActions.confirmDelete")}
+                </button>
+                <button
+                  ref={cancel}
+                  type="button"
+                  onClick={(event) => dismiss(event.detail === 0)}
+                  className="h-6 flex-auto rounded-full text-(--ink-secondary) hover:bg-(--accent-soft) transition-colors"
+                >
+                  {t("cardActions.cancel")}
+                </button>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -205,6 +246,7 @@ export function BentoCardShell({
 
       {/* Card Body */}
       <div
+        ref={observeCardFade}
         className={`petal-card-body flex-1 min-h-0 px-5 pb-4 transition-[padding-top] duration-200 ${
           showTitle ? "pt-1.5" : "pt-4"
         }`}

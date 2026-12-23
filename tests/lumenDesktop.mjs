@@ -2,6 +2,45 @@ import assert from "node:assert/strict";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
+export async function testWindowsPicker(page) {
+  await page.evaluate(() => {
+    window.__TAURI_OS_PLUGIN_INTERNALS__ = { platform: "windows" };
+    const api = window.__TAURI_INTERNALS__;
+    const original = api.invoke;
+    window.pickerInputs = [];
+    api.invoke = async (cmd, args, opts) => {
+      if (cmd === "chat_sessions") return [];
+      if (cmd !== "pick_lumen_files") return original(cmd, args, opts);
+      window.pickerInputs.push(args);
+      if (window.pickerInputs.length === 1) return new ArrayBuffer(0);
+      if (window.pickerInputs.length === 3) throw "noText";
+      const parts = [];
+      for (const value of ["资料.PDF", "a file", "photo.PNG", new Uint8Array([0, 255])]) {
+        const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+        const header = new DataView(new ArrayBuffer(4));
+        header.setUint32(0, bytes.length, true);
+        parts.push(header, bytes);
+      }
+      return new Blob(parts).arrayBuffer();
+    };
+  });
+  await button(page, "Toggle Lumen").click();
+  const panel = page.getByRole("region", { name: "Lumen" });
+  const draft = panel.locator("textarea");
+  const attach = button(panel, "Attach file");
+  await draft.fill("Keep this draft");
+  await attach.click();
+  await attach.click();
+  await button(panel, "Remove attachment 资料.PDF").waitFor();
+  await button(panel, "Remove attachment photo.PNG").waitFor();
+  await attach.click();
+  await panel.getByRole("alert").getByText(/No readable text/).waitFor();
+  assert.equal(await draft.inputValue(), "Keep this draft");
+  assert.deepEqual(await page.evaluate(() => window.pickerInputs), [
+    { remaining: 4 }, { remaining: 4 }, { remaining: 2 },
+  ]);
+}
+
 export async function testDesktopLumen(page) {
   // Keep the web worker, raw request bodies, abort signals and prompt assembly
   // real. Only the two external boundaries (SQLite IPC and OpenRouter) are fake.
@@ -35,6 +74,7 @@ export async function testDesktopLumen(page) {
   });
 
   await page.evaluate((token) => {
+    window.__TAURI_OS_PLUGIN_INTERNALS__ = { platform: "macos" };
     const api = window.__TAURI_INTERNALS__;
     const original = api.invoke;
     const trace = (window.lumenIPC = { documents: [], pending: [], stored: [], searches: [], messages: [] });

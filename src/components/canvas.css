@@ -1,0 +1,48 @@
+/* The toolbar reserves no space in the card, including while confirming.
+   Keep the user-facing controls reachable via Tab and on touch screens. */
+.petal-card-actions {
+  transition: opacity 140ms ease-out, translate 170ms ease-out;
+}
+
+.petal-card-options {
+  transition: opacity 130ms ease-out, transform 160ms cubic-bezier(.2, .75, .25, 1);
+}
+
+.petal-card-options[inert] {
+  opacity: 0;
+  transform: translateY(-2px) scale(.96);
+  pointer-events: none;
+}
+
+.petal-card-options + .petal-card-options[inert] {
+  transform: translateY(2px) scale(.96);
+}
+
+article[data-editing="true"] .petal-card-grip {
+  opacity: 1;
+  transform: none;
+}
+
+@media (hover: hover) {
+  .react-grid-item:not(:hover, :focus-within, .react-draggable-dragging, .resizing)
+    .petal-card-actions:not(:has([aria-expanded="true"], [data-confirming="true"])) {
+    opacity: 0;
+    translate: 0 -2px;
+  }
+
+  .react-grid-item:not(:hover, :focus-within, .react-draggable-dragging, .resizing)
+    .petal-card-grip {
+    opacity: 0;
+    transform: translateX(-3px) scale(.85);
+  }
+}
+
+/* A retiring card keeps its original width until its visual exit completes. */
+.petal-grid-surface:has(.react-grid-item) {
+  min-width: 640px;
+}
+
+/* Ending a long page must not change the width of the surviving cards. */
+.petal-canvas.petal-scroll {
+  overflow-y: scroll;
+}

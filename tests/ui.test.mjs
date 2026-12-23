@@ -9,7 +9,10 @@ import { testNote } from "./note.mjs";
 import { testDesktopStartup, testDesktopExitFailures, testStaleModule } from "./desktopStartup.mjs";
 import { testLumenCjk } from "./cjk.mjs";
 import { testDirectory } from "./directory.mjs";
-import { testDesktopLumen } from "./lumenDesktop.mjs";
+import { testDesktopLumen, testWindowsPicker } from "./lumenDesktop.mjs";
+import { testComposerMotion } from "./composerMotion.mjs";
+import { testCanvasMotion } from "./canvasMotion.mjs";
+import { testPolish } from "./polish.mjs";
 import { testLumenFollowup, testLumenStopEdit, testLumenPaused } from "./lumenFollowup.mjs";
 import { testLumenWeb } from "./lumenWeb.mjs";
 import { testUpdater } from "./update.mjs";
@@ -264,6 +267,14 @@ for (const engine of [chromium, webkit]) {
       testLumenCjk(open, t, workspace()));
     test("directory roles survive preview, copy, editing and search", async (t) =>
       testDirectory(await open(t, workspace())));
+    test("Porcelain page edges, space confirmation and stable language controls", async (t) =>
+      testPolish(await open(t, workspace())));
+    test("Lumen file chooser, steady logo and expandable draft", async (t) =>
+      testComposerMotion(await open(t, workspace())));
+    test("Windows native Lumen picker preserves drafts and handles raw attachments", async (t) =>
+      testWindowsPicker(await open(t, workspace(), true)));
+    test("Canvas transitions, cancellation and bottom-card removal", async (t) =>
+      testCanvasMotion(await open(t, workspace())));
     test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>
       testLumen(await open(t, workspace())));
     test("Lumen retries failed turns once and never attributes uncited sources", async (t) =>

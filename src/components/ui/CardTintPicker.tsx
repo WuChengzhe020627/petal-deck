@@ -110,7 +110,7 @@ export function CardTintPicker({
                       aria-label={t(`tints.${opt}`)}
                       aria-pressed={!custom && value === opt}
                       style={{ backgroundColor: cardTints[opt] }}
-                      className="size-5 rounded-full border border-[#E1D2D7] transition-transform hover:scale-105 aria-pressed:border-(--accent) aria-pressed:ring-2 aria-pressed:ring-(--accent)/25"
+                      className="size-[22px] rounded-full border border-[#60253B]/15 transition-transform hover:scale-110 aria-pressed:border-(--accent) aria-pressed:ring-1 aria-pressed:ring-offset-2 aria-pressed:ring-(--accent)"
                     />
                   </PetalTooltip>
                 ))}

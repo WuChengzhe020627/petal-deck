@@ -8,6 +8,8 @@ In **Settings → Language**, choose **English** or **简体中文**. The interf
 
 Choose **Card** to add a rich note, matrix, media vault, directory, flowchart, timeline, accordion handbook, metric or bookmark. Use **Edit** to arrange and change cards. **Done** returns to reading. In a flowchart, double-click open space to add a node, drag between handles to connect nodes, and select a node or connection to edit it.
 
+In **Edit**, hover over a card or focus it with the keyboard to reveal its tools. Choose **Delete card** and confirm, or use **Cancel** or **Escape** to keep the card. The upper and lower page edges fade while more content is available in that direction.
+
 Flowcharts preserve manual zoom and pan while editing or resizing. Choose **Fit to view** to center the diagram and resume automatic fitting on card resize.
 
 Press **Cmd/Ctrl+F** to search locally. **Enter** and **Shift+Enter** cycle through page matches. Use the arrow keys and **Enter** to jump to another item in the workspace. **Escape** clears the search. Search temporarily reveals matching collapsed entries, citations, hidden titles and document excerpts.
@@ -15,6 +17,8 @@ Press **Cmd/Ctrl+F** to search locally. **Enter** and **Shift+Enter** cycle thro
 ## Lumen
 
 Add an OpenRouter key in **Settings**, choose a chat model with JSON output support and open **Lumen**. Press **Enter** to send or **Shift+Enter** for a new line. **Recent** switches, renames and permanently deletes local conversations after confirmation.
+
+The message box grows from two to six lines as you type. For longer drafts, choose **Expand message** when there is room in the panel. Use the paperclip to attach files, or drag them into Lumen. On Windows the paperclip opens the desktop file dialog. Cancelling leaves your draft and attachments intact.
 
 Lumen saves the question and answer together. During a reply, type a follow-up and press **Enter** or **Queue message**. One message can wait. Edit or remove it before the current reply finishes. A successful reply sends the queued message with the updated conversation. A proposal, interruption, error, page change or closing the panel pauses it as **Not sent** for manual review.
 

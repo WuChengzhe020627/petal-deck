@@ -226,7 +226,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   };
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="h-full flex flex-col @container">
       {/* Open Borderless Editorial Table (Horizontal Hairlines Only) */}
       <div ref={surface} className="flex-1 petal-scroll">
         <table className="w-full border-collapse text-left">
@@ -235,11 +235,11 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
               {data.columns.map((col, colIdx) => (
                 <th
                   key={col.id}
-                  className="group/th relative py-2 pr-4 first:pl-0 text-[12px] font-[550] text-(--ink-secondary)"
+                  className="group/th relative py-2 pr-4 @max-[440px]:pr-2 first:pl-0 text-[12px] font-[550] text-(--ink-secondary)"
                 >
-                  <div className="petal-name-line min-w-[66px] whitespace-nowrap text-[12px] font-medium">
+                  <div className="petal-name-line min-w-[58px] max-w-[240px] whitespace-nowrap text-[12px] font-medium">
                     <span
-                      className={editMode ? "invisible" : ""}
+                      className={editMode ? "block truncate invisible" : "block truncate"}
                       data-find-ignore={editMode ? "" : undefined}
                       aria-hidden={editMode}
                     >
@@ -333,7 +333,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-[#EFE6E9]">
+          <tbody className="divide-y divide-(--card-border)">
             {data.rows.map((row, rowIdx) => (
               <tr key={row.id} className="group/tr hover:bg-(--accent-soft)/35 transition-colors">
                 {data.columns.map((col, colIdx) => {
@@ -346,7 +346,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                     };
 
                     return (
-                      <td key={col.id} className="py-2.5 pr-4 whitespace-nowrap">
+                      <td key={col.id} className="py-2.5 pr-4 @max-[440px]:pr-2 whitespace-nowrap">
                         {editMode ? (
                           <button
                             data-find-text
@@ -393,14 +393,18 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                   }
 
                   return (
-                    <td key={col.id} className="py-2.5 pr-4">
+                    <td key={col.id} className="py-2.5 pr-4 @max-[440px]:pr-2">
                       <InlineField
                         label={t("tableCard.cellPlaceholder")}
                         value={val}
                         editMode={editMode}
                         onChange={(value) => updateCell(row.id, col.id, value)}
                         onPaste={(e) => handlePaste(e, rowIdx, colIdx)}
-                        className={`min-w-[66px] ${
+                        className={`${
+                          val.length <= 16 && (colIdx === 0 || col.kind === "mono")
+                            ? "petal-cell-short min-w-[58px]"
+                            : "min-w-[120px] @max-[440px]:min-w-[78px]"
+                        } ${
                           col.kind === "mono"
                             ? "font-mono-petal text-[12px] text-(--ink-body)"
                             : colIdx === 0

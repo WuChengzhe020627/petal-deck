@@ -323,6 +323,15 @@ export function Transcript({ ctx, chat }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
+    const el = viewport.current!;
+    // Follow the composer edge only when the reader was already at the end.
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
     if (chat.stream === "") pinned.current = true;
     const el = viewport.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;

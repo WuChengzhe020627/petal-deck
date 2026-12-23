@@ -21,14 +21,14 @@
 ### 2.2 Color Palette
 | Token | Hex / Value | Usage |
 |---|---|---|
-| `--shell-bg` | `#FFF5F7` | Native and HTML startup background |
-| `--shell-gradient` | `145deg, #FFF5F7, #FCE4EB 60%, #F9DBE4` with a translucent `#F6CBD8` lower-left wash | One continuous frame |
+| `--shell-bg` | `#FFF9F9` | Native and HTML startup background |
+| `--shell-gradient` | `145deg, #FFF9F9, #FBF1F2 60%, #FAE9ED` with a translucent `#F5D4DF3D` lower-left wash | One continuous frame |
 | `--shell-hover` | `rgba(255, 255, 255, 0.58)` | Sidebar item hover state |
 | `--shell-active` | `#FFFFFF` | Active sidebar pill with `--shadow-active-pill` |
-| `--island-bg` | `rgba(255, 252, 253, 0.91)` | Frosted Main Canvas island & Right Lumen AI island background |
+| `--island-bg` | `rgba(255, 253, 253, 0.94)` | Frosted Main Canvas island & Right Lumen AI island background |
 | `--island-border` | `rgba(255, 255, 255, 0.86)` | Crisp 1px hairline border around floating islands |
 | `--card-bg` | `#FFFFFF` | Default Bento card surface |
-| `--card-border` | `#EDE3E7` | Subtle 1px card border (no heavy nested inner card borders) |
+| `--card-border` | `rgba(80, 44, 57, 0.105)` | Subtle 1px card border (no heavy nested inner card borders) |
 | `--card-tint-rose` | `#FFF7F9` | Optional card background tint: Blush |
 | `cardTints.sakura` | `#FCE4EB` | Sakura, sampled from the logo gradient |
 | `cardTints.peony` | `#F6CBD8` | Peony, the deeper end of the logo gradient |
@@ -37,8 +37,8 @@
 | `--accent` | `#C2436B` | Primary Deep Rose buttons, active switches, focus rings, highlight borders |
 | `--accent-hover` | `#AD355B` | Hover state for primary controls |
 | `--accent-soft` | `#FEF1F5` | Soft badge fills, search match highlights, selected chips |
-| `--ink-primary` | `#30242D` | Headings and primary emphasis (warm plum-charcoal) |
-| `--ink-body` | `#4A4048` | Body copy & table values |
+| `--ink-primary` | `#2E252A` | Headings and primary emphasis (warm plum-charcoal) |
+| `--ink-body` | `#493F44` | Body copy & table values |
 | `--ink-secondary` | `#71636D` | Secondary text, metadata, placeholders |
 | `--ink-muted` | `#897780` | Subtle captions, disabled states |
 | `--danger` | `#D1435B` | Destructive confirmation actions |
@@ -58,13 +58,13 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
   - Reserve 76 px for macOS traffic lights, reducing to 4 px in native fullscreen. With 8 px padding and a 6 px gap, the sidebar toggle (`Cmd+[`) starts at 90 px or 18 px. The toggle center is at y = 22 px. Tao and Wry add the configured vertical inset to the native button height, so a 14 pt button uses a 30 pt inset for a 44 pt title bar.
   - Right: Subtle Update pill (only shown when update available) + spring-expanding workspace search pill (`Search for…`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
 - **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with a 260 ms ease-out)**:
-  - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents).
+  - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents). Mark the active dot with a concentric ring. Reserve the same area for Rename and Delete on all rows.
   - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
   - Blur and fade only the edges that have hidden rows. Keep the scrollbar and its pointer area clear. Collapse a deleted row smoothly and keep the adjacent selection in view.
   - Slide the entire drawer with its divider. Keep the clipping container at zero horizontal scroll throughout the transition. Reveal the active Page by changing only the list's vertical scroll.
-  - Show the First Bloom flower, a single note and petals on a staff that curves down at the right above Settings when at least 140 px remain below Pages. Keep it independent of the sample gallery. It must never receive input, cover a page or increase scroll height.
+  - Show two overlapping cherry blossoms, drifting petals and music notes on a five-line staff that curves down at the right above Settings when at least 140 px remain below Pages. Keep it independent of the sample gallery. It must never receive input, cover a page or increase scroll height.
   - Bottom: Inset hairline divider + minimal `Settings` gear button.
-- **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page. Maintain a 640 px minimum grid width when cards are present. Allow horizontal scrolling inside the canvas at narrower sizes. Keep card positions synchronized with rail resizing.
+- **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page. Maintain a 640 px minimum grid width when cards are present. Allow horizontal scrolling inside the canvas at narrower sizes. Keep card positions synchronized with rail resizing. Fade only edges with more content above or below, tapering from 32 px to zero at the boundary. Keep scrollbars clear. Fade out the previous page over 105 ms, then ease the incoming page up 11 px over 320 ms.
 - **Right Lumen AI Island (`360px` default, resizable `300px-540px`, collapsible with unified animation)**:
   - Fully enclosed rounded frosted white island matching the main canvas height, featuring the luminous lightbulb mark (`Lumen`).
 - Round and clamp rail widths before saving. End resizing on mouse release or window blur. Delay configuration writes by 340 ms and run database and configuration writes off the UI thread.
@@ -74,7 +74,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
   - macOS hides cleanly to Dock / Tray and restores on Dock icon click (`RunEvent::Reopen`).
 
 ### 2.5 Typography & Splash Micro-Animation
-- Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer PingFang SC for Chinese on macOS and Microsoft YaHei UI on Windows. Use the same sans serif face at 11.5 px and regular weight for secondary model IDs in Settings and Lumen. Reserve monospace for paths, shortcuts and technical counters.
+- Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer Songti SC or Source Han Serif SC for Chinese titles. Use PingFang SC, MiSans or Source Han Sans SC for body text with Noto and Microsoft YaHei UI fallbacks. Use the same sans serif face at 11.5 px and regular weight for secondary model IDs in Settings and Lumen. Reserve monospace for paths, shortcuts and technical counters.
 - Bundle Latin variable WOFF2 files and their OFL notices in `public/fonts/`. The files come from the Latin standard normal builds of `@fontsource-variable/source-serif-4` and `@fontsource-variable/inter` 5.3.2. Keep text available offline.
 - Share selection and panel springs from `src/lib/motion.ts`. Slide the page dot with its background. Scale radio dots inside stationary rings. Use the same restrained selection motion for scope, search and future conversation switches. Respect reduced motion in CSS and Motion. Ignore shortcut keys while an input method is composing.
 - Draw a fine rose underline from left to right when editing names. Retract it toward the left on save or cancel. Space, Page and model rename controls offer a rose checkmark, Enter to confirm and Escape to cancel.
@@ -130,6 +130,7 @@ Data rules:
 - SQLite `user_version` 3 and browser `gridScale` 3 mark the finer grid. Multiply only the outer card `y` and `h` by three when migrating legacy rows, including during restore. Preserve internal diagram coordinates and all existing pixel heights.
 - Anchor the rich note slash menu to the caret in a viewport-clamped portal. Dismiss on scroll, blur or Done. Apply external HTML changes as editor transactions outside the local undo history.
 - Animate handles and toolbars in both directions, including narrow cards and hidden titles. Keep reading geometry, text wrapping and line spacing stable on Edit, focus and Done. Overlay editing controls without displacing content. Controls become inert immediately on Done. Honor reduced motion and allow the transition to reverse mid-flight.
+- On pointer devices show card tools on hover, keyboard focus and open actions. Offer explicit Delete and Cancel actions and support Escape. Fade the card away before shrinking the grid. Avoid moving the surviving cards.
 - Use one custom color picker for Space accents and card tints. Keep named presets and accept an opaque color via the palette, RGB triplet or hex input. Preview changes, restore the previous color on cancel and save valid custom values as `#RRGGBB` in the existing fields. Adapt card text contrast to the background.
 - **Page Templates**: When creating a new page, offer clean starter layouts (`Blank`, `Architecture Board`, `Comparison Sheet`, `Research Wall`).
 
@@ -172,12 +173,13 @@ Data rules:
 
 ### 6.2 Scope Control, Multi-Model Switcher & Lumen Settings
 - Above the chat input: Spring segmented pill toggle **`Current Page`** | **`Global`**, plus an inline Chat Model selector pill showing the active model's custom display name.
-- **Settings Modal (`Lumen` + compact system footer)**:
+- Let the draft grow from two to six lines. Offer **Expand message** when space permits. Move the entire scope switch with the composer and anchor the idle Lumen mark independently.
+- **Settings Modal** groups Lumen, general preferences and storage in one scrolling pane.
   - `OpenRouter API Key` (password-masked input with show/hide toggle)
   - `Chat Models` (click row to activate with spring pill indicator; hover right-aligned Edit pencil & Trash delete buttons; add multiple OpenRouter models via live `/api/v1/models` search, 2-step delete confirmation)
   - `Embedding Model` uses the catalog display name or a local name saved by model ID in `embeddingModelNames`. Support inline renaming and search by display name or ID, including previously selected models offline. Only changing the actual ID requires the inline re-index confirmation. Fetch live options from OpenRouter `/api/v1/embeddings/models`.
   - Both custom pickers expand downward in place. Keep the header, fields and list widths stable across scrollbar modes. Show three complete results, or two in short windows. Keep the open drawer visible. Arrow keys highlight results, Enter selects and Escape dismisses the picker first.
-  - The bottom row holds the `Language` capsule, the Windows-only `Close` capsule (`Ask` / `Tray` / `Quit`) and a collapsible `Data Folder` button revealing the folder path, `Open Folder` and a local config notice.
+  - General holds the `Language` and Windows `Close` capsules. Keep the widths stable across language changes and crossfade the app in place. Keep the collapsible `Data Folder` under storage with the folder path and `Open Folder`.
   - M2/M3 additions: `Test Connection`, `Re-index Knowledge Base`, and Vault `.zip` Export/Import inside the expanded storage drawer.
 
 ### 6.3 Hybrid RAG Retrieval
@@ -187,6 +189,7 @@ Data rules:
 4. **Empty-State Dissolve & Typewriter Streaming**: In a fresh empty conversation, render the backgroundless `LumenMark` bulb icon centrally; gently fade it away once the first prompt is submitted, and stream assistant answers with crisp typewriter pacing.
 
 ### 6.4 Unified Chat + File Dropzone (Intent Router + Staging Preview)
+- Use an owner-bound file picker on Windows. Accept only a remaining attachment count from the renderer and return the selected basenames with extracted text or image bytes via raw IPC. Do not store picker selections in the vault. Keep the WebKit file input, paste and drop paths available.
 - While streaming, keep one follow-up draft separate from the active request. Enter queues it. Edit or remove it before dispatch. Only a successfully saved answer without a new preview may trigger automatic dispatch. Stop, failure, a change of page or model, or closing the panel returns the queue to a draft.
 - Offer **Edit stopped request** to restore the text and attachments from memory. Never attach them to another turn automatically. Keep temporary files out of saved history.
 - **Web search** is off by default and applies to one draft. Use a separate OpenRouter request with only the current question, a one-search budget and up to four excerpts. Send those excerpts as untrusted evidence to the ordinary answer request. An inline **[W1]** pill focuses the corresponding HTTPS source and its domain. Only activating that source may open a URL.

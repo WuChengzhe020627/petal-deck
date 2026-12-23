@@ -16,16 +16,16 @@
 }
 
 :root {
-  --shell-bg: #FFF5F7;
+  --shell-bg: #FFF9F9;
   --shell-gradient:
-    radial-gradient(ellipse at 0% 100%, #F6CBD878, transparent 62%),
-    linear-gradient(145deg, var(--shell-bg), #FCE4EB 60%, #F9DBE4);
+    radial-gradient(ellipse at 0% 100%, #F5D4DF3D, transparent 75%),
+    linear-gradient(145deg, var(--shell-bg), #FBF1F2 60%, #FAE9ED);
   --shell-hover: rgba(255, 255, 255, 0.58);
   --shell-active: #FFFFFF;
-  --island-bg: rgba(255, 252, 253, 0.91);
+  --island-bg: rgba(255, 253, 253, 0.94);
   --island-border: rgba(255, 255, 255, 0.86);
   --card-bg: #FFFFFF;
-  --card-border: #EDE3E7;
+  --card-border: rgba(80, 44, 57, 0.105);
   --card-tint-rose: #FFF7F9;
 }
 
@@ -33,8 +33,8 @@
   --accent: #C2436B;
   --accent-hover: #AD355B;
   --accent-soft: #FEF1F5;
-  --ink-primary: #30242D;
-  --ink-body: #4A4048;
+  --ink-primary: #2E252A;
+  --ink-body: #493F44;
   --ink-secondary: #71636D;
   --ink-muted: #897780;
   --danger: #D1435B;
@@ -49,7 +49,7 @@
   --shadow-card:
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
     0 1px 2px rgba(89, 39, 62, 0.04),
-    0 4px 12px rgba(89, 39, 62, 0.032);
+    0 9px 22px -13px rgba(70, 29, 45, 0.1);
   --shadow-active-pill:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
     0 2px 10px rgba(160, 75, 102, 0.09);
@@ -71,7 +71,7 @@ body,
   margin: 0;
   padding: 0;
   color: var(--ink-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "MiSans", "Source Han Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -85,7 +85,7 @@ body,
 
 .font-display,
 .petal-card-title {
-  font-family: "Source Serif 4", "PingFang SC", "Microsoft YaHei UI", Georgia, serif;
+  font-family: "Source Serif 4", "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "PingFang SC", "Microsoft YaHei UI", Georgia, serif;
   letter-spacing: -0.025em;
 }
 
@@ -122,7 +122,7 @@ body,
 .petal-card-title {
   color: var(--ink-primary);
   height: 25px;
-  font-size: 19px;
+  font-size: 20px;
   line-height: 25px;
   font-weight: 560;
   letter-spacing: -0.018em;
@@ -132,7 +132,7 @@ button:enabled {
   cursor: pointer;
 }
 
-button:focus-visible {
+:is(button, [role="link"], [tabindex="0"]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -220,10 +220,10 @@ input, textarea, [contenteditable] {
 .petal-staff-space::before {
   content: "";
   position: absolute;
-  bottom: 7px;
+  bottom: 5px;
   left: 0;
-  width: min(100%, 264px);
-  aspect-ratio: 236 / 108;
+  width: 100%;
+  aspect-ratio: 692 / 258;
   background: url("./data/petal-staff.svg") no-repeat center / contain;
   opacity: 0;
   transition: opacity 180ms ease;
@@ -231,7 +231,7 @@ input, textarea, [contenteditable] {
 
 @container (min-height: 140px) {
   .petal-staff-space::before {
-    opacity: 0.86;
+    opacity: 1;
   }
 }
 
@@ -290,6 +290,13 @@ input, textarea, [contenteditable] {
   font-family: "SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Keep short labels like “Matrix Table” on one line. Longer cells still
+   wrap, and both the editor and reading view share the same column sizes. */
+.petal-cell-short > span { white-space: pre; }
+[data-card-type="table"], [data-card-type="metric"], [data-card-type="media"] {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Hover-only arrowless scrollbars (never show Windows scroll triangles) */
@@ -421,11 +428,6 @@ input, textarea, [contenteditable] {
   transition: transform 190ms ease-out, opacity 150ms ease-out;
 }
 
-article[data-editing="true"] .petal-card-grip {
-  opacity: 1;
-  transform: none;
-}
-
 /* Edit controls straddle the card's upper border within the grid's 16px gap.
    On narrow notes the active formatting controls temporarily share this slot. */
 @container card (width < 344px) {
@@ -448,18 +450,23 @@ article[data-titled="false"] .petal-card-head {
   overflow-y: scroll;
 }
 
-.petal-edit-badge {
-  transition: opacity 150ms ease-out, transform 180ms ease-out;
+/* Distances shrink as each edge comes into view. Leave the side and bottom
+   scrollbar tracks outside the fade and keep focused editors fully legible. */
+.petal-canvas[data-fade],
+.petal-card-body .petal-scroll[data-fade]:not(:has(input:focus, textarea:focus, [contenteditable="true"]:focus, :focus-visible)) {
+  --fade-vertical: linear-gradient(to bottom, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+  --fade-tracks:
+    linear-gradient(#000 0 0) right / var(--fade-side-gutter) 100% no-repeat,
+    linear-gradient(#000 0 0) bottom / 100% var(--fade-gutter) no-repeat;
+  mask:
+    var(--fade-tracks),
+    var(--fade-vertical) intersect,
+    linear-gradient(to left, transparent, #000 var(--fade-right));
 }
 
-.petal-edit-badge[aria-hidden="true"] {
-  opacity: 0;
-  transform: translateX(4px) scale(.95);
-  pointer-events: none;
-}
-
-.petal-page-enter {
-  animation: petalReveal 190ms cubic-bezier(0.2, 0.75, 0.25, 1);
+.petal-canvas[data-fade] {
+  mask: var(--fade-tracks), var(--fade-vertical);
+  scroll-padding-block: 32px;
 }
 
 .petal-reveal {
@@ -634,8 +641,8 @@ article[data-titled="false"] .petal-card-head {
 .petal-prosemirror {
   outline: none;
   color: var(--ink-body);
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 14.5px;
+  line-height: 1.62;
   overflow-wrap: anywhere;
 }
 
@@ -648,7 +655,7 @@ article[data-titled="false"] .petal-card-head {
 }
 
 .petal-prosemirror h1 {
-  font-size: 1.2rem;
+  font-size: 17px;
   font-weight: 620;
   letter-spacing: -0.02em;
   margin: 0.65rem 0 0.35rem;
@@ -656,7 +663,7 @@ article[data-titled="false"] .petal-card-head {
 }
 
 .petal-prosemirror h2 {
-  font-size: 1.025rem;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.018em;
   margin: 0.45rem 0 0.4rem;
@@ -664,7 +671,7 @@ article[data-titled="false"] .petal-card-head {
 }
 
 .petal-prosemirror h3 {
-  font-size: 0.94rem;
+  font-size: 15px;
   font-weight: 600;
   margin: 0.5rem 0 0.25rem;
   color: var(--ink-primary);

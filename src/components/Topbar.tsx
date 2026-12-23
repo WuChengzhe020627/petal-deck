@@ -179,7 +179,7 @@ export function Topbar({
           <button
             type="button"
             {...addMenu.triggerProps}
-            className="petal-tool"
+            className="petal-tool min-w-[72px]"
           >
             <Plus
               className={`w-3.5 h-3.5 transition-transform duration-200 ${addMenu.open ? "rotate-45 text-(--accent)" : "text-(--ink-secondary)"}`}

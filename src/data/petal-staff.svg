@@ -1,51 +1,94 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 108">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="82 618 692 258" fill="none">
   <defs>
-    <linearGradient id="rose">
-      <stop stop-color="#be4c76" stop-opacity="0"/>
-      <stop offset=".21" stop-color="#bf527c" stop-opacity=".48"/>
-      <stop offset=".61" stop-color="#c15d7f" stop-opacity=".41"/>
-      <stop offset="1" stop-color="#d27f94" stop-opacity="0"/>
+    <linearGradient id="staff" x1="82" y1="0" x2="774" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#cb6c83" stop-opacity="0"/>
+      <stop offset=".17" stop-color="#d9899d" stop-opacity=".35"/>
+      <stop offset=".51" stop-color="#be617c" stop-opacity=".48"/>
+      <stop offset=".79" stop-color="#c9738e" stop-opacity=".43"/>
+      <stop offset="1" stop-color="#d67e99" stop-opacity="0"/>
     </linearGradient>
-    <radialGradient id="blush" cy="1" r="1">
-      <stop stop-color="#c53d69"/>
-      <stop offset=".55" stop-color="#ee91aa"/>
-      <stop offset="1" stop-color="#fffafa"/>
+    <linearGradient id="ink" x1=".3" y1="0" x2=".85" y2="1">
+      <stop stop-color="#ce627b"/>
+      <stop offset=".58" stop-color="#dd7b8e"/>
+      <stop offset="1" stop-color="#be4c68"/>
+    </linearGradient>
+    <linearGradient id="blush" x1=".34" y1="1" x2=".57" y2="0">
+      <stop stop-color="#da6073" stop-opacity=".66"/>
+      <stop offset=".32" stop-color="#ef8998" stop-opacity=".53"/>
+      <stop offset=".77" stop-color="#f7b6c3" stop-opacity=".37"/>
+      <stop offset="1" stop-color="#ffc7d1" stop-opacity=".3"/>
+    </linearGradient>
+    <radialGradient id="heart">
+      <stop stop-color="#cd5363" stop-opacity=".63"/>
+      <stop offset="1" stop-color="#ed8c99" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="fold" x1="1" x2="0" y2="1">
-      <stop stop-color="#fff" stop-opacity=".1"/>
-      <stop offset="1" stop-color="#fff" stop-opacity=".86"/>
-    </linearGradient>
+    <path id="line" d="M82 716C225 754 294 693 412 692C541 689 623 734 774 792"/>
     <g id="petal">
-      <path d="M0 5C-163-56-182-241-42-274Q-22-278 0-245Q18-280 43-274C182-241 163-56 0 5Z"
-        fill="url(#blush)" stroke="#fff" stroke-opacity=".7" stroke-width="3"/>
-      <path d="M0 5Q-22-104 0-245Q18-280 43-274C182-241 163-56 0 5Z" fill="url(#fold)"/>
+      <path d="M0 2C-17 -5 -31 -22 -30 -42C-29 -60 -17 -76 -9 -76Q-6 -76 0 -69Q5 -77 8 -77C17 -76 33 -59 31 -39C30 -21 17 -5 0 2Z"
+            fill="url(#blush)" stroke="#c7657a" stroke-opacity=".54" stroke-width="1.75"/>
+      <path d="M0 0Q-26 -17 -27 -38C-24 -53 -14 -40 -11 -51C-6 -44 -3 -47 0 -61C4 -48 15 -53 16 -39Q26 -20 0 0Z" fill="#ef92a2" opacity=".17"/>
+      <path d="M-23 -54Q-19 -67 -10 -72L-3 -66L-8 -43L-16 -47L-18 -40Z" fill="white" opacity=".32"/>
+      <path d="M1 -5Q-5 -28 3 -49C3 -62 7 -56 10 -69Q39 -47 18 -22L11 -26Z" fill="#eb8697" opacity=".13"/>
+      <path d="M1 -7Q-7 -23 -13 -30M2 -5L15 -29" stroke="#c8546b" opacity=".15" stroke-width="1.6"/>
     </g>
-    <g id="filaments" fill="#fff9ed" stroke="#fff9ed" stroke-width="3">
-      <path fill="none" d="M0 0Q-12-45-43-68M0 0Q-2-66-17-95M0 0Q0-27 8-69M0 0Q15-50 38-84"/>
-      <circle cx="-43" cy="-68" r="6"/><circle cx="-17" cy="-95" r="6"/>
-      <circle cx="8" cy="-69" r="6"/><circle cx="38" cy="-84" r="6"/>
+    <g id="filaments" fill="#c9596d">
+      <path d="M0 0Q-6 -18 -3 -36M0 0Q2 -14 10 -24" stroke="#c9596d" stroke-width="2.1" stroke-linecap="round"/>
+      <circle cx="-3" cy="-36" r="3.5"/>
+      <circle cx="10" cy="-24" r="3.1"/>
     </g>
-    <path id="line" d="M0 42C64 65 110 -4 236 76"/>
+    <g id="fall">
+      <path d="M0 0C1 -14 6 -34 24 -34L25 -27L31 -28C34 -14 22 -3 0 0Z" fill="url(#blush)" stroke="#c15f74" stroke-width="1.7" stroke-opacity=".56"/>
+      <path d="M1 -1Q7 -17 18 -20L23 -15Q16 -5 1 -1Z" fill="#ed8395" opacity=".24"/>
+    </g>
   </defs>
-  <g fill="none" stroke="url(#rose)" stroke-width=".85">
-    <use href="#line"/><use href="#line" y="6"/><use href="#line" y="12"/>
-    <use href="#line" y="18"/><use href="#line" y="24"/>
+
+  <g stroke="url(#staff)" stroke-width="1.65">
+    <use href="#line"/>
+    <use href="#line" y="14"/>
+    <use href="#line" y="28"/>
+    <use href="#line" y="42"/>
+    <use href="#line" y="56"/>
   </g>
-  <g transform="translate(40 53) rotate(-14) scale(.115)">
-    <use href="#petal"/><use href="#petal" transform="rotate(72)"/>
-    <use href="#petal" transform="rotate(144)"/><use href="#petal" transform="rotate(216)"/>
-    <use href="#petal" transform="rotate(288)"/>
-    <use href="#filaments"/><use href="#filaments" transform="rotate(72)"/>
-    <use href="#filaments" transform="rotate(144)"/><use href="#filaments" transform="rotate(216)"/>
-    <use href="#filaments" transform="rotate(288)"/>
+  <g transform="translate(244 733)" opacity=".94">
+    <use href="#petal" transform="rotate(-12)"/>
+    <use href="#petal" transform="rotate(57) scale(1.02 .99)"/>
+    <use href="#petal" transform="rotate(131) scale(.97 1.04)"/>
+    <use href="#petal" transform="rotate(201) scale(.98 1.02)"/>
+    <use href="#petal" transform="rotate(274) scale(.98 .98)"/>
+    <circle r="44" fill="url(#heart)"/>
+    <g opacity=".73">
+      <use href="#filaments" transform="rotate(2) scale(-1 1)"/>
+      <use href="#filaments" transform="rotate(58)"/>
+      <use href="#filaments" transform="rotate(143) scale(1 .96)"/>
+      <use href="#filaments" transform="rotate(214)"/>
+      <use href="#filaments" transform="rotate(287) scale(1 .98)"/>
+      <circle r="4" fill="#c95565"/>
+    </g>
   </g>
-  <g fill="#bf5577" opacity=".82" transform="translate(109 55) rotate(7) scale(1.23)">
-    <ellipse rx="5.6" ry="3.7" transform="rotate(-28)"/>
-    <ellipse rx="5.6" ry="3.7" transform="translate(19 -9) rotate(-28)"/>
-    <path d="M3.9-1V-23L24.1-31V-10H22.8V-26L5.2-19V-1Z"/>
+
+  <g transform="translate(327 768) rotate(9)">
+    <path d="M-22 -8Q-8 -14 8 -10L14 10Q-8 8 -22 -8Z" fill="#cb6573" opacity=".65"/>
+    <use href="#petal" transform="rotate(132) scale(.61 .76)"/>
+    <use href="#petal" transform="rotate(86) scale(.57 .78)"/>
+    <use href="#petal" transform="rotate(153) scale(.35 .62)"/>
+    <use href="#petal" transform="rotate(43) scale(.41 .72)"/>
+    <ellipse cx="12" cy="4" rx="27" ry="22" fill="url(#heart)"/>
+    <g opacity=".67" transform="translate(9 4) scale(.73)">
+      <use href="#filaments" transform="rotate(57)"/>
+      <use href="#filaments" transform="rotate(93)"/>
+      <use href="#filaments" transform="rotate(129)"/>
+    </g>
+    <path d="M0 1C-4 -12 6 -29 23 -20Q28 -16 20 -10Q33 0 21 8Q7 23 0 1Z" fill="#ffd6da" stroke="#ce7b89" stroke-width="1.6" opacity=".9"/>
   </g>
-  <use href="#petal" transform="translate(77 48) rotate(29) scale(.04 .057)"/>
-  <use href="#petal" transform="translate(86 74) rotate(-64) scale(.025 .041)"/>
-  <use href="#petal" transform="translate(156 56) rotate(56) scale(.05 .075)"/>
-  <use href="#petal" transform="translate(195 69) rotate(-22) scale(.032 .045)"/>
+
+  <g fill="url(#ink)" opacity=".76">
+    <path d="M447 739L455 687Q455 685 458 685L498 674Q501 673 500 677L494 725L490 726L495 684L458 694L451 740Z"/>
+    <ellipse cx="439" cy="739" rx="12.7" ry="8.6" transform="rotate(-22 439 739)"/>
+    <ellipse cx="482" cy="725" rx="12.7" ry="8.6" transform="rotate(-22 482 725)"/>
+    <path d="M601 779L610 731Q611 727 613 730C615 741 636 750 620 770Q623 753 613 744L605 780Z"/>
+    <ellipse cx="593" cy="779" rx="12.7" ry="8.5" transform="rotate(-13 593 779)"/>
+  </g>
+  <use href="#fall" transform="translate(339 679) rotate(5) scale(.95 .89)"/>
+  <use href="#fall" transform="translate(565 706) rotate(10) scale(.97)"/>
+  <use href="#fall" transform="translate(669 727) rotate(21) scale(.73 .62)" opacity=".65"/>
 </svg>

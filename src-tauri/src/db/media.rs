@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 // Shared with the browser picker. Never use a caller-supplied MIME type to
 // decide whether a file can be stored, parsed or launched.
-static ASSET_TYPES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+pub(super) static ASSET_TYPES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../src/lib/assetTypes.json"))
         .expect("Invalid built-in asset types")
 });
@@ -157,6 +157,21 @@ pub(super) fn resolve_paths(cards: &mut [CardRecord], assets: &[AssetRecord]) {
     }
 }
 
+pub(super) fn external_file(path: &Path, data_dir: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() || !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err("Expected an absolute path to a regular file".into());
+    }
+    let source = path.canonicalize().map_err(|e| e.to_string())?;
+    let root = data_dir.canonicalize().map_err(|e| e.to_string())?;
+    // Compare full components, including through directory aliases, on
+    // case-insensitive Windows and macOS file systems.
+    let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    if folded(&source).starts_with(folded(&root)) {
+        return Err("Cannot attach application data".into());
+    }
+    Ok(source)
+}
+
 impl DbState {
     // Only open a known vault document. Neither the absolute path nor the
     // extension used for this decision comes from the card's display fields.
@@ -203,17 +218,7 @@ impl DbState {
         card_id: String,
     ) -> Result<AssetRecord, String> {
         let path = Path::new(path.trim().trim_matches('"'));
-        if !path.is_absolute() || !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
-            return Err("Expected an absolute path to a regular file".into());
-        }
-        let source = path.canonicalize().map_err(|e| e.to_string())?;
-        let root = self.data_dir.canonicalize().map_err(|e| e.to_string())?;
-        // Compare full components, including through directory aliases, on
-        // case-insensitive Windows and macOS file systems.
-        let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-        if folded(&source).starts_with(folded(&root)) {
-            return Err("Cannot attach application data".into());
-        }
+        let source = external_file(path, &self.data_dir)?;
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
