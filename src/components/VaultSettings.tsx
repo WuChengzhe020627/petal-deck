@@ -95,7 +95,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
   }
 
   return (
-    <div className="pt-3 space-y-2">
+    <div className="pt-1 pb-3.5 space-y-2">
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[9px] bg-[#FAF3F5] border border-(--card-border) font-mono-petal text-[11px] text-(--ink-secondary) truncate select-text">
           {native ? dataDir : t("storage.browser")}

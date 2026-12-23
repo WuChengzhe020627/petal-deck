@@ -12,7 +12,7 @@ import { testDirectory } from "./directory.mjs";
 import { testDesktopLumen, testWindowsPicker } from "./lumenDesktop.mjs";
 import { testComposerMotion } from "./composerMotion.mjs";
 import { testCanvasMotion } from "./canvasMotion.mjs";
-import { testPolish } from "./polish.mjs";
+import { testPolish, testSettingsMotion } from "./polish.mjs";
 import { testLumenFollowup, testLumenStopEdit, testLumenPaused } from "./lumenFollowup.mjs";
 import { testLumenWeb } from "./lumenWeb.mjs";
 import { testUpdater } from "./update.mjs";
@@ -267,12 +267,20 @@ for (const engine of [chromium, webkit]) {
       testLumenCjk(open, t, workspace()));
     test("directory roles survive preview, copy, editing and search", async (t) =>
       testDirectory(await open(t, workspace())));
-    test("Porcelain page edges, space confirmation and stable language controls", async (t) =>
-      testPolish(await open(t, workspace())));
+    test("Porcelain page edges, space confirmation and stable language controls", async (t) => {
+      const data = workspace();
+      for (let i = 1; i <= 20; i++) {
+        data.pages.push({ id: "p" + i, title: "Long page title for the bottom of the list " + i,
+          spaceId: "s", orderIndex: i });
+      }
+      await testPolish(await open(t, data));
+    });
     test("Lumen file chooser, steady logo and expandable draft", async (t) =>
       testComposerMotion(await open(t, workspace())));
     test("Windows native Lumen picker preserves drafts and handles raw attachments", async (t) =>
       testWindowsPicker(await open(t, workspace(), true)));
+    test("Settings collapse follows scroll and both model lists animate live matches", async (t) =>
+      testSettingsMotion(await open(t, workspace(), true)));
     test("Canvas transitions, cancellation and bottom-card removal", async (t) =>
       testCanvasMotion(await open(t, workspace())));
     test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>
@@ -364,6 +372,18 @@ for (const engine of [chromium, webkit]) {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: "Data Folder" }).click();
+      const include = dialog.getByRole("checkbox", { name: "Include API key" });
+      await include.waitFor();
+      for (const checked of [false, true]) {
+        if (checked) await include.click();
+        const inset = await include.evaluate((box) => {
+          const card = box.closest(".petal-settings-card");
+          return card.getBoundingClientRect().bottom -
+            box.parentElement.lastElementChild.getBoundingClientRect().bottom;
+        });
+        assert.ok(inset >= 13, "Leave space under the checkbox and its warning");
+      }
+      await include.click();
       await dialog.getByText("Export Vault (.zip)").click();
       await page.waitForFunction(() => !!window.finishExport);
       assert.deepEqual(await page.evaluate(() => window.exportOptions), { includeKey: false });

@@ -21,6 +21,58 @@ export async function testPolish(page) {
   await canvas.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await verifyFade(32, 0);
 
+  const row = page.locator("nav .petal-sidebar-row").first();
+  const normal = await row.evaluate(el => el.getBoundingClientRect().height);
+  const title = await btn("Board", row).locator(".truncate").boundingBox();
+  await row.hover();
+  await btn("Delete page", row).click();
+  const cancel = btn("Cancel", row);
+  await cancel.waitFor();
+  await page.waitForTimeout(380);
+  const question = await row.getByText('Delete "Board"?', { exact: true }).boundingBox();
+  assert.ok(Math.abs(title.x - question.x) <= 1, "Confirmation should align with the page name");
+  const frames = await cancel.evaluate(async (button) => {
+    const panel = button.closest(".petal-delete-panel");
+    const row = button.closest(".petal-sidebar-row");
+    const measure = () => ({
+      height: row.getBoundingClientRect().height,
+      opacity: Number(getComputedStyle(panel).opacity),
+      border: parseFloat(getComputedStyle(panel).borderBottomWidth),
+    });
+    const result = [measure()];
+    button.click();
+    const start = performance.now();
+    while (panel.isConnected && performance.now() - start < 900) {
+      await new Promise(requestAnimationFrame);
+      result.push(measure());
+    }
+    return result;
+  });
+  assert.ok(frames[0].height > normal + 10);
+  assert.ok(frames.some(f => f.height < frames[0].height - 1 && f.height > normal + 1 &&
+    f.opacity > 0 && f.border > 0), "the visible bottom border should follow the collapsing row");
+  assert.equal(frames.at(-1).height, normal);
+  await btn("Delete page", row).waitFor();
+
+  const lastRow = page.locator("nav .petal-sidebar-row").last();
+  await lastRow.hover();
+  await btn("Delete page", lastRow).click();
+  await btn("Cancel", lastRow).waitFor();
+  await page.waitForTimeout(420);
+  const drift = await btn("Cancel", lastRow).evaluate(async button => {
+    const row = button.closest(".petal-sidebar-row");
+    const bottom = row.getBoundingClientRect().bottom;
+    let max = 0;
+    const start = performance.now();
+    button.click();
+    while (button.isConnected && performance.now() - start < 900) {
+      await new Promise(requestAnimationFrame);
+      max = Math.max(max, Math.abs(row.getBoundingClientRect().bottom - bottom));
+    }
+    return max;
+  });
+  assert.ok(drift < 2, "The last row jumped by " + drift + "px while closing");
+
   const menu = page.locator("[data-spaces]");
   await btn("Home").click();
   await menu.waitFor();
@@ -54,4 +106,81 @@ export async function testPolish(page) {
   }
   await btn("English", dialog).click();
   await page.locator('html[lang="en"]').waitFor();
+}
+
+export async function testSettingsMotion(page) {
+  const btn = name => page.getByRole("button", { name, exact: true });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = (cmd, args, opts) => cmd === "save_config"
+      ? Promise.resolve(args.config)
+      : invoke(cmd, args, opts);
+  });
+  await btn("Settings").click();
+  const folder = btn("Data Folder");
+  await folder.click();
+  await page.getByRole("checkbox", { name: "Include API key" }).waitFor();
+  await page.waitForTimeout(500);
+  const frames = await folder.evaluate(async button => {
+    const drawer = button.nextElementSibling;
+    const top = () => button.getBoundingClientRect().top;
+    const result = [top()];
+    const start = performance.now();
+    button.click();
+    while (drawer.isConnected && performance.now() - start < 1000) {
+      await new Promise(requestAnimationFrame);
+      result.push(top());
+    }
+    return result;
+  });
+  assert.ok(frames.at(-1) - frames[0] > 50);
+  assert.ok(frames.some(y => y > frames[0] + 1 && y < frames.at(-1) - 1),
+    "The heading should follow the drawer instead of jumping to its final position");
+
+  for (const mode of ["chat", "embedding"]) {
+    const picker = page.locator("[data-model-picker=" + mode + "]");
+    await picker.locator("#" + mode + "-trigger").click();
+    const input = picker.getByRole("combobox");
+    await input.waitFor();
+    await page.waitForTimeout(440);
+    const top = (await input.boundingBox()).y;
+    const list = picker.getByRole("listbox");
+    const transitions = await input.evaluate(async field => {
+      const id = field.getAttribute("aria-controls");
+      const old = document.getElementById(id);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "openai");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+      const current = document.getElementById(id);
+      return {
+        active: document.activeElement === field,
+        stale: old.isConnected && !old.inert,
+        opacity: Number(getComputedStyle(current).opacity),
+      };
+    });
+    assert.ok(transitions.active && !transitions.stale && transitions.opacity < 1);
+    await input.fill("nothing-matches-here");
+    await input.fill(mode === "chat" ? "anthropic" : "cohere");
+    await input.fill("openai");
+    await input.press("ArrowDown");
+    assert.equal(await input.getAttribute("aria-activedescendant"), mode + "-options-0");
+    await page.waitForTimeout(300);
+    assert.equal(await list.count(), 1);
+    assert.equal(await list.getByRole("option").count(), 2);
+    assert.ok((await list.getByRole("option").allTextContents()).every(text => /openai/i.test(text)));
+    assert.ok(Math.abs((await input.boundingBox()).y - top) <= 1);
+    await input.press("ArrowDown");
+    assert.equal(await input.getAttribute("aria-activedescendant"), mode + "-options-1");
+    await input.press("Enter");
+    await input.waitFor({ state: "hidden" });
+    if (mode === "chat") {
+      await page.getByRole("dialog").getByText("openai/gpt-4.1", { exact: true }).waitFor();
+    } else {
+      await page.getByRole("alert").getByText("Switch embedding model?").waitFor();
+      await page.keyboard.press("Escape");
+    }
+  }
 }

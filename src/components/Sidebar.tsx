@@ -265,18 +265,6 @@ function revealPage(row: HTMLDivElement | null) {
   else if (below > 0) nav.scrollTop += below;
 }
 
-function revealConfirmation(panel: HTMLDivElement | null) {
-  if (!panel) return;
-  let lastHeight = 0;
-  const observer = new ResizeObserver(([entry]) => {
-    const height = entry.contentRect.height;
-    if (height > lastHeight) revealPage(panel);
-    lastHeight = height;
-  });
-  observer.observe(panel);
-  return () => observer.disconnect();
-}
-
 function PageList({
   children,
   spaceId,
@@ -326,11 +314,40 @@ function SidebarRow({
   const transition = reduced
     ? { duration: 0 }
     : { ...panelSpring, opacity: { duration: 0.13 } };
+  const collapsed = kind === "page"
+    ? { height: 34, borderRadius: 17, opacity: 0 }
+    : { height: 32, borderRadius: 9, opacity: 0 };
+  // Measuring auto -> collapsed temporarily shortens a scrolled list and
+  // jumps its last row. Measure the unscaled content separately instead.
+  const [expandedHeight, setExpandedHeight] = useState(collapsed.height);
+  const trackConfirmation = useCallback((panel: HTMLDivElement | null) => {
+    const content = panel?.firstElementChild;
+    if (!panel || !content) return;
+    let lastHeight = 0;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === content) {
+          setExpandedHeight(content.getBoundingClientRect().height + 2); // Both border edges
+        } else {
+          const height = entry.contentRect.height;
+          if (height > lastHeight) revealPage(panel);
+          lastHeight = height;
+        }
+      }
+    });
+    observer.observe(panel);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+  const resize = {
+    duration: reduced ? 0 : 0.25,
+    ease: [0.32, 0.09, 0.24, 1] as const,
+  };
 
   return (
     <motion.div
       inert={!present}
-      className={`petal-sidebar-row flow-root ${present ? "" : "overflow-clip"}`}
+      className={`petal-sidebar-row flow-root ${kind === "page" ? "[--label-start:26px]" : "[--label-start:24px]"} ${present ? "" : "overflow-clip"}`}
       initial={false}
       exit={{ height: 0, opacity: 0 }}
       transition={transition}
@@ -350,14 +367,28 @@ function SidebarRow({
           <AnimatePresence initial={false}>
             {confirming && (
               <motion.div
-                ref={revealConfirmation}
-                initial={{ height: kind === "space" ? 32 : 34, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: kind === "space" ? 32 : 34, opacity: 0, pointerEvents: "none" }}
-                transition={transition}
-                className="overflow-clip rounded-[12px]"
+                ref={trackConfirmation}
+                initial={collapsed}
+                animate={{ height: expandedHeight, borderRadius: 12, opacity: 1 }}
+                transition={{ ...resize, opacity: { duration: reduced ? 0 : 0.1 } }}
+                exit={{
+                  ...collapsed,
+                  pointerEvents: "none",
+                  transition: {
+                    ...resize,
+                    opacity: reduced ? { duration: 0 } : { delay: 0.1, duration: 0.15 },
+                  },
+                }}
+                className="petal-delete-panel overflow-clip bg-white border border-[#F3CCD9]"
               >
-                <div className="rounded-[12px] bg-white/95 border border-[#F3CCD9] px-2.5 py-2 space-y-1.5">
+                {/* Keep the curved bottom edge on the moving frame while the controls dissolve. */}
+                <motion.div
+                  className="pl-[calc(var(--label-start)-1px)] pr-2.5 py-2 space-y-1.5"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={reduced ? { duration: 0 } : { delay: 0.06, duration: 0.14 }}
+                  exit={{ opacity: 0, transition: { duration: reduced ? 0 : 0.1 } }}
+                >
                   <div className="text-[12px] text-(--ink-primary) line-clamp-3 [overflow-wrap:anywhere]">
                     {t(kind === "space" ? "sidebar.confirmDeleteSpace" : "sidebar.confirmDeletePage", { name: title })}
                   </div>
@@ -378,7 +409,7 @@ function SidebarRow({
                       {t("sidebar.delete")}
                     </button>
                   </div>
-                </div>
+                </motion.div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -1006,7 +1037,7 @@ export function Sidebar({
                     )}
 
                     {isEditing ? (
-                      <div className="relative z-10 flex w-full min-w-0 pl-[26px] pr-2">
+                      <div className="relative z-10 flex w-full min-w-0 pl-(--label-start) pr-2">
                         <InlineRename
                           label={t("sidebar.renamePage")}
                           name={page.title}
@@ -1022,7 +1053,7 @@ export function Sidebar({
                         onDoubleClick={() => {
                           setEditingPageId(page.id);
                         }}
-                        className={`relative z-10 flex items-center w-full h-full min-w-0 pl-[26px] pr-3 text-left rounded-full ${
+                        className={`relative z-10 flex items-center w-full h-full min-w-0 pl-(--label-start) pr-3 text-left rounded-full ${
                           pages.length > 1
                             ? "group-hover:pr-14 group-has-focus-visible:pr-14"
                             : "group-hover:pr-9 group-has-focus-visible:pr-9"

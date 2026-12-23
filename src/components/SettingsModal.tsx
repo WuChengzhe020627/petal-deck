@@ -23,6 +23,7 @@ import type {
   OpenRouterModelOption,
   SavedChatModel,
 } from "@/types/workspace";
+import { SettingsDrawer } from "./ui/SettingsDrawer";
 import { MorphingModelPicker } from "./ui/MorphingModelPicker";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
@@ -695,17 +696,7 @@ export function SettingsModal({
 
                     <AnimatePresence initial={false}>
                       {pendingEmbedding && (
-                        <motion.div
-                          ref={revealOnExpand}
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: "auto" }}
-                          exit={{ opacity: 0, height: 0 }}
-                          transition={{
-                            duration: prefersReduced ? 0 : 0.2,
-                            ease: [0.22, 1, 0.36, 1],
-                          }}
-                          className="overflow-hidden"
-                        >
+                        <SettingsDrawer ref={revealOnExpand}>
                           <div
                             role="alert"
                             className="rounded-[10px] bg-(--accent-soft) border border-(--accent)/15 p-2.5 flex items-start justify-between gap-3"
@@ -746,7 +737,7 @@ export function SettingsModal({
                               </button>
                             </div>
                           </div>
-                        </motion.div>
+                        </SettingsDrawer>
                       )}
                     </AnimatePresence>
                   </div>
@@ -873,17 +864,7 @@ export function SettingsModal({
                   </button>
                   <AnimatePresence initial={false}>
                     {folderExpanded && (
-                      <motion.div
-                        ref={revealOnExpand}
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{
-                          duration: prefersReduced ? 0 : 0.22,
-                          ease: [0.22, 1, 0.36, 1],
-                        }}
-                        className="petal-storage-drawer overflow-hidden"
-                      >
+                      <SettingsDrawer ref={revealOnExpand} className="petal-storage-drawer">
                         <VaultSettings
                           {...vaultProps}
                           onRefresh={(snapshot, restore) => {
@@ -896,7 +877,7 @@ export function SettingsModal({
                             vaultProps.onRefresh(snapshot, restore);
                           }}
                         />
-                      </motion.div>
+                      </SettingsDrawer>
                     )}
                   </AnimatePresence>
                 </div>
