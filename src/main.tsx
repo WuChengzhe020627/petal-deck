@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { MotionConfig } from "framer-motion";
-import { useI18n } from "./i18n";
+import { I18nProvider, startupLanguage, useI18n } from "./i18n";
 import { isTauriRuntime } from "./lib/platform";
 import "./index.css";
 
@@ -42,6 +42,6 @@ void import("./App").then(
   ),
   () => {
     import.meta.hot?.send("petal:startup-failed");
-    root.render(<StartupFailure />);
+    root.render(<I18nProvider locale={startupLanguage()}><StartupFailure /></I18nProvider>);
   },
 );

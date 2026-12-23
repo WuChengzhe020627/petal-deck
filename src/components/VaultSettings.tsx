@@ -28,7 +28,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
   const [file, setFile] = useState<File>();
   const picker = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<{ key: TranslationKey; name?: string }>();
   const [error, setError] = useState<TranslationKey>();
   const native = isTauriRuntime();
 
@@ -36,7 +36,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
     setFile(typeof source === "string" ? undefined : source);
     setPath(typeof source === "string" ? source : source.name);
     setConfirm(false);
-    setStatus("");
+    setStatus(undefined);
     setError(undefined);
   }
 
@@ -55,7 +55,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
     if (busy) return;
     onBusy(true);
     setError(undefined);
-    setStatus("");
+    setStatus(undefined);
     let replaced = false;
     try {
       await flush();
@@ -67,7 +67,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
         const name = await invoke<string>("export_vault", { includeKey });
         setIncludeKey(false);
         setImporting(false);
-        setStatus(t("storage.exported", { name }));
+        setStatus({ key: "storage.exported", name });
       } else {
         const restore = action === "import";
         if (!restore) await invoke("reindex");
@@ -79,7 +79,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
         setImporting(false);
         pick("");
         setIncludeKey(false);
-        setStatus(t(restore ? "storage.saved" : "storage.indexed"));
+        setStatus({ key: restore ? "storage.saved" : "storage.indexed" });
       }
     } catch {
       // Never let a stale editor write into a successfully replaced database.
@@ -98,7 +98,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
     <div className="pt-3 space-y-2">
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[9px] bg-[#FAF3F5] border border-(--card-border) font-mono-petal text-[11px] text-(--ink-secondary) truncate select-text">
-          {dataDir}
+          {native ? dataDir : t("storage.browser")}
         </div>
         {native && (
           <button type="button" className={action} onClick={() => void run("open")}>
@@ -249,7 +249,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
               role="status"
               className={`text-[11.5px] select-text ${error ? "text-(--danger)" : "text-(--accent-hover)"}`}
             >
-              {busy ? t("storage.running") : error ? t(error) : status}
+              {busy ? t("storage.running") : error ? t(error) : status && t(status.key, { name: status.name ?? "" })}
             </div>
           )}
         </>

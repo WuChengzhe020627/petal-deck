@@ -12,6 +12,9 @@ import { testDirectory } from "./directory.mjs";
 import { testDesktopLumen } from "./lumenDesktop.mjs";
 import { testLumenFollowup, testLumenStopEdit, testLumenPaused } from "./lumenFollowup.mjs";
 import { testLumenWeb } from "./lumenWeb.mjs";
+import { testUpdater } from "./update.mjs";
+import { testEditGeometry } from "./editGeometry.mjs";
+import { testLanguage, testRewrite } from "./m31.mjs";
 import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
 
@@ -249,6 +252,14 @@ for (const engine of [chromium, webkit]) {
     }
     test("desktop Lumen uses raw IPC, scoped semantic indexing and fallback", async (t) =>
       testDesktopLumen(await open(t, workspace(), true)));
+    test("background update waits for a clean, explicit restart", async (t) =>
+      testUpdater(await open(t, workspace())));
+    test("Edit, focus and Done keep reading geometry across all nine card types", async (t) =>
+      testEditGeometry(await open(t, workspace())));
+    test("language changes preserve drafts, localize search and persist across reload", async (t) =>
+      testLanguage(await open(t, workspace())));
+    test("Lumen rewrites marked text and confirms exact deletions after reload", async (t) =>
+      testRewrite(open, t, workspace()));
     test("Lumen retrieves Chinese terms and relevant long-document excerpts", async (t) =>
       testLumenCjk(open, t, workspace()));
     test("directory roles survive preview, copy, editing and search", async (t) =>

@@ -250,7 +250,7 @@ export function MediaCard({
                     </span>
                   </button>
 
-                  <div className={`flex items-center gap-0.5 opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 transition-[width,opacity] duration-150 ease-out shrink-0 ${editMode ? "w-[50px]" : "w-6"}`}>
+                  <div className="flex items-center gap-0.5 w-[50px] opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 transition-opacity duration-150 ease-out shrink-0">
                     <PetalTooltip label={t("mediaCard.openFile")}>
                       <button
                         type="button"

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowUp,
@@ -24,6 +24,7 @@ import { LumenMark } from "./LumenMark";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
 interface LumenPanelProps extends LumenContext {
+  onUnfinished: (unfinished: boolean) => void;
   onWidthChange: (nextWidth: number) => void;
   onWidthCommit: (finalWidth: number) => void;
   onSelectChatModel: (id: string) => void;
@@ -37,6 +38,9 @@ export function LumenPanel(props: LumenPanelProps) {
   const prefersReduced = useReducedMotion();
   const chat = useLumen(props);
   const { scope, draft, setDraft, busy } = chat;
+  const unfinished = busy || !!draft.trim() || chat.files.length > 0 || !!chat.alternate;
+  const { onUnfinished } = props;
+  useLayoutEffect(() => onUnfinished(unfinished), [onUnfinished, unfinished]);
   const picker = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const resume = () => requestAnimationFrame(() => editor.current?.focus());

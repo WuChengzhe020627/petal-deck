@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useMemo } from "react";
 import { en, type TranslationDict } from "./en";
+import { zhCN } from "./zh-CN";
 
 type NestedKeys<T, Prefix extends string = ""> = {
   [K in keyof T & string]: T[K] extends string
@@ -11,9 +12,22 @@ type NestedKeys<T, Prefix extends string = ""> = {
 
 export type TranslationKey = NestedKeys<TranslationDict>;
 
-const dictionaries: Record<string, TranslationDict> = {
-  en,
-};
+export function dictionary(locale: string) {
+  return locale === "zh-CN" ? zhCN : en;
+}
+
+// Only the language code is cached. The recovery screen must stay available
+// even if the workspace, IPC bridge or storage module fails to load.
+const languageKey = "petaldeck.locale";
+export function startupLanguage() {
+  try { return localStorage.getItem(languageKey) === "zh-CN" ? "zh-CN" : "en"; }
+  catch { return "en"; }
+}
+
+export function rememberLanguage(locale: string) {
+  try { localStorage.setItem(languageKey, locale === "zh-CN" ? "zh-CN" : "en"); }
+  catch { /* The workspace configuration remains authoritative. */ }
+}
 
 function resolvePath(dict: TranslationDict, key: string): string {
   const parts = key.split(".");
@@ -33,7 +47,7 @@ export function translate(
   key: TranslationKey,
   params?: Record<string, string | number>,
 ): string {
-  const dict = dictionaries[locale] ?? en;
+  const dict = dictionary(locale);
   let value = resolvePath(dict, key);
   if (params) {
     for (const [paramKey, paramValue] of Object.entries(params)) {
@@ -60,6 +74,10 @@ export function I18nProvider({
   locale?: string;
   children: React.ReactNode;
 }) {
+  locale = locale === "zh-CN" ? locale : "en";
+  React.useLayoutEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
   const value = useMemo<I18nContextValue>(
     () => ({
       locale,

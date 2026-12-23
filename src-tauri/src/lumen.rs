@@ -49,9 +49,15 @@ pub async fn resolve_stage(
     message_id: String,
     expected: serde_json::Value,
     apply: bool,
+    confirmed_deletions: Option<usize>,
 ) -> Result<String, String> {
     run_db(app, move |db| {
-        db.resolve_stage(&message_id, expected, apply)
+        db.resolve_stage(
+            &message_id,
+            expected,
+            apply,
+            confirmed_deletions.unwrap_or(0),
+        )
     })
     .await
 }

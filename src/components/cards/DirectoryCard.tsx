@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { Check, Copy, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import type { DirectoryCardData, DirectoryEntry } from "@/types/workspace";
-import { PetalTooltip } from "../ui/PetalTooltip";
+import { CardAction, InlineField } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
 
 interface DirectoryCardProps {
@@ -15,21 +15,27 @@ interface DirectoryCardProps {
 const visibleLabel = (entry: DirectoryEntry) =>
   entry.label === entry.primary ? undefined : entry.label;
 
-export function DirectoryCard({
-  data,
-  editMode,
-  onChange,
-}: DirectoryCardProps) {
+export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) {
   const { t } = useI18n();
   const surface = useEditSurface(editMode);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [expanded, expand] = useState<string>();
+  useEffect(() => {
+    if (!editMode) expand(undefined);
+  }, [editMode]);
+
   const updateEntry = (entryId: string, patch: Partial<DirectoryEntry>) => {
+    if (
+      Object.values(patch).includes("") ||
+      (patch.label &&
+        data.entries.some((entry) => entry.id === entryId && patch.label === entry.primary))
+    ) {
+      expand(entryId);
+    }
     onChange({
       ...data,
-      entries: data.entries.map((item) =>
-        item.id === entryId ? { ...item, ...patch } : item,
-      ),
+      entries: data.entries.map((item) => (item.id === entryId ? { ...item, ...patch } : item)),
     });
   };
 
@@ -41,6 +47,7 @@ export function DirectoryCard({
       secondary: "",
       tag: "",
     };
+    expand(next.id);
     onChange({ ...data, entries: [...data.entries, next] });
   };
 
@@ -71,111 +78,74 @@ export function DirectoryCard({
         {data.entries.map((entry) => {
           const isCopied = copiedId === entry.id;
           const label = visibleLabel(entry);
+          const fieldsOpen = editMode && expanded === entry.id;
+          const hasDetails = !label || !entry.secondary || !entry.tag;
           return (
             <div
               key={entry.id}
-              className="group/dir py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 @max-[280px]:flex-col @max-[280px]:items-stretch @max-[280px]:gap-1"
+              data-entry={entry.id}
+              className="group/dir relative min-h-12 py-3 pr-[30px] first:pt-1 last:pb-1 flex items-center justify-between gap-3 @max-[280px]:flex-col @max-[280px]:items-stretch @max-[280px]:gap-1"
             >
-              <div className="min-w-0 flex-1 space-y-0.5 [overflow-wrap:anywhere]">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                {(label || fieldsOpen) && (
+                  <InlineField
+                    label={t("directoryCard.labelPlaceholder")}
+                    editMode={editMode}
+                    value={entry.label ?? ""}
+                    onChange={(label) => updateEntry(entry.id, { label })}
+                    className="text-[11.5px] font-medium text-(--ink-secondary)"
+                  />
+                )}
+                <InlineField
+                  label={t("directoryCard.primaryPlaceholder")}
+                  editMode={editMode}
+                  value={entry.primary}
+                  onChange={(primary) => updateEntry(entry.id, { primary })}
+                  className="text-[13.5px] font-medium text-(--ink-primary)"
+                />
+                {(entry.secondary || fieldsOpen) && (
+                  <InlineField
+                    label={t("directoryCard.secondaryPlaceholder")}
+                    editMode={editMode}
+                    value={entry.secondary ?? ""}
+                    onChange={(secondary) => updateEntry(entry.id, { secondary })}
+                    className="text-[12px] text-(--ink-secondary)"
+                  />
+                )}
+              </div>
+              {(entry.tag || fieldsOpen) && (
+                <InlineField
+                  label={t("directoryCard.tagPlaceholder")}
+                  value={entry.tag ?? ""}
+                  editMode={editMode}
+                  onChange={(tag) => updateEntry(entry.id, { tag })}
+                  className="min-w-8 max-w-[50%] @max-[280px]:max-w-none font-mono-petal text-[12px] text-(--ink-body)"
+                />
+              )}
+              <div className="absolute right-0 top-1/2 -translate-y-1/2 flex flex-col opacity-0 group-hover/dir:opacity-100 focus-within:opacity-100 transition-opacity">
                 {editMode ? (
                   <>
-                    <input
-                      type="text"
-                      value={entry.label ?? ""}
-                      onChange={(e) => updateEntry(entry.id, { label: e.target.value })}
-                      aria-label={t("directoryCard.labelPlaceholder")}
-                      placeholder={t("directoryCard.labelPlaceholder")}
-                      className="w-full bg-transparent text-[11.5px] font-medium text-(--ink-secondary) placeholder:text-[#C5B4B9] outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={entry.primary}
-                      onChange={(e) =>
-                        updateEntry(entry.id, { primary: e.target.value })
-                      }
-                      placeholder={t("directoryCard.primaryPlaceholder")}
-                      className="w-full bg-transparent text-[13.5px] font-medium text-(--ink-primary) placeholder:text-[#C5B4B9] outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={entry.secondary ?? ""}
-                      onChange={(e) =>
-                        updateEntry(entry.id, { secondary: e.target.value })
-                      }
-                      placeholder={t("directoryCard.secondaryPlaceholder")}
-                      className="w-full bg-transparent text-[12px] text-(--ink-secondary) placeholder:text-[#D0C1C5] outline-none"
+                    {(hasDetails || fieldsOpen) && (
+                      <CardAction
+                        label={t(fieldsOpen ? "listCard.hideDetail" : "listCard.showDetail")}
+                        icon={Pencil}
+                        aria-expanded={fieldsOpen}
+                        onClick={() => expand(fieldsOpen ? undefined : entry.id)}
+                      />
+                    )}
+                    <CardAction
+                      label={t("directoryCard.remove")}
+                      danger
+                      icon={Trash2}
+                      onClick={() => removeEntry(entry.id)}
                     />
                   </>
                 ) : (
-                  <>
-                    {label && (
-                      <div className="text-[11.5px] font-medium text-(--ink-secondary) select-text">
-                        {label}
-                      </div>
-                    )}
-                    <div className="text-[13.5px] font-medium text-(--ink-primary) select-text">
-                      {entry.primary}
-                    </div>
-                    {entry.secondary && (
-                      <div className="text-[12px] text-(--ink-secondary) select-text">
-                        {entry.secondary}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 max-w-[50%] @max-[280px]:max-w-none @max-[280px]:justify-end">
-                {editMode ? (
-                  <input
-                    type="text"
-                    value={entry.tag ?? ""}
-                    onChange={(e) =>
-                      updateEntry(entry.id, { tag: e.target.value })
-                    }
-                    placeholder={t("directoryCard.tagPlaceholder")}
-                    className="min-w-0 w-28 text-right @max-[280px]:mr-auto @max-[280px]:text-left bg-(--accent-soft)/75 rounded-[7px] px-2 py-0.5 font-mono-petal text-[11.5px] font-medium text-(--ink-body) placeholder:text-[#C5B4B9] outline-none focus:ring-1 focus:ring-(--accent)"
-                  />
-                ) : entry.tag ? (
-                  <span className="font-mono-petal text-[12px] text-(--ink-body) select-text [overflow-wrap:anywhere] @max-[280px]:mr-auto">
-                    {entry.tag}
-                  </span>
-                ) : null}
-
-                <PetalTooltip
-                  label={
-                    isCopied
-                      ? t("directoryCard.copied")
-                      : t("directoryCard.copy")
-                  }
-                >
-                  <button
-                    type="button"
-                    aria-label={isCopied ? t("directoryCard.copied") : t("directoryCard.copy")}
+                  <CardAction
+                    label={isCopied ? t("directoryCard.copied") : t("directoryCard.copy")}
+                    icon={isCopied ? Check : Copy}
                     onClick={() => void handleCopy(entry)}
-                    className="opacity-0 group-hover/dir:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-(--ink-muted) hover:bg-(--accent-soft) hover:text-(--accent) transition-opacity"
-                  >
-                    {isCopied ? (
-                      <Check
-                        className="w-3.5 h-3.5 text-[#29755D]"
-                        strokeWidth={2}
-                      />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" strokeWidth={1.6} />
-                    )}
-                  </button>
-                </PetalTooltip>
-
-                {editMode && (
-                  <PetalTooltip label={t("directoryCard.remove")}>
-                    <button
-                      type="button"
-                      onClick={() => removeEntry(entry.id)}
-                      className="opacity-0 group-hover/dir:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-(--ink-muted) hover:bg-[#FFF0F3] hover:text-(--danger) transition-opacity"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-                    </button>
-                  </PetalTooltip>
+                  />
                 )}
               </div>
             </div>

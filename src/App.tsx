@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
-import { invoke } from "@tauri-apps/api/core";
 import { resolveStage, type Decision, type Message } from "@/lib/chat";
-import { mergeStage, stageMatches } from "@/lib/staging";
+import { deletionCount, mergeStage, stageMatches } from "@/lib/staging";
 import { CloseBehaviorModal, type CloseChoice, type CloseMode } from "@/components/CloseBehaviorModal";
 import { LumenPanel } from "@/components/LumenPanel";
 import { MainCanvas } from "@/components/MainCanvas";
@@ -20,7 +19,7 @@ import {
   createSampleWorkspaceSeed,
 } from "@/data/seed";
 import { searchWorkspace, type SearchJump } from "@/lib/workspaceSearch";
-import { I18nProvider, translate } from "@/i18n";
+import { dictionary, I18nProvider, rememberLanguage, startupLanguage, translate } from "@/i18n";
 import { SaveQueue } from "@/lib/saveQueue";
 import { useIndexedMatches } from "@/hooks/useIndexedMatches";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
@@ -76,11 +75,11 @@ export function App() {
   const [vaultBusy, setVaultBusy] = useState(false);
   const [applying, setApplying] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
-  const [update, setUpdate] = useState<"update" | "installing" | "updateFailed">();
+  const [lumenUnfinished, setLumenUnfinished] = useState(false);
   const [closing, setClosing] = useState(false);
   const closingNow = useRef(false);
   const busy = vaultBusy || applying || closing;
-  const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
+  const [config, setConfig] = useState<AppConfig>(() => ({ ...DEFAULT_APP_CONFIG, locale: startupLanguage() }));
   const [dataDir, setDataDir] = useState<string>("");
   const [ready, setReady] = useState(false);
 
@@ -176,23 +175,10 @@ export function App() {
   }, [saves]);
 
   useEffect(() => {
-    if (!ready || !isTauriRuntime()) return;
-    void invoke<boolean>("check_update").then(available => {
-      if (available) setUpdate("update");
-    }).catch(() => {});
-  }, [ready]);
-
-  const installUpdate = async () => {
-    if (busy || update === "installing") return;
-    flushSync(() => { setVaultBusy(true); setUpdate("installing"); });
-    try {
-      await saves.flush();
-      await invoke("install_update");
-    } catch {
-      setUpdate("updateFailed");
-      setVaultBusy(false);
-    }
-  };
+    if (!ready) return;
+    rememberLanguage(config.locale);
+    if (isTauriRuntime()) void emit("petal:locale", config.locale).catch(() => {});
+  }, [ready, config.locale]);
 
   const persistConfigDebounced = useCallback((nextConfig: AppConfig) => {
     saves.schedule("config", () => saveConfig(nextConfig), 340);
@@ -267,8 +253,8 @@ export function App() {
   const term = searchQuery.trim().replace(/\s+/g, " ");
   const { ranks, files, pending } = useIndexedMatches(term, cards, saves, activePageId);
   const results = useMemo(
-    () => searchWorkspace(spaces, pages, cards, term, activePageId, ranks, files),
-    [spaces, pages, cards, term, activePageId, ranks, files],
+    () => searchWorkspace(spaces, pages, cards, term, activePageId, ranks, files, config.locale),
+    [spaces, pages, cards, term, activePageId, ranks, files, config.locale],
   );
   const matchedCardIds = useMemo(
     () => new Set(results.flatMap((hit) => hit.cardId ? [hit.cardId] : [])),
@@ -392,7 +378,7 @@ export function App() {
       createdAt: now,
       updatedAt: now,
     };
-    const starterCards = buildCardsFromTemplate(page.id, templateId);
+    const starterCards = buildCardsFromTemplate(page.id, templateId, dictionary(config.locale));
 
     setPages((prev) => [...prev, page]);
     if (starterCards.length > 0) {
@@ -446,7 +432,7 @@ export function App() {
   const handleAddCard = (type: CardType) => {
     if (!activePage) return;
     const now = Date.now();
-    const defaults = createDefaultCardPayload(type);
+    const defaults = createDefaultCardPayload(type, dictionary(config.locale));
     const maxY = pageCards.reduce((acc, c) => Math.max(acc, c.y + c.h), 0);
     const card: CardRecord = {
       id: crypto.randomUUID(),
@@ -559,9 +545,10 @@ export function App() {
     setSearchJump({ spaceId, pageId, cardId, mediaId, query: "" });
   };
 
-  async function decideStage(message: Message, apply: boolean): Promise<Decision> {
+  async function decideStage(message: Message, apply: boolean, confirmedDeletions: number): Promise<Decision> {
     const stage = message.stage;
     if (!stage || busy || stage.status !== "pending") return "conflict";
+    if (apply && deletionCount(stage) !== confirmedDeletions) return "conflict";
     const matches = () => livePages.current.some(p => p.id === stage.pageId && p.spaceId === stage.spaceId)
       && stageMatches(stage, liveCards.current);
     if (apply) {
@@ -579,7 +566,7 @@ export function App() {
     try {
       return await saves.transaction(async () => {
         if (apply && !matches()) return "conflict";
-        const status = await resolveStage(message.id, stage, apply);
+        const status = await resolveStage(message.id, stage, apply, confirmedDeletions);
         if (apply && status === "applied") {
           setCards(prev => mergeStage(stage, prev));
           revealCard(stage.spaceId, stage.pageId, stage.changes[0].after.id);
@@ -650,8 +637,13 @@ export function App() {
 
         <Topbar
           busy={busy || !!closeMode}
-          update={update}
-          onUpdate={() => void installUpdate()}
+          updater={{
+            ready,
+            blocked: dialogOpen || closingNow.current,
+            unfinished: lumenUnfinished || Object.values(uploads).includes("busy"),
+            flush: () => saves.flush(),
+            setLocked: setVaultBusy,
+          }}
           hostPlatform={hostPlatform}
           sidebarCollapsed={config.sidebarCollapsed}
           aiPanelCollapsed={config.aiPanelCollapsed}
@@ -749,6 +741,7 @@ export function App() {
                 pageId={activePage?.id ?? ""}
                 saves={saves}
                 vaultBusy={vaultBusy}
+                onUnfinished={setLumenUnfinished}
                 indexVersion={indexVersion}
                 onResolve={decideStage}
                 onJump={hit => {

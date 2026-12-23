@@ -1,23 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { STATUS_VALUES, tableStatus } from "@/lib/tableStatus";
 import { useI18n } from "@/i18n";
-import type {
-  TableCardData,
-  TableColumnDef,
-  TableColumnKind,
-  TableRowItem,
-} from "@/types/workspace";
+import type { TableCardData, TableColumnDef, TableColumnKind, TableRowItem } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
+import { InlineField } from "./CardFields";
 import { EditPopover, EditTools, useEditSurface } from "./EditTools";
 
 interface TableCardProps {
@@ -79,6 +68,8 @@ function parseDelimitedText(raw: string): string[][] {
 export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const { t } = useI18n();
   const surface = useEditSurface(editMode);
+  const [activeColumn, setActiveColumn] = useState<string | null>(null);
+  const columnTools = useRef<HTMLDivElement>(null);
   const [statusPopover, setStatusPopover] = useState<{
     rowId: string;
     colId: string;
@@ -90,23 +81,25 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!editMode) setStatusPopover(null);
+    if (!editMode) {
+      setStatusPopover(null);
+      setActiveColumn(null);
+    }
   }, [editMode]);
 
   useEffect(() => {
-    if (!statusPopover) return;
+    if (!statusPopover && !activeColumn) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (
-        popoverRef.current &&
-        !popoverRef.current.contains(e.target as Node)
-      ) {
-        setStatusPopover(null);
-      }
+      if (!popoverRef.current?.contains(e.target as Node)) setStatusPopover(null);
+      if (!columnTools.current?.contains(e.target as Node)) setActiveColumn(null);
+    };
+    const dismiss = () => {
+      setStatusPopover(null);
+      setActiveColumn(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setStatusPopover(null);
+      if (e.key === "Escape") dismiss();
     };
-    const dismiss = () => setStatusPopover(null);
     window.addEventListener("resize", dismiss);
     window.addEventListener("scroll", dismiss, true);
     window.addEventListener("mousedown", onPointerDown);
@@ -117,7 +110,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [statusPopover]);
+  }, [statusPopover, activeColumn]);
 
   const updateColumn = (colId: string, patch: Partial<TableColumnDef>) => {
     onChange({
@@ -186,17 +179,11 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const updateCell = (rowId: string, colId: string, value: string) => {
     onChange({
       ...data,
-      rows: data.rows.map((r) =>
-        r.id === rowId ? { ...r, cells: { ...r.cells, [colId]: value } } : r,
-      ),
+      rows: data.rows.map((r) => (r.id === rowId ? { ...r, cells: { ...r.cells, [colId]: value } } : r)),
     });
   };
 
-  const handlePaste = (
-    e: React.ClipboardEvent,
-    startRowIdx: number,
-    startColIdx: number,
-  ) => {
+  const handlePaste = (e: React.ClipboardEvent, startRowIdx: number, startColIdx: number) => {
     if (!editMode) return;
     const text = e.clipboardData.getData("text/plain");
     if (!text) return;
@@ -207,8 +194,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
     if (matrix.length === 0) return;
 
     e.preventDefault();
-    const maxColsNeeded =
-      startColIdx + Math.max(...matrix.map((r) => r.length));
+    const maxColsNeeded = startColIdx + Math.max(...matrix.map((r) => r.length));
     const nextCols = [...data.columns];
     while (nextCols.length < maxColsNeeded) {
       nextCols.push({
@@ -251,83 +237,105 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                   key={col.id}
                   className="group/th relative py-2 pr-4 first:pl-0 text-[12px] font-[550] text-(--ink-secondary)"
                 >
-                  {editMode ? (
-                    <div className="flex items-center">
-                      <div className="petal-name-line w-full min-w-[60px]">
-                        <input
-                          type="text"
-                          value={col.label}
-                          onChange={(e) =>
-                            updateColumn(col.id, { label: e.target.value })
-                          }
-                          placeholder={t("tableCard.columnNamePlaceholder")}
-                          className="block w-full bg-transparent text-[12px] font-medium text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
-                        />
-                      </div>
-                      <div className="petal-fixed-ink opacity-0 group-hover/th:opacity-100 focus-within:opacity-100 absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 bg-white/95 backdrop-blur-sm border border-(--card-border) rounded-full px-1 py-0.5 shadow-sm transition-opacity">
-                        <button
-                          type="button"
-                          onClick={() => cycleColumnKind(col)}
-                          className="px-1.5 py-0.5 rounded-full text-[9.5px] uppercase font-mono-petal text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--ink-primary)"
-                        >
-                          {col.kind === "text"
-                            ? t("tableCard.typeText")
-                            : col.kind === "status"
-                              ? t("tableCard.typeStatus")
-                              : t("tableCard.typeMono")}
-                        </button>
-                        {colIdx > 0 && (
-                          <PetalTooltip label={t("tableCard.moveLeft")}>
-                            <button
-                              type="button"
-                              onClick={() => moveColumn(colIdx, -1)}
-                              className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary)"
-                            >
-                              <ArrowLeft className="w-2.5 h-2.5" strokeWidth={1.8} />
-                            </button>
-                          </PetalTooltip>
-                        )}
-                        {colIdx < data.columns.length - 1 && (
-                          <PetalTooltip label={t("tableCard.moveRight")}>
-                            <button
-                              type="button"
-                              onClick={() => moveColumn(colIdx, 1)}
-                              className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary)"
-                            >
-                              <ArrowRight className="w-2.5 h-2.5" strokeWidth={1.8} />
-                            </button>
-                          </PetalTooltip>
-                        )}
-                        {data.columns.length > 1 && (
-                          <PetalTooltip label={t("tableCard.deleteColumn")}>
-                            <button
-                              type="button"
-                              onClick={() => removeColumn(col.id)}
-                              className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--danger)"
-                            >
-                              <Trash2 className="w-2.5 h-2.5" strokeWidth={1.8} />
-                            </button>
-                          </PetalTooltip>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <span className="block text-[12px] font-medium text-(--ink-secondary) whitespace-nowrap">
-                      {col.label}
+                  <div className="petal-name-line min-w-[66px] whitespace-nowrap text-[12px] font-medium">
+                    <span
+                      className={editMode ? "invisible" : ""}
+                      data-find-ignore={editMode ? "" : undefined}
+                      aria-hidden={editMode}
+                    >
+                      {col.label || <br />}
                     </span>
+                    {editMode && (
+                      <input
+                        type="text"
+                        value={col.label}
+                        onChange={(e) => updateColumn(col.id, { label: e.target.value })}
+                        aria-label={t("tableCard.columnNamePlaceholder")}
+                        placeholder={t("tableCard.columnNamePlaceholder")}
+                        className="absolute inset-0 block w-full bg-transparent placeholder:text-(--ink-muted) outline-none"
+                      />
+                    )}
+                  </div>
+                  {editMode && (
+                    <div ref={activeColumn === col.id ? columnTools : undefined}>
+                      <button
+                        type="button"
+                        aria-expanded={activeColumn === col.id}
+                        aria-label={`${t("tableCard.columnNamePlaceholder")} · ${col.label}`}
+                        onClick={() => setActiveColumn(activeColumn === col.id ? null : col.id)}
+                        className="absolute right-0 top-1/2 -translate-y-1/2 grid size-4 place-items-center rounded-full text-(--ink-muted) hover:bg-(--accent-soft) hover:text-(--ink-primary) aria-expanded:text-(--accent) transition-colors"
+                      >
+                        <ChevronDown className="size-3" strokeWidth={1.8} />
+                      </button>
+                      <AnimatePresence>
+                        {activeColumn === col.id && (
+                          <EditPopover
+                            className={`petal-fixed-ink absolute ${colIdx ? "right-0" : "left-0"} top-[calc(100%-4px)] flex items-center gap-0.5 bg-white/95 backdrop-blur-sm border border-(--card-border) rounded-full px-1 py-0.5 shadow-sm`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => cycleColumnKind(col)}
+                              className="px-1.5 py-0.5 rounded-full text-[9.5px] uppercase font-mono-petal text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--ink-primary)"
+                            >
+                              {col.kind === "text"
+                                ? t("tableCard.typeText")
+                                : col.kind === "status"
+                                  ? t("tableCard.typeStatus")
+                                  : t("tableCard.typeMono")}
+                            </button>
+                            {colIdx > 0 && (
+                              <PetalTooltip label={t("tableCard.moveLeft")}>
+                                <button
+                                  type="button"
+                                  aria-label={t("tableCard.moveLeft")}
+                                  onClick={() => moveColumn(colIdx, -1)}
+                                  className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary)"
+                                >
+                                  <ArrowLeft className="w-2.5 h-2.5" strokeWidth={1.8} />
+                                </button>
+                              </PetalTooltip>
+                            )}
+                            {colIdx < data.columns.length - 1 && (
+                              <PetalTooltip label={t("tableCard.moveRight")}>
+                                <button
+                                  type="button"
+                                  aria-label={t("tableCard.moveRight")}
+                                  onClick={() => moveColumn(colIdx, 1)}
+                                  className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary)"
+                                >
+                                  <ArrowRight className="w-2.5 h-2.5" strokeWidth={1.8} />
+                                </button>
+                              </PetalTooltip>
+                            )}
+                            {data.columns.length > 1 && (
+                              <PetalTooltip label={t("tableCard.deleteColumn")}>
+                                <button
+                                  type="button"
+                                  aria-label={t("tableCard.deleteColumn")}
+                                  onClick={() => {
+                                    setActiveColumn(null);
+                                    removeColumn(col.id);
+                                  }}
+                                  className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--danger)"
+                                >
+                                  <Trash2 className="w-2.5 h-2.5" strokeWidth={1.8} />
+                                </button>
+                              </PetalTooltip>
+                            )}
+                          </EditPopover>
+                        )}
+                      </AnimatePresence>
+                    </div>
                   )}
                 </th>
               ))}
-              {editMode && <th className="w-6" />}
+              <th aria-hidden className="w-5" />
             </tr>
           </thead>
 
           <tbody className="divide-y divide-[#EFE6E9]">
             {data.rows.map((row, rowIdx) => (
-              <tr
-                key={row.id}
-                className="group/tr hover:bg-(--accent-soft)/35 transition-colors"
-              >
+              <tr key={row.id} className="group/tr hover:bg-(--accent-soft)/35 transition-colors">
                 {data.columns.map((col, colIdx) => {
                   const val = row.cells[col.id] ?? "";
                   if (col.kind === "status") {
@@ -338,17 +346,13 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                     };
 
                     return (
-                      <td
-                        key={col.id}
-                        className="py-2.5 pr-4 whitespace-nowrap"
-                      >
+                      <td key={col.id} className="py-2.5 pr-4 whitespace-nowrap">
                         {editMode ? (
                           <button
                             data-find-text
                             type="button"
                             onClick={(e) => {
-                              const rect =
-                                e.currentTarget.getBoundingClientRect();
+                              const rect = e.currentTarget.getBoundingClientRect();
                               setStatusPopover({
                                 rowId: row.id,
                                 colId: col.id,
@@ -359,33 +363,29 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                                   : { top: rect.bottom + 6 }),
                               });
                             }}
-                            className="px-2 py-0.5 -ml-2 rounded-full hover:bg-(--accent-soft) text-[13px] inline-flex items-center gap-1.5 transition-colors"
+                            className="relative pr-3.5 rounded-full hover:bg-(--accent-soft) text-[13px] inline-flex items-center gap-2 transition-colors"
                             style={{ color: dotTheme.text }}
                           >
                             <span
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: dotTheme.dot }}
                             />
-                            <span>
-                              {t(`tableCard.statusOptions.${normalizedStatus}`)}
-                            </span>
+                            <span>{t(`tableCard.statusOptions.${normalizedStatus}`)}</span>
                             <ChevronDown
-                              className="w-3 h-3 text-(--ink-muted)"
+                              className="absolute right-0 w-3 h-3 text-(--ink-muted)"
                               strokeWidth={1.8}
                             />
                           </button>
                         ) : (
                           <span
-                            className="text-[13px] inline-flex items-center gap-2"
+                            className="pr-3.5 text-[13px] inline-flex items-center gap-2"
                             style={{ color: dotTheme.text }}
                           >
                             <span
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: dotTheme.dot }}
                             />
-                            <span>
-                              {t(`tableCard.statusOptions.${normalizedStatus}`)}
-                            </span>
+                            <span>{t(`tableCard.statusOptions.${normalizedStatus}`)}</span>
                           </span>
                         )}
                       </td>
@@ -394,52 +394,39 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
 
                   return (
                     <td key={col.id} className="py-2.5 pr-4">
-                      {editMode ? (
-                        <input
-                          type="text"
-                          value={val}
-                          onChange={(e) =>
-                            updateCell(row.id, col.id, e.target.value)
-                          }
-                          onPaste={(e) => handlePaste(e, rowIdx, colIdx)}
-                          placeholder={t("tableCard.cellPlaceholder")}
-                          className={`w-full min-w-[100px] bg-transparent text-[13px] text-(--ink-primary) placeholder:text-[#C5B4B9] outline-none ${
-                            col.kind === "mono"
-                              ? "font-mono-petal text-[12px] text-(--ink-body)"
-                              : colIdx === 0
-                                ? "font-medium text-(--ink-primary)"
-                                : "text-(--ink-body)"
-                          }`}
-                        />
-                      ) : (
-                        <span
-                          className={`block text-[13px] select-text [overflow-wrap:anywhere] min-w-[66px] ${
-                            col.kind === "mono"
-                              ? "font-mono-petal text-[12px] text-(--ink-body)"
-                              : colIdx === 0
-                                ? "font-medium text-(--ink-primary)"
-                                : "text-(--ink-body)"
-                          }`}
-                        >
-                          {val}
-                        </span>
-                      )}
+                      <InlineField
+                        label={t("tableCard.cellPlaceholder")}
+                        value={val}
+                        editMode={editMode}
+                        onChange={(value) => updateCell(row.id, col.id, value)}
+                        onPaste={(e) => handlePaste(e, rowIdx, colIdx)}
+                        className={`min-w-[66px] ${
+                          col.kind === "mono"
+                            ? "font-mono-petal text-[12px] text-(--ink-body)"
+                            : colIdx === 0
+                              ? "text-[13px] font-medium text-(--ink-primary)"
+                              : "text-[13px] text-(--ink-body)"
+                        }`}
+                      />
                     </td>
                   );
                 })}
-                {editMode && (
-                  <td className="px-1 text-center">
-                    <PetalTooltip label={t("tableCard.deleteRow")}>
-                      <button
-                        type="button"
-                        onClick={() => removeRow(row.id)}
-                        className="opacity-0 group-hover/tr:opacity-100 focus-visible:opacity-100 w-5 h-5 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--danger) transition-opacity"
-                      >
-                        <Trash2 className="w-3 h-3" strokeWidth={1.6} />
-                      </button>
-                    </PetalTooltip>
-                  </td>
-                )}
+                <td className="relative w-5">
+                  {editMode && (
+                    <div className="absolute top-1/2 -translate-y-1/2 right-0 flex">
+                      <PetalTooltip label={t("tableCard.deleteRow")}>
+                        <button
+                          type="button"
+                          aria-label={t("tableCard.deleteRow")}
+                          onClick={() => removeRow(row.id)}
+                          className="opacity-0 group-hover/tr:opacity-100 focus-visible:opacity-100 w-5 h-5 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--danger) transition-opacity"
+                        >
+                          <Trash2 className="w-3 h-3" strokeWidth={1.6} />
+                        </button>
+                      </PetalTooltip>
+                    </div>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -474,11 +461,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                       key={status}
                       type="button"
                       onClick={() => {
-                        updateCell(
-                          statusPopover.rowId,
-                          statusPopover.colId,
-                          status,
-                        );
+                        updateCell(statusPopover.rowId, statusPopover.colId, status);
                         setStatusPopover(null);
                       }}
                       className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-[12px] transition-colors ${
@@ -494,12 +477,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                         />
                         <span>{t(`tableCard.statusOptions.${status}`)}</span>
                       </span>
-                      {selected && (
-                        <Check
-                          className="w-3.5 h-3.5 text-(--accent)"
-                          strokeWidth={2}
-                        />
-                      )}
+                      {selected && <Check className="w-3.5 h-3.5 text-(--accent)" strokeWidth={2} />}
                     </button>
                   );
                 })}

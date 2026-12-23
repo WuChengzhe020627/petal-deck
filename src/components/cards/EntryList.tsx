@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { CardAction, EmptyCard } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
@@ -24,14 +24,23 @@ export function EntryList<T extends { id: string }>({
   removeLabel: string;
   emptyLabel: string;
   renderFields: (entry: T, patch: (changes: Partial<T>) => void) => ReactNode;
-  children: ReactNode;
+  children: (
+    render: (entry: T, index: number, summary: ReactNode) => ReactNode,
+    editingId?: string,
+  ) => ReactNode;
 }) {
   const { t } = useI18n();
   const surface = useEditSurface(editMode);
   const added = useRef<string | null>(null);
+  const [editing, setEditing] = useState<string>();
+  const editingId = editMode ? editing : undefined;
 
   useLayoutEffect(() => {
-    if (!added.current || !editMode) return;
+    if (!editMode) {
+      setEditing(undefined);
+      return;
+    }
+    if (!added.current) return;
     const first = surface.current?.querySelector<HTMLInputElement>(
       `[data-entry="${CSS.escape(added.current)}"] input`,
     );
@@ -47,55 +56,60 @@ export function EntryList<T extends { id: string }>({
     onChange(next);
   }
 
+  // Keep filters, the timeline rail and open disclosures mounted. Changing
+  // modes alone must not expand every collapsed detail into a separate form.
+  function render(entry: T, index: number, summary: ReactNode) {
+    const opened = editingId === entry.id;
+    return (
+      <div className="relative min-w-0 flex-1" data-entry={entry.id}>
+        <div className="pr-6" data-find-ignore={opened ? "" : undefined}>
+          {summary}
+        </div>
+        {editMode && (
+          <div className="absolute -top-0.5 right-0">
+            <CardAction
+              icon={Pencil}
+              label={opened ? t("listCard.finishEntry") : t("listCard.editEntry")}
+              aria-expanded={opened}
+              onClick={() => setEditing(opened ? undefined : entry.id)}
+            />
+          </div>
+        )}
+        <EditTools open={opened}>
+          <div className="pt-2 space-y-1.5">
+            {renderFields(entry, (changes) =>
+              onChange(items.map((old) => (old.id === entry.id ? { ...old, ...changes } : old))),
+            )}
+            <div className="flex justify-end gap-0.5">
+              <CardAction
+                icon={ArrowUp}
+                label={t("listCard.up")}
+                disabled={!index}
+                onClick={() => move(index, -1)}
+              />
+              <CardAction
+                icon={ArrowDown}
+                label={t("listCard.down")}
+                disabled={index === items.length - 1}
+                onClick={() => move(index, 1)}
+              />
+              <CardAction
+                icon={Trash2}
+                label={removeLabel}
+                danger
+                onClick={() => onChange(items.filter((old) => old.id !== entry.id))}
+              />
+            </div>
+          </div>
+        </EditTools>
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col">
-      <div
-        ref={surface}
-        className="flex-1 petal-scroll pr-0.5 select-text [overflow-wrap:anywhere]"
-      >
-        {!items.length ? (
-          <EmptyCard>{emptyLabel}</EmptyCard>
-        ) : editMode ? (
-          <div className="divide-y divide-(--card-border)">
-            {items.map((entry, index) => (
-              <div
-                key={entry.id}
-                data-entry={entry.id}
-                className="flex items-start gap-2 py-3 first:pt-1 last:pb-1 @max-[300px]/card:flex-col"
-              >
-                <div className="flex-1 w-full min-w-0 space-y-1.5">
-                  {renderFields(entry, (changes) =>
-                    onChange(
-                      items.map((old) => (old.id === entry.id ? { ...old, ...changes } : old)),
-                    ),
-                  )}
-                </div>
-                <div className="flex shrink-0 gap-0.5 @max-[300px]/card:self-end">
-                  <CardAction
-                    icon={ArrowUp}
-                    label={t("listCard.up")}
-                    disabled={!index}
-                    onClick={() => move(index, -1)}
-                  />
-                  <CardAction
-                    icon={ArrowDown}
-                    label={t("listCard.down")}
-                    disabled={index === items.length - 1}
-                    onClick={() => move(index, 1)}
-                  />
-                  <CardAction
-                    icon={Trash2}
-                    label={removeLabel}
-                    danger
-                    onClick={() => onChange(items.filter((old) => old.id !== entry.id))}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          children
-        )}
+      <div ref={surface} className="flex-1 petal-scroll pr-0.5 select-text [overflow-wrap:anywhere]">
+        {!items.length ? <EmptyCard>{emptyLabel}</EmptyCard> : children(render, editingId)}
       </div>
       <EditTools open={editMode}>
         <div className="pt-2">
@@ -105,6 +119,7 @@ export function EntryList<T extends { id: string }>({
             onClick={() => {
               const entry = makeEntry();
               added.current = entry.id;
+              setEditing(entry.id);
               onChange([...items, entry]);
             }}
           >

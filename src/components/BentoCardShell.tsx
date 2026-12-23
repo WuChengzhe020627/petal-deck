@@ -65,7 +65,7 @@ export function BentoCardShell({
             : "var(--shadow-card)",
         } as React.CSSProperties
       }
-      className={`group/card @container/card relative h-full w-full rounded-[14px] border flex flex-col overflow-hidden transition-[background-color,border-color,box-shadow] duration-200 ${
+      className={`group/card @container/card relative h-full w-full rounded-[14px] border flex flex-col transition-[background-color,border-color,box-shadow] duration-200 ${
         isSearchMatch
           ? "border-(--accent)"
           : editMode
@@ -92,7 +92,7 @@ export function BentoCardShell({
                 duration: reduced ? 0 : 0.19,
                 ease: [0.25, 0.72, 0.28, 1],
               }}
-              className="petal-fixed-ink bento-no-drag absolute top-3.5 right-3.5 @max-[310px]/card:top-11 @max-[310px]/card:left-4 @max-[310px]/card:right-auto @max-[200px]/card:left-1.5 z-20 flex items-center gap-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-(--card-border) px-1 py-0.5 shadow-[0_2px_10px_rgba(100,37,61,0.1)]"
+              className="petal-card-actions petal-fixed-ink bento-no-drag absolute -top-3.5 right-3 @max-[200px]/card:right-0 z-20 flex items-center gap-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-(--card-border) px-1 py-0.5 shadow-[0_2px_10px_rgba(100,37,61,0.1)]"
             >
               <CardTintPicker
                 value={card.tint}
@@ -163,26 +163,31 @@ export function BentoCardShell({
 
       {/* Card Header */}
       <div
-        inert={!showTitle && !editMode}
+        inert={!editMode}
+        className="bento-drag-handle absolute top-4 left-0 grid place-items-center h-[25px] w-5 cursor-grab active:cursor-grabbing"
+      >
+        <GripHorizontal
+          aria-label={t("cardActions.dragHandle")}
+          className="petal-card-grip size-3.5 text-(--accent)"
+          strokeWidth={1.8}
+        />
+      </div>
+      <div
+        inert={!showTitle}
         className={`petal-card-head shrink-0 px-5 ${editMode ? "bento-drag-handle cursor-grab active:cursor-grabbing" : ""}`}
       >
         <div className="relative flex items-center h-[25px] mt-4">
-          <GripHorizontal
-            className="petal-card-grip absolute left-0 size-3.5 text-(--accent)"
-            strokeWidth={1.8}
-          />
-          <div
-            className={`petal-card-label min-w-0 flex-1 ${editMode ? "bento-no-drag" : ""} ${confirmDelete ? "petal-confirming" : ""}`}
-          >
-            {showTitle ? (
+          <div className="bento-no-drag min-w-0 flex-1">
+            {showTitle && (
               editMode ? (
                 <div className="petal-name-line">
                   <input
                     type="text"
+                    aria-label={t("listCard.title")}
                     value={card.title}
                     onChange={(e) => onUpdateCard({ title: e.target.value })}
                     placeholder={t("canvas.untitledCard")}
-                    className="block w-full petal-card-title text-ellipsis focus:text-clip bg-transparent placeholder:text-(--ink-muted) outline-none"
+                    className={`block w-full petal-card-title text-ellipsis focus:text-clip bg-transparent placeholder:text-(--ink-muted) outline-none ${isSearchMatch ? "pr-14" : ""}`}
                   />
                 </div>
               ) : (
@@ -193,10 +198,6 @@ export function BentoCardShell({
                   {card.title || t("canvas.untitledCard")}
                 </h3>
               )
-            ) : (
-              <span data-find-ignore className="text-[11px] leading-6 font-medium text-(--ink-muted) select-none">
-                {t("cardActions.dragHandle")}
-              </span>
             )}
           </div>
         </div>
@@ -204,8 +205,8 @@ export function BentoCardShell({
 
       {/* Card Body */}
       <div
-        className={`flex-1 min-h-0 px-5 pb-4 transition-[padding-top] duration-200 ${
-          showTitle || editMode ? "pt-1.5" : "pt-4"
+        className={`petal-card-body flex-1 min-h-0 px-5 pb-4 transition-[padding-top] duration-200 ${
+          showTitle ? "pt-1.5" : "pt-4"
         }`}
       >
         {children}

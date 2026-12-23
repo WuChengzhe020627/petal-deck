@@ -12,7 +12,7 @@ export function TimelineCard({ data, editMode, onChange, findQuery }: CardProps<
     <EntryList
       items={data.events}
       editMode={editMode}
-      onChange={(events) => onChange({ events })}
+      onChange={(events) => onChange({ ...data, events })}
       addLabel={t("timelineCard.add")}
       removeLabel={t("listCard.removeEvent")}
       emptyLabel={t("timelineCard.empty")}
@@ -40,41 +40,47 @@ export function TimelineCard({ data, editMode, onChange, findQuery }: CardProps<
         </>
       )}
     >
-      <ol className="pt-1 pl-0.5">
-        {data.events.map((event, index) => (
-          <li key={event.id} className="relative pl-5 pb-4 last:pb-0">
-            {index < data.events.length - 1 && (
+      {(render) => (
+        <ol className="pt-1 pl-0.5">
+          {data.events.map((event, index) => (
+            <li key={event.id} className="relative pl-5 pb-4 last:pb-0">
+              {index < data.events.length - 1 && (
+                <span
+                  aria-hidden
+                  className="absolute left-[4px] top-3 -bottom-2 w-px bg-(--accent)/25"
+                />
+              )}
               <span
                 aria-hidden
-                className="absolute left-[4px] top-3 -bottom-2 w-px bg-(--accent)/25"
+                className="absolute left-0 top-[5px] size-[9px] rounded-full border-2 border-(--accent) bg-(--card-surface)"
               />
-            )}
-            <span
-              aria-hidden
-              className="absolute left-0 top-[5px] size-[9px] rounded-full border-2 border-(--accent) bg-(--card-surface)"
-            />
-            <Disclosure
-              initial={index === 0}
-              reveal={matchesFind(event.detail, findQuery)}
-              heading={
-                <>
-                  {event.date && <span className={`block ${dateStyle}`}>{event.date}</span>}
-                  <span className={`block ${titleStyle}`}>
-                    {event.title ||
-                      (!event.date && <span data-find-ignore>{t("timelineCard.untitled")}</span>)}
-                  </span>
-                </>
-              }
-            >
-              {event.detail && (
-                <div className="pt-1 text-[12.5px] leading-relaxed text-(--ink-body) whitespace-pre-wrap">
-                  {event.detail}
-                </div>
+              {render(
+                event,
+                index,
+                <Disclosure
+                  initial={index === 0}
+                  reveal={matchesFind(event.detail, findQuery)}
+                  heading={
+                    <>
+                      {event.date && <span className={`block ${dateStyle}`}>{event.date}</span>}
+                      <span className={`block ${titleStyle}`}>
+                        {event.title ||
+                          (!event.date && <span data-find-ignore>{t("timelineCard.untitled")}</span>)}
+                      </span>
+                    </>
+                  }
+                >
+                  {event.detail && (
+                    <div className="pt-1 text-[12.5px] leading-relaxed text-(--ink-body) whitespace-pre-wrap">
+                      {event.detail}
+                    </div>
+                  )}
+                </Disclosure>,
               )}
-            </Disclosure>
-          </li>
-        ))}
-      </ol>
+            </li>
+          ))}
+        </ol>
+      )}
     </EntryList>
   );
 }

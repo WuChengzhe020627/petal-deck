@@ -756,25 +756,34 @@ export function SettingsModal({
                       aria-label={t("settings.languageLabel")}
                       className="inline-flex items-center p-0.5 rounded-full bg-(--accent-soft) border border-(--accent)/8 text-[11.5px] font-medium"
                     >
-                      <span
-                        aria-current="true"
-                        lang="en"
-                        className="inline-flex items-center h-[22px] px-2 rounded-full bg-white shadow-(--shadow-active-pill)"
-                      >
-                        {t("settings.languageEnglish")}
-                      </span>
-                      <PetalTooltip
-                        label={t("settings.languageComingSoon")}
-                        side="top"
-                      >
-                        <button
-                          disabled
-                          type="button"
-                          className="pointer-events-none px-2 h-[22px] text-(--ink-muted)"
-                        >
-                          {t("settings.languageChinese")}
-                        </button>
-                      </PetalTooltip>
+                      {(["en", "zh-CN"] as const).map((locale) => {
+                        const active = (config.locale === "zh-CN" ? "zh-CN" : "en") === locale;
+                        return (
+                          <button
+                            key={locale}
+                            type="button"
+                            lang={locale}
+                            aria-pressed={active}
+                            disabled={vaultProps.busy}
+                            className={`relative px-2 h-[22px] rounded-full whitespace-nowrap transition-colors ${
+                              active ? "text-(--ink-primary)" : "text-(--ink-secondary)"
+                            }`}
+                            onClick={() => !active && onUpdateConfig({ ...config, locale })}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="settings-language-pill"
+                                transition={prefersReduced ? { duration: 0 } : selectionSpring}
+                                style={{ borderRadius: 999 }}
+                                className="absolute inset-0 pointer-events-none bg-white shadow-(--shadow-active-pill)"
+                              />
+                            )}
+                            <span className="relative">
+                              {t(locale === "en" ? "settings.languageEnglish" : "settings.languageChinese")}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 

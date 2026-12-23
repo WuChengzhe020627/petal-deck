@@ -11,7 +11,7 @@ import type {
   TableCardData,
 } from "@/types/workspace";
 
-import { en } from "@/i18n/en";
+import { en, type TranslationDict } from "@/i18n/en";
 import firstBloom from "./first-bloom.svg?raw";
 import firstPhrase from "./first-phrase.svg?raw";
 
@@ -309,7 +309,7 @@ export function createSampleWorkspaceSeed(): {
   return { spaces, pages, cards };
 }
 
-export function createDefaultCardPayload(type: CardType): {
+export function createDefaultCardPayload(type: CardType, labels: TranslationDict = en): {
   title: string;
   w: number;
   h: number;
@@ -319,7 +319,7 @@ export function createDefaultCardPayload(type: CardType): {
   switch (type) {
     case "note":
       return {
-        title: en.defaults.newNote,
+        title: labels.defaults.newNote,
         w: 6,
         h: 21,
         tint: "white",
@@ -332,24 +332,24 @@ export function createDefaultCardPayload(type: CardType): {
       const c2 = `col-${crypto.randomUUID().slice(0, 6)}`;
       const c3 = `col-${crypto.randomUUID().slice(0, 6)}`;
       return {
-        title: en.defaults.matrix,
+        title: labels.defaults.matrix,
         w: 7,
         h: 21,
         tint: "white",
         data: {
           columns: [
-            { id: c1, label: en.defaults.item, kind: "text" },
-            { id: c2, label: en.defaults.status, kind: "status" },
-            { id: c3, label: en.defaults.notes, kind: "text" },
+            { id: c1, label: labels.defaults.item, kind: "text" },
+            { id: c2, label: labels.defaults.status, kind: "status" },
+            { id: c3, label: labels.defaults.notes, kind: "text" },
           ],
           rows: [
             {
               id: `row-${crypto.randomUUID().slice(0, 6)}`,
-              cells: { [c1]: en.defaults.first, [c2]: "Active", [c3]: "" },
+              cells: { [c1]: labels.defaults.first, [c2]: "Active", [c3]: "" },
             },
             {
               id: `row-${crypto.randomUUID().slice(0, 6)}`,
-              cells: { [c1]: en.defaults.second, [c2]: "Planned", [c3]: "" },
+              cells: { [c1]: labels.defaults.second, [c2]: "Planned", [c3]: "" },
             },
           ],
         },
@@ -359,11 +359,11 @@ export function createDefaultCardPayload(type: CardType): {
       const source = crypto.randomUUID();
       const target = crypto.randomUUID();
       return {
-        title: en.cardTypes.flowchart, w: 8, h: 21, tint: "white",
+        title: labels.cardTypes.flowchart, w: 8, h: 21, tint: "white",
         data: {
           nodes: [
-            { id: source, x: 0, y: 0, label: en.defaults.start, tint: "rose" },
-            { id: target, x: 240, y: 0, label: en.defaults.finish, tint: "peony" },
+            { id: source, x: 0, y: 0, label: labels.defaults.start, tint: "rose" },
+            { id: target, x: 240, y: 0, label: labels.defaults.finish, tint: "peony" },
           ],
           edges: [{ id: crypto.randomUUID(), source, target, label: "", dashed: false, bidirectional: false }],
         },
@@ -371,27 +371,27 @@ export function createDefaultCardPayload(type: CardType): {
     }
     case "timeline":
       return {
-        title: en.cardTypes.timeline, w: 5, h: 18, tint: "white",
+        title: labels.cardTypes.timeline, w: 5, h: 18, tint: "white",
         data: { events: [{ id: crypto.randomUUID(), date: "", title: "", detail: "" }] },
       };
     case "accordion":
       return {
-        title: en.cardTypes.accordion, w: 6, h: 18, tint: "white",
+        title: labels.cardTypes.accordion, w: 6, h: 18, tint: "white",
         data: { entries: [{ id: crypto.randomUUID(), category: "", title: "", detail: "", source: "" }] },
       };
     case "metric":
       return {
-        title: en.cardTypes.metric, w: 4, h: 15, tint: "peony",
+        title: labels.cardTypes.metric, w: 4, h: 15, tint: "peony",
         data: { value: "", label: "", caption: "", citation: "" },
       };
     case "bookmark":
       return {
-        title: en.cardTypes.bookmark, w: 5, h: 15, tint: "sakura",
+        title: labels.cardTypes.bookmark, w: 5, h: 15, tint: "sakura",
         data: { url: "", title: "", note: "" },
       };
     case "media":
       return {
-        title: en.cardTypes.media,
+        title: labels.cardTypes.media,
         w: 5,
         h: 21,
         tint: "rose",
@@ -401,7 +401,7 @@ export function createDefaultCardPayload(type: CardType): {
       };
     case "directory":
       return {
-        title: en.cardTypes.directoryShort,
+        title: labels.cardTypes.directoryShort,
         w: 5,
         h: 21,
         tint: "rose",
@@ -409,10 +409,10 @@ export function createDefaultCardPayload(type: CardType): {
           entries: [
             {
               id: `dir-${crypto.randomUUID().slice(0, 6)}`,
-              label: en.defaults.primary,
-              primary: en.defaults.owner,
-              secondary: en.defaults.email,
-              tag: en.defaults.lead,
+              label: labels.defaults.primary,
+              primary: labels.defaults.owner,
+              secondary: labels.defaults.email,
+              tag: labels.defaults.lead,
             },
           ],
         },
@@ -423,27 +423,28 @@ export function createDefaultCardPayload(type: CardType): {
 export function buildCardsFromTemplate(
   pageId: string,
   templateId: PageTemplateId,
+  labels: TranslationDict = en,
 ): CardRecord[] {
   const now = Date.now();
   if (templateId === "blank") return [];
 
   function starter(type: CardType, x: number, y: number, w: number, h: number): CardRecord {
     return {
-      ...createDefaultCardPayload(type), id: crypto.randomUUID(), pageId, type,
+      ...createDefaultCardPayload(type, labels), id: crypto.randomUUID(), pageId, type,
       showTitle: true, x, y, w, h, createdAt: now, updatedAt: now,
     };
   }
 
   if (templateId === "architecture") {
-    const table = createDefaultCardPayload("table");
-    const media = createDefaultCardPayload("media");
+    const table = createDefaultCardPayload("table", labels);
+    const media = createDefaultCardPayload("media", labels);
     return [
       starter("flowchart", 0, 42, 12, 21),
       {
         id: crypto.randomUUID(),
         pageId,
         type: "note",
-        title: en.defaults.summary,
+        title: labels.defaults.summary,
         showTitle: true,
         x: 0,
         y: 0,
@@ -451,7 +452,7 @@ export function buildCardsFromTemplate(
         h: 21,
         tint: "white",
         data: {
-          html: `<h3>${en.defaults.scope}</h3><p>${en.defaults.capture}</p>`,
+          html: `<h3>${labels.defaults.scope}</h3><p>${labels.defaults.capture}</p>`,
         },
         createdAt: now,
         updatedAt: now,
@@ -460,7 +461,7 @@ export function buildCardsFromTemplate(
         id: crypto.randomUUID(),
         pageId,
         type: "media",
-        title: en.defaults.diagrams,
+        title: labels.defaults.diagrams,
         showTitle: true,
         x: 6,
         y: 0,
@@ -475,7 +476,7 @@ export function buildCardsFromTemplate(
         id: crypto.randomUUID(),
         pageId,
         type: "table",
-        title: en.defaults.components,
+        title: labels.defaults.components,
         showTitle: true,
         x: 0,
         y: 21,
@@ -490,13 +491,13 @@ export function buildCardsFromTemplate(
   }
 
   if (templateId === "comparison") {
-    const table = createDefaultCardPayload("table");
+    const table = createDefaultCardPayload("table", labels);
     return [
       {
         id: crypto.randomUUID(),
         pageId,
         type: "note",
-        title: en.defaults.criteria,
+        title: labels.defaults.criteria,
         showTitle: true,
         x: 0,
         y: 0,
@@ -504,7 +505,7 @@ export function buildCardsFromTemplate(
         h: 12,
         tint: "rose",
         data: {
-          html: `<p>${en.defaults.constraints}</p>`,
+          html: `<p>${labels.defaults.constraints}</p>`,
         },
         createdAt: now,
         updatedAt: now,
@@ -513,7 +514,7 @@ export function buildCardsFromTemplate(
         id: crypto.randomUUID(),
         pageId,
         type: "table",
-        title: en.templates.comparison,
+        title: labels.templates.comparison,
         showTitle: true,
         x: 4,
         y: 0,
@@ -529,14 +530,14 @@ export function buildCardsFromTemplate(
   }
 
   // research
-  const media = createDefaultCardPayload("media");
-  const directory = createDefaultCardPayload("directory");
+  const media = createDefaultCardPayload("media", labels);
+  const directory = createDefaultCardPayload("directory", labels);
   return [
     {
       id: crypto.randomUUID(),
       pageId,
       type: "media",
-      title: en.defaults.sources,
+      title: labels.defaults.sources,
       showTitle: true,
       x: 0,
       y: 0,
@@ -551,7 +552,7 @@ export function buildCardsFromTemplate(
       id: crypto.randomUUID(),
       pageId,
       type: "directory",
-      title: en.defaults.references,
+      title: labels.defaults.references,
       showTitle: true,
       x: 7,
       y: 0,

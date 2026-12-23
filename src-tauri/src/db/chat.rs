@@ -4,7 +4,9 @@ use crate::vault::valid_card;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+mod note;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,9 +41,30 @@ struct Proposal {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Change {
     before: Option<CardRecord>,
     after: CardRecord,
+    note_edits: Option<Vec<note::Edit>>,
+    remove: Option<HashMap<String, Vec<String>>>,
+}
+
+impl Change {
+    fn deletion_count(&self) -> usize {
+        let paragraphs = self
+            .note_edits
+            .iter()
+            .flatten()
+            .filter(|e| matches!(e, note::Edit::Delete { .. }))
+            .count();
+        paragraphs
+            + self
+                .remove
+                .iter()
+                .flat_map(|lists| lists.values())
+                .map(Vec::len)
+                .sum::<usize>()
+    }
 }
 
 // Never interpolate model/provider content into an IPC error. In particular,
@@ -214,6 +237,7 @@ impl DbState {
         message_id: &str,
         mut expected: Value,
         apply: bool,
+        confirmed_deletions: usize,
     ) -> Result<String, String> {
         self.chat_db(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -249,7 +273,14 @@ impl DbState {
                 let Some(plan) = proposal(&stored) else {
                     return Ok("conflict".into());
                 };
-                if !apply_changes(&tx, plan)? {
+                if plan
+                    .changes
+                    .iter()
+                    .map(Change::deletion_count)
+                    .sum::<usize>()
+                    != confirmed_deletions
+                    || !apply_changes(&tx, plan)?
+                {
                     // Drop rolls back all earlier cards, FTS rows and chunks.
                     return Ok("conflict".into());
                 }
@@ -318,14 +349,29 @@ fn proposal(value: &Value) -> Option<Proposal> {
             }
         }
         let prior = change.before.as_ref().map(|old| &old.data);
-        if !keeps_structure(&c.card_type, prior.unwrap_or(&Value::Null), &c.data) {
+        let retained = if let Some(remove) = &change.remove {
+            Some(retain_items(&c.card_type, prior?, &c.data, remove)?)
+        } else {
+            None
+        };
+        if change.note_edits.is_some() && c.card_type != "note"
+            || !keeps_structure(
+                &c.card_type,
+                retained.as_ref().or(prior).unwrap_or(&Value::Null),
+                &c.data,
+            )
+        {
             return None;
         }
         match c.card_type.as_str() {
             "note" => {
                 let old = prior.and_then(|d| d["html"].as_str()).unwrap_or("");
-                let added = c.data["html"].as_str()?.strip_prefix(old)?;
-                if !plain_paragraphs(added) {
+                let html = c.data["html"].as_str()?;
+                if let Some(edits) = &change.note_edits {
+                    if note::replay(old, edits)? != html {
+                        return None;
+                    }
+                } else if !plain_paragraphs(html.strip_prefix(old)?) {
                     return None;
                 }
             }
@@ -348,8 +394,53 @@ fn proposal(value: &Value) -> Option<Proposal> {
     Some(plan)
 }
 
+// Only the reviewed IDs may disappear. A node removal must explicitly
+// account for each incident edge, including edges not in the source chunk.
+fn retain_items(
+    kind: &str,
+    prior: &Value,
+    after: &Value,
+    remove: &HashMap<String, Vec<String>>,
+) -> Option<Value> {
+    if remove.is_empty() {
+        return None;
+    }
+    let mut retained = prior.clone();
+    for (name, ids) in remove {
+        if !matches!(
+            (kind, name.as_str()),
+            ("table", "rows")
+                | ("flowchart", "nodes" | "edges")
+                | ("directory" | "accordion", "entries")
+                | ("timeline", "events")
+        ) {
+            return None;
+        }
+        let removed: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        if ids.is_empty()
+            || ids.len() != removed.len()
+            || after[name]
+                .as_array()?
+                .iter()
+                .any(|v| removed.contains(v["id"].as_str().unwrap_or_default()))
+        {
+            return None;
+        }
+        let items = retained[name].as_array_mut()?;
+        let old_len = items.len();
+        items.retain(|v| !removed.contains(v["id"].as_str().unwrap_or_default()));
+        if items.len() + removed.len() != old_len || (name != "edges" && items.is_empty()) {
+            return None;
+        }
+    }
+    if kind == "flowchart" && !valid_card(kind, &retained) {
+        return None;
+    }
+    Some(retained)
+}
+
 // Patches can add records and change fields, but must preserve the identity
-// of every existing row, column, event, entry, node and edge.
+// of every retained row, column, event, entry, node and edge.
 // Unknown fields, including nested extension data, must be left alone.
 fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
     if before == after {
@@ -416,8 +507,8 @@ fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
     })
 }
 
-// Append escaped text only. The existing TipTap document remains byte-for-byte
-// intact, even for an imported proposal.
+// Without an explicit list of note edits, preserve the original append-only
+// contract. This is also the validation path for old M3 conversations.
 fn plain_paragraphs(mut html: &str) -> bool {
     while !html.is_empty() {
         let Some((body, rest)) = html.strip_prefix("<p>").and_then(|s| s.split_once("</p>")) else {
@@ -680,13 +771,13 @@ mod tests {
         assert_eq!(db.load_workspace()?.cards.len(), 1);
         let mut forged = plan.clone();
         forged["changes"][1]["after"]["title"] = json!("Unexpected");
-        assert_eq!(db.resolve_stage("a", forged, true)?, "conflict");
+        assert_eq!(db.resolve_stage("a", forged, true, 0)?, "conflict");
         // Fail only the last step, after card and index writes already ran.
         db.conn.lock().unwrap().execute_batch(
             "CREATE TRIGGER fail_decision BEFORE UPDATE ON chat_messages
              BEGIN SELECT RAISE(ABORT, 'forced'); END;",
         )?;
-        assert!(db.resolve_stage("a", plan.clone(), true).is_err());
+        assert!(db.resolve_stage("a", plan.clone(), true, 0).is_err());
         assert_eq!(db.load_workspace()?.cards.len(), 1);
         assert!(db.search_cards("Indexed")?.is_empty());
         db.conn
@@ -696,7 +787,7 @@ mod tests {
         drop(db);
         let db = DbState::initialize(root.path().into())?;
         for apply in [true, true, false] {
-            assert_eq!(db.resolve_stage("a", plan.clone(), apply)?, "applied");
+            assert_eq!(db.resolve_stage("a", plan.clone(), apply, 0)?, "applied");
         }
         let cards = db.load_workspace()?.cards;
         assert_eq!(cards.len(), 2);
@@ -724,7 +815,7 @@ mod tests {
             message("a", Some(plan.clone())),
             true,
         )?;
-        let apply = || db.resolve_stage("a", plan.clone(), true);
+        let apply = || db.resolve_stage("a", plan.clone(), true, 0);
         let mut changed = old.clone();
         changed["data"]["html"] = json!("<p>Concurrent edit</p>");
         db.upsert_card(&serde_json::from_value(changed)?)?;
@@ -742,7 +833,7 @@ mod tests {
         assert_eq!(apply()?, "conflict");
         assert!(db.search_cards("Revision")?.is_empty());
         db.delete_card("obstacle")?;
-        assert_eq!(db.resolve_stage("a", plan.clone(), false)?, "discarded");
+        assert_eq!(db.resolve_stage("a", plan.clone(), false, 0)?, "discarded");
         assert_eq!(apply()?, "discarded");
         assert_eq!(db.load_workspace()?.cards.len(), 1);
         Ok(())
@@ -781,7 +872,7 @@ mod tests {
             message("media", Some(plan.clone())),
             true,
         )?;
-        assert_eq!(db.resolve_stage("media", plan, true)?, "applied");
+        assert_eq!(db.resolve_stage("media", plan, true, 0)?, "applied");
         assert_eq!(db.search_cards("Findings")?, ["m"]);
         let raw: String = db.conn.lock().unwrap().query_row(
             "SELECT json_extract(data_json,'$.items[0].mimeType') FROM cards WHERE id='m'",
@@ -795,6 +886,152 @@ mod tests {
             &json!(9007199254740993_u64)
         ));
         Ok(())
+    }
+
+    #[test]
+    fn revisions_and_removals_require_exact_consent_and_replay_once() -> StorageResult<()> {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        let mut old = note("a", 0);
+        let html = concat!(
+            "<h2>Capacity</h2><p>最多 <strong>60 人</strong>，<a href=\"https://example.org/\">more</a></p>",
+            "<p>Outdated</p><ul data-type=\"taskList\"><li data-type=\"taskItem\" data-checked=\"true\">",
+            "<label><input type=\"checkbox\" checked></label><div><p>Tea &amp; Coffee</p></div></li></ul>"
+        );
+        old["data"] = json!({"html":html,"extension":{"keep":true}});
+        db.upsert_card(&serde_json::from_value(old.clone())?)?;
+        let mut after = old.clone();
+        after["data"]["html"] = json!(html
+            .replace("60 人", "48 人")
+            .replace("<p>Outdated</p>", "")
+            .replace("Tea &amp; Coffee", "Water &amp; &lt;tea&gt;"));
+        let mut table = note("b", 6);
+        table["type"] = json!("table");
+        table["data"] = json!({"columns":[{"id":"c","label":"Item","kind":"text"}],
+            "rows":[{"id":"a","cells":{"c":"Retired"}},{"id":"b","cells":{"c":"Keep"},"extra":1}]});
+        db.upsert_card(&serde_json::from_value(table.clone())?)?;
+        let mut next = table.clone();
+        next["data"]["rows"] = json!([{"id":"b","cells":{"c":"Current"},"extra":1}]);
+        let plan = stage(json!([
+            {"before":old,"after":after,"noteEdits":[
+                {"find":"Tea & Coffee","replace":"Water & <tea>"},
+                {"deleteParagraph":"Outdated"},
+                {"find":"最多 60 人","replace":"最多 48 人"}
+            ]},
+            {"before":table,"after":next,"remove":{"rows":["a"]}}
+        ]));
+        for forged_html in [
+            html.replace("https:", "http:"),
+            "<p>Wrong</p>".into(),
+            "<p><script>hidden</script></p>".into(),
+        ] {
+            let mut forged = plan.clone();
+            forged["changes"][0]["after"]["data"]["html"] = json!(forged_html);
+            assert!(proposal(&forged).is_none());
+        }
+        let mut forged = plan.clone();
+        forged["changes"][1]["after"]["data"]["rows"][0]["extra"] = json!(2);
+        assert!(proposal(&forged).is_none());
+        for remove in [
+            json!({"columns":["c"]}),
+            json!({"rows":["b"]}),
+            json!({"rows":["a","a"]}),
+            json!({}),
+            json!(null),
+        ] {
+            let mut forged = plan.clone();
+            forged["changes"][1]["remove"] = remove;
+            assert!(proposal(&forged).is_none());
+        }
+        db.append_turn(
+            session(),
+            question("q"),
+            message("reply", Some(plan.clone())),
+            true,
+        )?;
+        drop(db);
+        let db = DbState::initialize(root.path().into())?;
+        for count in [0, 1, 3] {
+            assert_eq!(
+                db.resolve_stage("reply", plan.clone(), true, count)?,
+                "conflict"
+            );
+        }
+        assert_eq!(db.search_cards("Retired")?, ["b"]);
+        assert_eq!(db.search_cards("Outdated")?, ["a"]);
+        for _ in 0..2 {
+            assert_eq!(db.resolve_stage("reply", plan.clone(), true, 2)?, "applied");
+        }
+        assert!(db.search_cards("Retired")?.is_empty());
+        assert!(db.search_cards("Outdated")?.is_empty());
+        assert_eq!(db.search_cards("Current")?, ["b"]);
+        assert_eq!(db.search_cards("Water")?, ["a"]);
+        Ok(())
+    }
+
+    #[test]
+    fn graph_removals_include_incident_edges_and_keep_existing_nodes() {
+        let mut old = note("graph", 0);
+        old["type"] = json!("flowchart");
+        old["h"] = json!(18);
+        old["data"] = json!({
+            "nodes":[{"id":"a","x":0,"y":0,"tint":"rose","label":"A"},
+                     {"id":"b","x":0,"y":100,"tint":"rose","label":"B"}],
+            "edges":[{"id":"e","label":"Next","source":"a","target":"b","bidirectional":false,"dashed":false}]
+        });
+        let mut after = old.clone();
+        after["data"]["nodes"] = json!([old["data"]["nodes"][1]]);
+        after["data"]["edges"] = json!([]);
+        let removal = |remove: Value| stage(json!([{"before":old,"after":after,"remove":remove}]));
+        assert!(proposal(&removal(json!({"nodes":["a"],"edges":["e"]}))).is_some());
+        assert!(proposal(&removal(json!({"nodes":["a"]}))).is_none());
+        assert!(proposal(&removal(json!({"nodes":["a","b"],"edges":["e"]}))).is_none());
+        assert!(proposal(&removal(json!({"nodes":["b"],"edges":["e"]}))).is_none());
+        let mut forged = removal(json!({"nodes":["a"]}));
+        let mut edge = old["data"]["edges"][0].clone();
+        edge["source"] = json!("b");
+        forged["changes"][0]["after"]["data"]["edges"] = json!([edge]);
+        assert!(proposal(&forged).is_none());
+    }
+
+    #[test]
+    fn note_edits_reject_ambiguous_quotes_and_code_or_attribute_changes() {
+        let edit = |html: &str, values: Value| {
+            note::replay(html, &serde_json::from_value::<Vec<_>>(values).unwrap())
+        };
+        for (html, patches) in [
+            (
+                "<p>Same</p><p>Same</p>",
+                json!([{"find":"Same","replace":"Different"}]),
+            ),
+            ("<p>Only</p><p></p>", json!([{"deleteParagraph":"Only"}])),
+            (
+                "<p>Stay</p><ul><li><p>Task</p></li></ul>",
+                json!([{"deleteParagraph":"Task"}]),
+            ),
+            (
+                "<p>Old <em>price</em></p>",
+                json!([{"find":"Old price","replace":"Cost"}]),
+            ),
+            (
+                "<p>Test</p>",
+                json!([{"find":"es","replace":"ix"},{"find":"Test","replace":"Next"}]),
+            ),
+            (
+                "<pre><code>test</code></pre>",
+                json!([{"find":"test","replace":"Changed"}]),
+            ),
+            (
+                "<p><a href='https://example.org'>Link</a></p>",
+                json!([{"find":"example.org","replace":"example.com"}]),
+            ),
+        ] {
+            assert!(edit(html, patches).is_none());
+        }
+        assert!(serde_json::from_value::<note::Edit>(
+            json!({"find":"abc","replace":"def","deleteParagraph":"abc"})
+        )
+        .is_err());
     }
 
     #[test]

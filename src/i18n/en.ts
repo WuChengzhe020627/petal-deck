@@ -71,6 +71,14 @@ export const en = {
     update: "Update available",
     installing: "Updating…",
     updateFailed: "Retry update",
+    downloading: "Downloading {progress}",
+    cancelDownload: "Cancel download",
+    canceling: "Canceling…",
+    verifying: "Verifying…",
+    restart: "Restart to update",
+    saving: "Saving…",
+    retryDownload: "Retry download",
+    updateBlocked: "Finish active tasks and send or clear your Lumen drafts and attachments before restarting.",
     toggleSidebar: "Toggle sidebar",
     toggleLumen: "Toggle Lumen",
     findPlaceholder: "Search for…",
@@ -221,6 +229,8 @@ export const en = {
     connection: "From {source} to {target}",
   },
   listCard: {
+    editEntry: "Edit entry",
+    finishEntry: "Finish editing entry",
     up: "Move up",
     down: "Move down",
     remove: "Remove entry",
@@ -336,6 +346,11 @@ export const en = {
     layout: "Layout",
     grid: "Column {x}, row {y} · {w} × {h}",
     append: "Append to note",
+    paragraph: "Paragraph {n}",
+    removed: "Remove {item}",
+    confirmRemoval: "I reviewed all {count} items marked for deletion",
+    confirmOneRemoval: "I reviewed the item marked for deletion",
+    add: "Add {item}",
     body: "Text",
     column: "Column {n}",
     row: "Row {n}",
@@ -387,6 +402,7 @@ export const en = {
     webNotice: "Question shared with web search · Extra cost",
     webSearching: "Searching the web…",
     webSources: "Web sources",
+    revealWeb: "Show web source [W{number}]",
     webUncited: "No web sources cited",
     webEmpty: "No usable web results. Rephrase or turn off web search.",
     webFailed: "Web search failed. Try a model with tool support or turn off web search.",
@@ -419,6 +435,7 @@ export const en = {
     invalidAnswer: "Incomplete response. Try another model.",
     interrupted: "Response interrupted. Resend to try again.",
     invalidStage: "Invalid preview. No changes made. Try a more specific request.",
+    ambiguousEdit: "Couldn’t uniquely match that passage. Quote more of the original text and try again.",
     storage: "Couldn’t access this conversation. Try again.",
     missing: "Source changed or removed",
     empty: "No matches in this scope",
@@ -467,8 +484,7 @@ export const en = {
     sectionSystem: "System",
     languageLabel: "Language",
     languageEnglish: "English",
-    languageChinese: "Simplified Chinese",
-    languageComingSoon: "Simplified Chinese is coming soon",
+    languageChinese: "简体中文",
     closeActionLabel: "Close",
     closeAsk: "Ask",
     closeMinimize: "Tray",
@@ -496,4 +512,5 @@ export const en = {
   },
 } as const;
 
-export type TranslationDict = typeof en;
+type Dictionary<T> = { readonly [K in keyof T]: T[K] extends string ? string : Dictionary<T[K]> };
+export type TranslationDict = Dictionary<typeof en>;

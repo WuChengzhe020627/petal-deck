@@ -28,12 +28,7 @@ function WithMetrics({ text }: { text: string }) {
     );
 }
 
-export function AccordionCard({
-  data,
-  editMode,
-  onChange,
-  findQuery,
-}: CardProps<AccordionCardData>) {
+export function AccordionCard({ data, editMode, onChange, findQuery }: CardProps<AccordionCardData>) {
   const { t } = useI18n();
   const springId = useId();
   const reduced = useReducedMotion();
@@ -50,7 +45,7 @@ export function AccordionCard({
     <EntryList
       items={data.entries}
       editMode={editMode}
-      onChange={(entries) => onChange({ entries })}
+      onChange={(entries) => onChange({ ...data, entries })}
       addLabel={t("accordionCard.add")}
       removeLabel={t("listCard.remove")}
       emptyLabel={t("accordionCard.empty")}
@@ -89,85 +84,91 @@ export function AccordionCard({
         </>
       )}
     >
-      {!findQuery && categories.length > 0 && (
-        <div className="petal-scroll flex gap-1 pb-2" data-find-ignore>
-          {["", ...categories].map((name) => (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={active === name}
-              onClick={() => setCategory(name)}
-              className="relative isolate shrink-0 max-w-full truncate rounded-full text-[11.5px] font-medium h-6 px-2.5 text-(--ink-secondary) hover:bg-(--accent-soft)/60 aria-pressed:text-(--accent-hover) transition-colors"
-            >
-              {active === name && (
-                <motion.span
-                  layoutId={springId}
-                  transition={reduced ? { duration: 0 } : selectionSpring}
-                  className="absolute inset-0 -z-10 rounded-full bg-(--accent-soft)"
-                />
-              )}
-              {name || t("accordionCard.all")}
-            </button>
-          ))}
-        </div>
-      )}
-      <ol className="divide-y divide-(--card-border)">
-        {data.entries.map((entry, index) => {
-          if (active && active !== entry.category.trim()) return null;
-          return (
-            <li key={entry.id} className="flex items-start gap-2.5 py-2.5 last:pb-0">
-              <span
-                data-find-ignore
-                className="font-mono-petal text-[11px] text-(--accent-hover) bg-(--accent-soft) rounded-full h-[21px] min-w-[24px] px-1.5 grid place-items-center shrink-0"
-              >
-                {String(index + 1).padStart(2, "0")}
-              </span>
-              <div className="flex-1 min-w-0">
-                <Disclosure
-                  reveal={
-                    matchesFind(entry.detail, findQuery) || matchesFind(entry.source, findQuery)
-                  }
-                  heading={
-                    <>
-                      <span className={`block ${titleStyle}`}>
-                        {entry.title || <span data-find-ignore>{t("accordionCard.untitled")}</span>}
-                      </span>
-                      {!active && entry.category && (
-                        <span className={`block ${categoryStyle}`}>{entry.category}</span>
-                      )}
-                    </>
-                  }
+      {(render, editingId) => (
+        <>
+          {!findQuery && categories.length > 0 && (
+            <div className="petal-scroll flex gap-1 pb-2" data-find-ignore>
+              {["", ...categories].map((name) => (
+                <button
+                  type="button"
+                  key={name}
+                  aria-pressed={active === name}
+                  onClick={() => setCategory(name)}
+                  className="relative isolate shrink-0 max-w-full truncate rounded-full text-[11.5px] font-medium h-6 px-2.5 text-(--ink-secondary) hover:bg-(--accent-soft)/60 aria-pressed:text-(--accent-hover) transition-colors"
                 >
-                  {(entry.detail || entry.source) && (
-                    <div className="pt-1.5 space-y-1.5">
-                      {entry.detail && (
-                        <div className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-(--ink-body)">
-                          <WithMetrics text={entry.detail} />
+                  {active === name && (
+                    <motion.span
+                      layoutId={springId}
+                      transition={reduced ? { duration: 0 } : selectionSpring}
+                      className="absolute inset-0 -z-10 rounded-full bg-(--accent-soft)"
+                    />
+                  )}
+                  {name || t("accordionCard.all")}
+                </button>
+              ))}
+            </div>
+          )}
+          <ol className="divide-y divide-(--card-border)">
+            {data.entries.map((entry, index) => {
+              if (active && active !== entry.category.trim() && editingId !== entry.id) return null;
+              return (
+                <li key={entry.id} className="flex items-start gap-2.5 py-2.5 last:pb-0">
+                  <span
+                    data-find-ignore
+                    className="font-mono-petal text-[11px] text-(--accent-hover) bg-(--accent-soft) rounded-full h-[21px] min-w-[24px] px-1.5 grid place-items-center shrink-0"
+                  >
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  {render(
+                    entry,
+                    index,
+                    <Disclosure
+                      reveal={
+                        matchesFind(entry.detail, findQuery) || matchesFind(entry.source, findQuery)
+                      }
+                      heading={
+                        <>
+                          <span className={`block ${titleStyle}`}>
+                            {entry.title || <span data-find-ignore>{t("accordionCard.untitled")}</span>}
+                          </span>
+                          {!active && entry.category && (
+                            <span className={`block ${categoryStyle}`}>{entry.category}</span>
+                          )}
+                        </>
+                      }
+                    >
+                      {(entry.detail || entry.source) && (
+                        <div className="pt-1.5 space-y-1.5">
+                          {entry.detail && (
+                            <div className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-(--ink-body)">
+                              <WithMetrics text={entry.detail} />
+                            </div>
+                          )}
+                          {entry.source && (
+                            <WebLink
+                              address={entry.source}
+                              label={t("accordionCard.openSource")}
+                              className="text-[11.5px] text-(--accent-hover)"
+                            >
+                              <span
+                                className={
+                                  matchesFind(entry.source, findQuery) ? "min-w-0" : "min-w-0 truncate"
+                                }
+                              >
+                                {entry.source}
+                              </span>
+                            </WebLink>
+                          )}
                         </div>
                       )}
-                      {entry.source && (
-                        <WebLink
-                          address={entry.source}
-                          label={t("accordionCard.openSource")}
-                          className="text-[11.5px] text-(--accent-hover)"
-                        >
-                          <span
-                            className={
-                              matchesFind(entry.source, findQuery) ? "min-w-0" : "min-w-0 truncate"
-                            }
-                          >
-                            {entry.source}
-                          </span>
-                        </WebLink>
-                      )}
-                    </div>
+                    </Disclosure>,
                   )}
-                </Disclosure>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
     </EntryList>
   );
 }

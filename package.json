@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
-    "test:ui": "node --test tests/ui.test.mjs tests/staging.test.mjs"
+    "test:ui": "node --test tests/ui.test.mjs tests/staging.test.mjs tests/localization.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

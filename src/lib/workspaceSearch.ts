@@ -15,6 +15,7 @@ import type {
 } from "@/types/workspace";
 import type { AssetSnippet } from "./assetSearch";
 import { tableStatus } from "./tableStatus";
+import { zhCN } from "@/i18n/zh-CN";
 
 interface SearchLocation {
   spaceId: string;
@@ -46,8 +47,11 @@ const cachedFields = new WeakMap<
   ReturnType<typeof field>[]
 >();
 
-export function cardFields(card: CardRecord) {
-  const cached = cachedFields.get(card.data);
+const chineseTables = new WeakMap<CardRecord["data"], ReturnType<typeof field>[]>();
+export function cardFields(card: CardRecord, locale = "en") {
+  const localized = locale === "zh-CN" && card.type === "table";
+  const cache = localized ? chineseTables : cachedFields;
+  const cached = cache.get(card.data);
   if (cached) return cached;
   const fields: ReturnType<typeof field>[] = [];
   switch (card.type) {
@@ -67,9 +71,10 @@ export function cardFields(card: CardRecord) {
       for (const row of rows) {
         for (const column of columns) {
           const value = row.cells[column.id] ?? "";
-          fields.push(
-            field(column.kind === "status" ? tableStatus(value) : value),
-          );
+          if (column.kind === "status") {
+            const status = tableStatus(value);
+            fields.push(field(localized ? zhCN.tableCard.statusOptions[status] : status));
+          } else fields.push(field(value));
         }
       }
       break;
@@ -113,7 +118,7 @@ export function cardFields(card: CardRecord) {
       }
       break;
   }
-  cachedFields.set(card.data, fields);
+  cache.set(card.data, fields);
   return fields;
 }
 
@@ -125,6 +130,7 @@ export function searchWorkspace(
   activePageId: string,
   indexed?: Map<string, number> | null,
   files?: Map<string, AssetSnippet>,
+  locale = "en",
 ): SearchResult[] {
   const term = query.toLowerCase();
   if (!term) return [];
@@ -139,9 +145,12 @@ export function searchWorkspace(
     const index = title.indexOf(term);
     let rank = title === term ? 0 : index === 0 ? 1 : 2;
     if (index < 0) {
-      if (card && indexed !== undefined && card.pageId !== activePageId && !indexed?.has(card.id)) return;
+      // SQLite stores canonical status codes. Include translated status text
+      // across pages without changing the stored value or rebuilding the index.
+      if (card && indexed !== undefined && card.pageId !== activePageId && !indexed?.has(card.id) &&
+          !(locale === "zh-CN" && card.type === "table")) return;
       const hit =
-        card && cardFields(card).find((part) => part.lower.includes(term));
+        card && cardFields(card, locale).find((part) => part.lower.includes(term));
       if (!hit) {
         if (card?.type !== "media" || !files) return;
         const { items } = card.data as MediaCardData;

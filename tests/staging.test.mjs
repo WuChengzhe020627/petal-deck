@@ -5,10 +5,12 @@ import { createServer } from "vite";
 // Load the same TS and grid implementation used by the app, including its
 // aliases and seed assets. No listener, webview, localStorage or vault.
 const vite = await createServer({
-  server: { middlewareMode: true, watch: null, hmr: false },
+  server: { middlewareMode: true, watch: null, hmr: false, ws: false },
   optimizeDeps: { noDiscovery: true },
 });
-const { makeStage, validStage, stageMatches, mergeStage } = await vite.ssrLoadModule("/src/lib/staging.ts");
+const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff, NoteMatchError } =
+  await vite.ssrLoadModule("/src/lib/staging.ts");
+const { buildRequest } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
 const { SaveQueue } = await vite.ssrLoadModule("/src/lib/saveQueue.ts").finally(() => vite.close());
 
 test("Retry of an unrelated failed write cannot silently replay an Apply", async () => {
@@ -212,6 +214,212 @@ test("Diagram coordinates and extension fields survive reordered SQLite JSON key
   assert.deepEqual(updated.data.edges[0], { ...diagram.data.edges[0], dashed: true });
   diagram.data.nodes[0].x += 0.00000000001;
   assert.equal(stageMatches(stage, [diagram]), false);
+});
+
+test("Exact note edits preserve formatting, task state, links and extension bytes", () => {
+  const card = note("a", 0);
+  const html =
+    '<h2>Capacity</h2><p>最多 <strong>60 人</strong>，<a href="https://example.org/?a=1&amp;b=2">more</a></p>' +
+    '<p>Outdated</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true">' +
+    '<label><input type="checkbox" checked></label><div><p>Tea &amp; Coffee</p></div></li></ul>';
+  card.data.html = html;
+  const edits = [
+    { find: "Tea & Coffee", replace: "Water & <tea>" },
+    { deleteParagraph: "Outdated" },
+    { find: "最多 60 人", replace: "最多 48 人" },
+  ];
+  const stage = JSON.parse(JSON.stringify(plan([edit(card.id, { data: { edits } })], [card])));
+  assert.ok(stageMatches(stage, [card]));
+  const [change] = stage.changes;
+  assert.equal(deletionCount(stage), 1);
+  assert.equal(change.before.data.html, html);
+  assert.deepEqual(change.after.data.extension, card.data.extension);
+  assert.equal(
+    change.after.data.html,
+    html
+      .replace("60 人", "48 人")
+      .replace("<p>Outdated</p>", "")
+      .replace("Tea &amp; Coffee", "Water &amp; &lt;tea&gt;"),
+  );
+  assert.deepEqual(noteDiff(change), [
+    { index: 2, before: "最多 60 人，more", after: "最多 48 人，more" },
+    { index: 3, before: "Outdated", after: null },
+    { index: 4, before: "Tea & Coffee", after: "Water & <tea>" },
+  ]);
+  assert.equal(
+    stageMatches(stage, [{ ...card, data: { ...card.data, html: html.replace("60", "50") } }]),
+    false,
+  );
+  for (const tamper of [
+    (change) => {
+      change.after.data.html += "<p>Extra</p>";
+    },
+    (change) => {
+      change.after.data.html = change.after.data.html.replace("https:", "http:");
+    },
+    (change) => {
+      change.noteEdits[0].replace = "Unreviewed";
+    },
+    (change) => {
+      delete change.noteEdits;
+    },
+  ]) {
+    const forged = structuredClone(stage);
+    tamper(forged.changes[0]);
+    assert.equal(validStage(forged), false);
+  }
+});
+
+test("Ambiguous, overlapping or structurally unsafe note changes require clarification", () => {
+  const card = note("a", 0);
+  card.data.html =
+    '<p>Same</p><p>Same</p><p>Keep <em>style</em></p><p><a href="https://example.org">Link</a></p>' +
+    "<ul><li><p>Nested</p></li></ul><pre><code>Ignored</code></pre>";
+  for (const edits of [
+    [{ find: "Same", replace: "Different" }],
+    [{ deleteParagraph: "Same" }],
+    [{ deleteParagraph: "Nested" }],
+    [{ find: "example.org", replace: "malicious.example" }],
+    [{ find: "Ignored", replace: "Changed" }],
+    [{ find: "Keep style", replace: "Cannot redistribute markup" }],
+    [{ find: "Keep", replace: "" }],
+    [
+      { find: "Keep", replace: "one" },
+      { find: "eep", replace: "two" },
+    ],
+    [{ deleteParagraph: "Keep style" }, { find: "Keep", replace: "Duplicate" }],
+  ])
+    assert.throws(() => plan([edit("a", { data: { edits } })], [card]), NoteMatchError);
+  card.data.html = "<p>Only</p><p></p>";
+  assert.throws(
+    () => plan([edit("a", { data: { edits: [{ deleteParagraph: "Only" }] } })], [card]),
+    NoteMatchError,
+  );
+});
+
+test("Explicit removals preserve retained identities and surface cascading edges", () => {
+  const table = {
+    ...note("t", 0),
+    type: "table",
+    data: {
+      columns: [{ id: "c", label: "Name", kind: "text" }],
+      rows: [
+        { id: "a", cells: { c: "Remove" } },
+        { id: "b", cells: { c: "Keep" }, extra: 1 },
+      ],
+    },
+  };
+  const diagram = {
+    ...note("d", 6),
+    type: "flowchart",
+    h: 18,
+    data: {
+      nodes: ["start", "middle", "end"].map((id, i) => ({ id, label: id, x: i * 50, y: 0, tint: "rose" })),
+      edges: [
+        ["one", "start", "middle"],
+        ["two", "middle", "end"],
+        ["three", "start", "end"],
+      ].map(([id, source, target]) => ({
+        id,
+        source,
+        target,
+        label: "Next",
+        bidirectional: false,
+        dashed: false,
+      })),
+    },
+  };
+  const stage = plan(
+    [
+      edit("t", { data: { remove: { rows: ["a"] }, rows: [{ id: "b", cells: { c: "Retained" } }] } }),
+      edit("d", { data: { remove: { nodes: ["middle"] } } }),
+    ],
+    [table, diagram],
+  );
+  assert.equal(deletionCount(stage), 4);
+  assert.deepEqual(stage.changes[0].after.data.rows, [{ id: "b", cells: { c: "Retained" }, extra: 1 }]);
+  assert.deepEqual(stage.changes[1].remove, { nodes: ["middle"], edges: ["one", "two"] });
+  assert.deepEqual(stage.changes[1].after.data.edges, [diagram.data.edges[2]]);
+  for (const remove of [
+    { columns: ["c"] },
+    { rows: ["a", "b"] },
+    { rows: [] },
+    { rows: ["a", "a"] },
+    { rows: ["unknown"] },
+    {},
+  ])
+    assert.throws(() => plan([edit("t", { data: { remove } })], [table]));
+  assert.throws(() =>
+    plan([edit("t", { data: { remove: { rows: ["a"] }, rows: [table.data.rows[0]] } })], [table]),
+  );
+  const lost = structuredClone(stage);
+  delete lost.changes[1].remove.edges;
+  assert.equal(validStage(lost), false);
+  for (const [type, key, item] of [
+    ["timeline", "events", { date: "", title: "", detail: "" }],
+    ["directory", "entries", { primary: "One" }],
+    ["accordion", "entries", { category: "", title: "", detail: "", source: "" }],
+  ]) {
+    const card = {
+      ...note("old", 0),
+      type,
+      data: {
+        [key]: [
+          { id: "remove", ...item },
+          { id: "keep", ...item, extra: 1 },
+        ],
+      },
+    };
+    const stage = plan([edit("old", { data: { remove: { [key]: ["remove"] } } })], [card]);
+    assert.deepEqual(stage.changes[0].after.data[key], [card.data[key][1]]);
+    assert.equal(deletionCount(stage), 1);
+  }
+});
+
+test("Provider sees matched row IDs only and layout does not grant content access", () => {
+  const table = {
+    ...note("t", 0),
+    type: "table",
+    data: {
+      columns: [{ id: "c", label: "Name", kind: "text" }],
+      rows: Array.from({ length: 120 }, (_, i) => ({
+        id: "id-" + i,
+        cells: { c: "Item " + i + "." },
+        secret: "extra field",
+      })),
+    },
+  };
+  const plain = note("a", 6);
+  const layout = { ...note("b", 6), y: 12 };
+  const cards = [table, plain, layout];
+  const request = buildRequest(
+    { openrouterApiKey: "mock-only-secret", llmModel: "mock" },
+    { pageId: "p" },
+    [],
+    "arrange",
+    [
+      { cardId: "t", number: 1, content: "Item 119." },
+      { cardId: "a", number: 2, content: "Keep" },
+    ],
+    [],
+    cards,
+    false,
+    [],
+  );
+  const payload = JSON.stringify(request.body);
+  assert.match(payload, /id-119/);
+  assert.doesNotMatch(payload, /id-105|extra field|mock-only-secret/);
+  const authorized = (...ops) => makeStage(ops, "s", "p", cards, request.permissions);
+  assert.ok(authorized(edit("b", { layout: { y: 24 } })));
+  assert.ok(authorized(edit("t", { data: { remove: { rows: ["id-119"] } } })));
+  assert.ok(authorized(edit("t", { data: { rows: [{ id: "id-119", cells: { c: "Revised" } }] } })));
+  assert.throws(() => authorized(edit("t", { data: { columns: [{ id: "c", label: "Unseen header" }] } })));
+  assert.throws(() => authorized(edit("t", { data: { remove: { rows: ["id-105"] } } })));
+  assert.throws(() => authorized(edit("b", { title: "Unmatched" })));
+  assert.throws(
+    () => authorized(edit("a", { data: { edits: [{ find: "format", replace: "Other" }] } })),
+    NoteMatchError,
+  );
 });
 
 test("Unsafe model operations and forged restored proposals fail closed", () => {

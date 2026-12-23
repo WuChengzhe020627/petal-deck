@@ -98,13 +98,14 @@ export async function testDesktopStartup(t, browser, url, workspace) {
   const page = await desktopPage(t, browser, workspace);
 
   const appChunk = /\/assets\/App-[^/]+\.js(?:\?.*)?$/;
+  await page.addInitScript(() => localStorage.setItem("petaldeck.locale", "zh-CN"));
   await page.route(appChunk, route => route.abort());
   await page.goto(url);
-  await button(page, "Retry").waitFor();
-  await button(page, "Quit").click();
+  await button(page, "重试").waitFor();
+  await button(page, "退出").click();
   assert.deepEqual(await page.evaluate(() => window.startupTrace.splice(0)), ["quit_app"]);
   await page.unroute(appChunk);
-  await button(page, "Retry").click();
+  await button(page, "重试").click();
 
   // Deliver one acknowledgment late. Merely asking for both listeners is
   // insufficient to promise the desktop that the window can now be closed.
@@ -114,7 +115,8 @@ export async function testDesktopStartup(t, browser, url, workspace) {
   await page.waitForFunction(() => window.startupTrace.includes("petal:frontend-ready"));
   await page.getByRole("heading", { name: "Board" }).waitFor();
   const trace = () => page.evaluate(() => window.startupTrace);
-  assert.deepEqual(await trace(), ["petal:close-requested", "petal:quit-requested", "petal:frontend-ready"]);
+  await page.waitForFunction(() => window.startupTrace.includes("petal:locale"));
+  assert.deepEqual(await trace(), ["petal:close-requested", "petal:quit-requested", "petal:frontend-ready", "petal:locale"]);
   await page.evaluate(() => window.dispatchPetal("petal:close-requested"));
   const modal = page.getByRole("dialog", { name: "Close PetalDeck" });
   await button(modal, "Minimize to Tray").waitFor();

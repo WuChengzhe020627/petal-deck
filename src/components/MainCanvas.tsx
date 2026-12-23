@@ -133,20 +133,20 @@ export function MainCanvas({
       {/* Editorial Page Header + Inset Non-Touching Divider */}
       <div key={page?.id} className="petal-page-enter shrink-0">
         <div className="relative px-6 pt-4 pb-3 flex items-center justify-between gap-3">
-          <div className={`flex items-center min-w-0 flex-1 ${editMode ? "pr-24" : ""}`}>
+          <div className="flex items-center min-w-0 flex-1 pr-24">
             {page ? (
               editMode ? (
-                <div className="petal-name-line w-full max-w-[460px]">
+                <div className="petal-name-line w-full">
                   <input
                     type="text"
                     value={page.title}
                     onChange={(e) => onRenamePage(page.id, e.target.value)}
                     placeholder={t("canvas.untitledPage")}
-                    className="block w-full bg-transparent font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) placeholder:text-(--ink-muted) outline-none"
+                    className="block w-full h-[34px] bg-transparent font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) text-ellipsis focus:text-clip placeholder:text-(--ink-muted) outline-none"
                   />
                 </div>
               ) : (
-                <h1 className="font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) truncate m-0">
+                <h1 className="w-full font-display text-[28px] leading-[34px] font-[540] text-(--ink-primary) truncate m-0">
                   {page.title || t("canvas.untitledPage")}
                 </h1>
               )

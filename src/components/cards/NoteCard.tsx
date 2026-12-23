@@ -21,7 +21,7 @@ import {
 import { useI18n } from "@/i18n";
 import type { NoteCardData } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
-import { EditPopover, EditTools } from "./EditTools";
+import { EditPopover } from "./EditTools";
 import { CalloutExtension } from "./tiptapCallout";
 
 interface NoteCardProps {
@@ -29,6 +29,45 @@ interface NoteCardProps {
   editMode: boolean;
   onChange: (next: NoteCardData) => void;
 }
+
+const formats = [
+  {
+    name: "bold",
+    label: "noteCard.toolbarBold",
+    icon: Bold,
+    run: (editor: Editor) => editor.chain().focus().toggleBold().run(),
+  },
+  {
+    name: "italic",
+    label: "noteCard.toolbarItalic",
+    icon: Italic,
+    run: (editor: Editor) => editor.chain().focus().toggleItalic().run(),
+  },
+  {
+    name: "code",
+    label: "noteCard.toolbarCode",
+    icon: Code,
+    run: (editor: Editor) => editor.chain().focus().toggleCode().run(),
+  },
+  {
+    name: "bulletList",
+    label: "noteCard.toolbarList",
+    icon: List,
+    run: (editor: Editor) => editor.chain().focus().toggleBulletList().run(),
+  },
+  {
+    name: "taskList",
+    label: "noteCard.toolbarTask",
+    icon: CheckSquare,
+    run: (editor: Editor) => editor.chain().focus().toggleTaskList().run(),
+  },
+  {
+    name: "callout",
+    label: "noteCard.toolbarCallout",
+    icon: MessageSquareQuote,
+    run: (editor: Editor) => editor.chain().focus().toggleCallout().run(),
+  },
+] as const;
 
 interface SlashCommandOption {
   id: string;
@@ -115,6 +154,7 @@ function syncExternalNote(editor: Editor, html: string) {
 
 export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const { t } = useI18n();
+  const labels = useRef(t);
   const [focused, setFocused] = useState(false);
   const [slashState, setSlashState] = useState<{
     query: string;
@@ -130,9 +170,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     const q = slashState.query.toLowerCase();
     if (!q) return SLASH_COMMANDS;
     return SLASH_COMMANDS.filter(
-      (cmd) =>
-        t(cmd.labelKey).toLowerCase().includes(q) ||
-        cmd.keywords.some((k) => k.includes(q)),
+      (cmd) => t(cmd.labelKey).toLowerCase().includes(q) || cmd.keywords.some((k) => k.includes(q)),
     );
   }, [slashState, t]);
 
@@ -140,6 +178,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const slashStateRef = useRef(slashState);
   const slashIndexRef = useRef(slashIndex);
   const menuRef = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const selectedCommand = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<Editor | null>(null);
 
@@ -149,16 +188,19 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
+        // An appended empty paragraph would alter a stored note and invalidate
+        // a pending proposal even on a selection-only transaction.
+        trailingNode: false,
       }),
       TaskList,
       TaskItem.configure({
         nested: true,
-        a11y: { checkboxLabel: (node) => node.textContent || t("noteCard.task") },
+        a11y: { checkboxLabel: (node) => node.textContent || labels.current("noteCard.task") },
         // The capture handler below updates the corresponding document node.
         onReadOnlyChecked: () => true,
       }),
       Placeholder.configure({
-        placeholder: t("noteCard.placeholder"),
+        placeholder: () => labels.current("noteCard.placeholder"),
       }),
       CalloutExtension,
     ],
@@ -174,17 +216,13 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
         }
         if (event.key === "ArrowDown") {
           event.preventDefault();
-          setSlashIndex(
-            (prev) => (prev + 1) % filteredSlashRef.current.length,
-          );
+          setSlashIndex((prev) => (prev + 1) % filteredSlashRef.current.length);
           return true;
         }
         if (event.key === "ArrowUp") {
           event.preventDefault();
           setSlashIndex(
-            (prev) =>
-              (prev - 1 + filteredSlashRef.current.length) %
-              filteredSlashRef.current.length,
+            (prev) => (prev - 1 + filteredSlashRef.current.length) % filteredSlashRef.current.length,
           );
           return true;
         }
@@ -205,20 +243,36 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       },
     },
     onFocus: () => setFocused(true),
-    onBlur: () => {
-      setFocused(false);
+    onBlur: ({ event }) => {
+      if (!toolbar.current?.contains(event.relatedTarget as Node | null)) setFocused(false);
       setSlashState(null);
     },
     onUpdate: ({ editor: ed }) => {
       const html = ed.getHTML();
       syncedHtml.current = html;
-      onChange({ html });
+      onChange({ ...data, html });
       detectSlashTrigger(ed);
     },
     onSelectionUpdate: ({ editor: ed, transaction }) => {
       if (!transaction.getMeta("preventUpdate")) detectSlashTrigger(ed);
     },
   });
+
+  // Existing editors keep their document, selection and undo stack on a locale
+  // change. Refresh decorations and empty task labels without a document edit.
+  useLayoutEffect(() => {
+    if (labels.current === t) return;
+    labels.current = t;
+    if (!editor || editor.isDestroyed) return;
+    editor.view.updateState(editor.state);
+    for (const checkbox of editor.view.dom.querySelectorAll('li > label > input[type="checkbox"]')) {
+      const item = checkbox.closest("li")!;
+      const node = editor.state.doc.nodeAt(editor.view.posAtDOM(item, 0) - 1);
+      if (node?.type.name !== "taskItem" || node.textContent) continue;
+      checkbox.setAttribute("aria-label", t("noteCard.task"));
+      if (checkbox.nextElementSibling) checkbox.nextElementSibling.textContent = t("noteCard.task");
+    }
+  }, [editor, t]);
 
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed || data.html === syncedHtml.current) return;
@@ -244,8 +298,22 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     // mutation. A preview must not commit in that gap, including during IME.
     const dom = editor.view.dom;
     const check = (event: Event) => {
-      if (editor.view.composing || dom.textContent !== editor.state.doc.textContent ||
-        syncedHtml.current !== data.html) event.preventDefault();
+      // TaskItem renders an extra visually hidden label in each checkbox.
+      // Exclude that non-editable UI, without ignoring an uncommitted keystroke.
+      const body = document.createTreeWalker(dom, NodeFilter.SHOW_TEXT, {
+        acceptNode: (text) =>
+          text.parentElement?.closest('li > label[contenteditable="false"]')
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT,
+      });
+      let content = "";
+      while (body.nextNode()) content += body.currentNode.textContent;
+      if (
+        editor.view.composing ||
+        content !== editor.state.doc.textContent ||
+        syncedHtml.current !== data.html
+      )
+        event.preventDefault();
     };
     dom.addEventListener("petal:check-note", check);
     return () => dom.removeEventListener("petal:check-note", check);
@@ -283,7 +351,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       dismiss();
     };
     align();
-    // The formatting toolbar can still be opening as the user types "/".
+    // The card may be resizing while the user types "/".
     const observer = new ResizeObserver(align);
     const viewport = editor.view.dom.closest(".petal-scroll");
     if (viewport) observer.observe(viewport);
@@ -318,9 +386,12 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       const pos = editor.view.posAtDOM(item, 0) - 1;
       const node = pos >= 0 && editor.state.doc.nodeAt(pos);
       if (!node || node.type.name !== "taskItem") return;
-      editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, {
-        ...node.attrs, checked: input.checked,
-      }));
+      editor.view.dispatch(
+        editor.state.tr.setNodeMarkup(pos, undefined, {
+          ...node.attrs,
+          checked: input.checked,
+        }),
+      );
     };
     dom.addEventListener("change", toggle, true);
     return () => dom.removeEventListener("change", toggle, true);
@@ -334,12 +405,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       return;
     }
     const $from = selection.$from;
-    const textBefore = $from.parent.textBetween(
-      0,
-      $from.parentOffset,
-      undefined,
-      "\ufffc",
-    );
+    const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
     const match = /(?:^|\s)\/([a-z0-9-]*)$/i.exec(textBefore);
     if (match) {
       const query = match[1] ?? "";
@@ -353,10 +419,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     }
   }
 
-  function executeSlashCommand(
-    cmd: SlashCommandOption,
-    targetEditor = editorRef.current,
-  ) {
+  function executeSlashCommand(cmd: SlashCommandOption, targetEditor = editorRef.current) {
     if (!targetEditor?.isEditable || !slashStateRef.current) return;
     const { from, to } = slashStateRef.current;
     targetEditor.chain().focus().deleteRange({ from, to }).run();
@@ -366,118 +429,45 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
 
   if (!editor) return null;
   const toolbarOpen = editMode && focused;
-  const activeFormat = (name: string) => toolbarOpen && editor.isActive(name);
 
   return (
-    <div className="relative h-full flex flex-col">
+    <div className="h-full flex flex-col">
       {/* Subtle formatting bar shown only while focused in Edit mode */}
-      <EditTools open={toolbarOpen}>
-        <div className="petal-fixed-ink mb-2 flex flex-wrap max-w-full items-center gap-0.5 px-1.5 py-1 rounded-[8px] bg-(--card-tint-rose) border border-(--card-border) w-fit">
-          <PetalTooltip label={t("noteCard.toolbarBold")}>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                editor.chain().focus().toggleBold().run();
+      <AnimatePresence>
+        {toolbarOpen && (
+          <EditPopover className="petal-fixed-ink bento-no-drag absolute -top-3.5 left-2 @max-[190px]/card:left-0.5 z-20">
+            <div
+              ref={toolbar}
+              onBlur={(event) => {
+                if (
+                  !event.currentTarget.contains(event.relatedTarget) &&
+                  event.relatedTarget !== editor.view.dom
+                )
+                  setFocused(false);
               }}
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                activeFormat("bold")
-                  ? "bg-(--accent) text-white"
-                  : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
-              }`}
+              className="petal-note-tools flex items-center gap-0.5 px-1 py-0.5 rounded-[10px] bg-(--card-tint-rose) border border-(--card-border) shadow-(--shadow-active-pill) w-fit"
             >
-              <Bold className="w-3.5 h-3.5" strokeWidth={1.8} />
-            </button>
-          </PetalTooltip>
-          <PetalTooltip label={t("noteCard.toolbarItalic")}>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                editor.chain().focus().toggleItalic().run();
-              }}
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                activeFormat("italic")
-                  ? "bg-(--accent) text-white"
-                  : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
-              }`}
-            >
-              <Italic className="w-3.5 h-3.5" strokeWidth={1.8} />
-            </button>
-          </PetalTooltip>
-          <PetalTooltip label={t("noteCard.toolbarCode")}>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                editor.chain().focus().toggleCode().run();
-              }}
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                activeFormat("code")
-                  ? "bg-(--accent) text-white"
-                  : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
-              }`}
-            >
-              <Code className="w-3.5 h-3.5" strokeWidth={1.8} />
-            </button>
-          </PetalTooltip>
-          <PetalTooltip label={t("noteCard.toolbarList")}>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                editor.chain().focus().toggleBulletList().run();
-              }}
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                activeFormat("bulletList")
-                  ? "bg-(--accent) text-white"
-                  : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
-              }`}
-            >
-              <List className="w-3.5 h-3.5" strokeWidth={1.8} />
-            </button>
-          </PetalTooltip>
-          <PetalTooltip label={t("noteCard.toolbarTask")}>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                editor.chain().focus().toggleTaskList().run();
-              }}
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                activeFormat("taskList")
-                  ? "bg-(--accent) text-white"
-                  : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.8} />
-            </button>
-          </PetalTooltip>
-          <PetalTooltip label={t("noteCard.toolbarCallout")}>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                editor.chain().focus().toggleCallout().run();
-              }}
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                activeFormat("callout")
-                  ? "bg-(--accent) text-white"
-                  : "text-(--ink-secondary) hover:bg-white hover:text-(--ink-primary)"
-              }`}
-            >
-              <MessageSquareQuote className="w-3.5 h-3.5" strokeWidth={1.8} />
-            </button>
-          </PetalTooltip>
-        </div>
-      </EditTools>
+              {formats.map(({ name, label, icon: Icon, run }) => (
+                <PetalTooltip key={name} label={t(label)}>
+                  <button
+                    type="button"
+                    aria-label={t(label)}
+                    aria-pressed={editor.isActive(name)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => run(editor)}
+                    className="w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors text-(--ink-secondary) hover:bg-white aria-pressed:bg-(--accent) aria-pressed:text-white"
+                  >
+                    <Icon className="w-3.5 h-3.5" strokeWidth={1.8} />
+                  </button>
+                </PetalTooltip>
+              ))}
+            </div>
+          </EditPopover>
+        )}
+      </AnimatePresence>
 
       {/* Editor Body */}
-      <div
-        className={`flex-1 petal-scroll pr-1 ${
-          !editMode ? "select-text cursor-default" : ""
-        }`}
-      >
+      <div className={`flex-1 petal-scroll pr-1 ${!editMode ? "select-text cursor-default" : ""}`}>
         <EditorContent editor={editor} />
       </div>
 

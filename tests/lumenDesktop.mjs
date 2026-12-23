@@ -129,9 +129,10 @@ export async function testDesktopLumen(page) {
   };
 
   await button(page, "Settings").click();
-  const language = button(dialog, "Simplified Chinese");
-  assert.ok(await language.isDisabled());
-  assert.equal(await language.evaluate((el) => el.closest("[lang]")?.lang), "en");
+  const language = button(dialog, "简体中文");
+  assert.ok(await language.isEnabled());
+  assert.equal(await language.getAttribute("lang"), "zh-CN");
+  assert.equal(await language.getAttribute("aria-pressed"), "false");
   await dialog.getByLabel("OpenRouter API Key", { exact: true }).fill(key);
   assert.equal(await semantic.getAttribute("aria-checked"), "false");
   await button(dialog, "Close").click();

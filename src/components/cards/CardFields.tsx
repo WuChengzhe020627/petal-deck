@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ClipboardEventHandler } from "react";
 import type { LucideIcon } from "lucide-react";
 import { PetalTooltip } from "../ui/PetalTooltip";
 
@@ -11,6 +11,65 @@ export interface CardProps<T> {
 
 export function matchesFind(value: string, query?: string) {
   return !!query && value.replace(/\s+/g, " ").toLowerCase().includes(query.toLowerCase());
+}
+
+// The same text determines intrinsic size and line breaks in both modes.
+// A native textarea fills that rectangle so its default dimensions cannot
+// change table track sizing, flex basis, or the height of a wrapped field.
+export function InlineField({
+  value,
+  label,
+  className,
+  editMode,
+  onChange,
+  onPaste,
+  multiline,
+}: {
+  value: string;
+  label: string;
+  className: string;
+  editMode: boolean;
+  onChange: (value: string) => void;
+  onPaste?: ClipboardEventHandler<HTMLTextAreaElement>;
+  multiline?: boolean;
+}) {
+  return (
+    <span
+      className={`petal-name-line block whitespace-pre-wrap [overflow-wrap:anywhere] select-text ${className}`}
+    >
+      <span
+        className={editMode ? "invisible" : undefined}
+        aria-hidden={editMode || undefined}
+        data-find-ignore={editMode ? "" : undefined}
+      >
+        {value}
+        {(!value || value.endsWith("\n")) && <br />}
+      </span>
+      {editMode && (
+        <textarea
+          rows={1}
+          autoComplete="off"
+          aria-label={label}
+          placeholder={label}
+          value={value}
+          onPaste={onPaste}
+          onKeyDown={(event) => {
+            if (
+              multiline ||
+              event.key !== "Enter" ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229
+            )
+              return;
+            event.preventDefault();
+            event.currentTarget.blur();
+          }}
+          onChange={(e) => onChange(e.target.value)}
+          className="block absolute inset-0 w-full h-full bg-transparent resize-none overflow-hidden outline-none placeholder:text-(--ink-muted)/70 whitespace-pre-wrap [overflow-wrap:anywhere]"
+        />
+      )}
+    </span>
+  );
 }
 
 export function CardAction({

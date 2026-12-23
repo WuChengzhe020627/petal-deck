@@ -20,12 +20,12 @@ import type { CardType } from "@/types/workspace";
 import { cardMenu } from "./cardMenu";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { WorkspaceSearch, type WorkspaceSearchProps } from "./WorkspaceSearch";
+import { UpdatePill, type UpdatePillProps } from "./UpdatePill";
 
 interface TopbarProps extends WorkspaceSearchProps {
   hostPlatform: HostPlatform;
   busy: boolean;
-  update?: "update" | "installing" | "updateFailed";
-  onUpdate: () => void;
+  updater: UpdatePillProps;
   sidebarCollapsed: boolean;
   aiPanelCollapsed: boolean;
   editMode: boolean;
@@ -39,8 +39,7 @@ interface TopbarProps extends WorkspaceSearchProps {
 export function Topbar({
   hostPlatform,
   busy,
-  update,
-  onUpdate,
+  updater,
   sidebarCollapsed,
   aiPanelCollapsed,
   editMode,
@@ -143,11 +142,7 @@ export function Topbar({
 
       {/* Right: Spring Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {update && (
-          <button type="button" onClick={onUpdate} className="petal-tool text-(--accent)">
-            {t(`topbar.${update}`)}
-          </button>
-        )}
+        <UpdatePill {...updater} />
         <WorkspaceSearch
           searchQuery={searchQuery}
           results={results}

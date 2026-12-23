@@ -5,7 +5,7 @@
 - **Bundle Identifier**: `com.petaldeck.app`
 - **Repository**: `https://github.com/WuChengzhe020627/petal-deck`
 - **Concept**: A local-first, modular Bento-canvas personal knowledge workspace with an integrated AI copilot. Built for extreme visual elegance, zero clutter, and high extensibility across arbitrary knowledge domains.
-- **UI language**. English (`en`) is the active locale. Keep copy in `src/i18n/en.ts` and use `useI18n()`. Keep the disabled **Simplified Chinese** option in English until the Chinese dictionary and locale switching are ready.
+- **UI language**. English (`en`) is the default. Keep copy in `src/i18n/en.ts` and `src/i18n/zh-CN.ts` and use `useI18n()`. The **English** and **简体中文** choices keep their own names. Apply the selected language immediately and persist it across launches. Preserve existing content, drafts and model names.
 
 ---
 
@@ -129,7 +129,7 @@ Data rules:
 - Resize continuously between grid lines. On release, save whole cells and ease both dimensions into place over 130 ms. Cancel immediately and skip the easing for reduced motion.
 - SQLite `user_version` 3 and browser `gridScale` 3 mark the finer grid. Multiply only the outer card `y` and `h` by three when migrating legacy rows, including during restore. Preserve internal diagram coordinates and all existing pixel heights.
 - Anchor the rich note slash menu to the caret in a viewport-clamped portal. Dismiss on scroll, blur or Done. Apply external HTML changes as editor transactions outside the local undo history.
-- Animate handles, title spacing and toolbars in both directions, including narrow cards and hidden titles. Controls become inert immediately on Done. Honor reduced motion and allow the transition to reverse mid-flight.
+- Animate handles and toolbars in both directions, including narrow cards and hidden titles. Keep reading geometry, text wrapping and line spacing stable on Edit, focus and Done. Overlay editing controls without displacing content. Controls become inert immediately on Done. Honor reduced motion and allow the transition to reverse mid-flight.
 - Use one custom color picker for Space accents and card tints. Keep named presets and accept an opaque color via the palette, RGB triplet or hex input. Preview changes, restore the previous color on cancel and save valid custom values as `#RRGGBB` in the existing fields. Adapt card text contrast to the background.
 - **Page Templates**: When creating a new page, offer clean starter layouts (`Blank`, `Architecture Board`, `Comparison Sheet`, `Research Wall`).
 
@@ -189,16 +189,18 @@ Data rules:
 ### 6.4 Unified Chat + File Dropzone (Intent Router + Staging Preview)
 - While streaming, keep one follow-up draft separate from the active request. Enter queues it. Edit or remove it before dispatch. Only a successfully saved answer without a new preview may trigger automatic dispatch. Stop, failure, a change of page or model, or closing the panel returns the queue to a draft.
 - Offer **Edit stopped request** to restore the text and attachments from memory. Never attach them to another turn automatically. Keep temporary files out of saved history.
-- **Web search** is off by default and applies to one draft. Use a separate OpenRouter request with only the current question, a one-search budget and up to four excerpts. Send those excerpts as untrusted evidence to the ordinary answer request. Display cited HTTPS sources separately from workspace links. Only an explicit user action may open a URL.
+- **Web search** is off by default and applies to one draft. Use a separate OpenRouter request with only the current question, a one-search budget and up to four excerpts. Send those excerpts as untrusted evidence to the ordinary answer request. An inline **[W1]** pill focuses the corresponding HTTPS source and its domain. Only activating that source may open a URL.
 - The chat input accepts both text prompts AND dragged/attached files (PDF, DOCX, XLSX, TXT, PNG/JPG).
 - **Intent Classification** (via structured tool-calling / JSON mode):
   - **Query / Synthesize**: Answers directly with clickable citations.
   - **Ingest / Create / Edit Cards**: When the user drops files or asks to add/update/reorganize knowledge, the LLM outputs structured card operations (`create_card` / `update_card`) matching the 9 card schemas.
-  - **Mandatory Human-in-the-Loop Staging Card**: Never mutate the canvas silently. Render a clean **Staging Preview Card** inside the AI chat listing exact planned changes (e.g., `Add Table Card: "API vs FIX"` and `Update Note Card: "Summary"`). Provide two buttons: **`Apply to Canvas`** (persists to SQLite, animates cards onto canvas, updates FTS5/embeddings) and **`Discard`**.
+  - **Staging Preview**. Show the destination, before and after values, layout and all removals, including edges incident to a removed node. Require a fresh acknowledgment for deletions before **Apply to Canvas**. **Discard** permanently closes the proposal.
+  - **Safe edits**. Use source-matched text and structured IDs for edits. Layout permission grants no content access. Preserve existing rich marks, untouched fields and surviving IDs. Accept only a unique note match with changes inside one text run. Allow deletion of whole top-level paragraphs and individual structured entries. Keep card, column and file deletion manual.
+  - Check live edits before applying. Recheck the saved baseline, operation list and removal count in the same SQLite transaction that writes the cards, updates indexes and resolves the proposal.
 
 ---
 
 ## 7. CI/CD & Auto-Updater
 - **PR / Push CI (`.github/workflows/ci.yml`)**: Matrix build on `macos-latest` and `windows-latest` running the frontend typecheck and build, then `cargo check` and `cargo test` against `src-tauri/Cargo.toml`.
 - **Release Pipeline (`.github/workflows/release.yml`)**: Triggered on tags `v*`. Uses `tauri-apps/tauri-action` to build macOS universal (or `aarch64` + `x86_64`) `.dmg` and Windows `.exe`/`.msi`, signs updater artifacts using `TAURI_SIGNING_PRIVATE_KEY`, and publishes `latest.json` + binaries to GitHub Releases.
-- **In-App Updater**: Uses `tauri-plugin-updater` checking `https://github.com/WuChengzhe020627/petal-deck/releases/latest/download/latest.json` silently on launch. If an update exists, display a single subtle pill in the topbar (`Update available`). Clicking downloads, installs, and relaunches cleanly without touching `<app_data_dir>`.
+- **In-App Updater**. Builds with an embedded public key use `tauri-plugin-updater` to check `https://github.com/WuChengzhe020627/petal-deck/releases/latest/download/latest.json` on launch. **Update available** starts a cancellable background download with progress. Keep verified bytes in memory. Only **Restart to update** may start installation. Block restart while work is in progress and flush pending saves first. Failed saves must leave the workspace open. A save retry must never trigger an automatic installation.

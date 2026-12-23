@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, FileText, Globe2, Library, Pencil, Trash2 } from "lucide-react";
 import type { LumenContext, useLumen } from "@/hooks/useLumen";
@@ -6,6 +6,7 @@ import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
 import { popoverMotion, selectionSpring } from "@/lib/motion";
 import { citationParts, type Citation, type Session } from "@/lib/chat";
+import type { WebSource } from "@/lib/lumenWeb";
 import { WebLink } from "./cards/WebLink";
 import { sourceCard } from "@/lib/knowledge";
 import type { MediaCardData } from "@/types/workspace";
@@ -16,15 +17,18 @@ type Chat = ReturnType<typeof useLumen>;
 type Props = { chat: Chat; ctx: LumenContext };
 const iconButton =
   "shrink-0 grid place-items-center size-6 rounded-[8px] text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--accent) disabled:opacity-40";
-const date = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
 export function RecentChats({ chat }: { chat: Chat }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const date = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    [locale],
+  );
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Session>();
@@ -274,6 +278,46 @@ function Source({ chat, ctx, hit, inline }: Props & { hit: Citation; inline?: bo
   );
 }
 
+function WebCitation({ source }: { source: WebSource }) {
+  const { t } = useI18n();
+  const reduced = useReducedMotion();
+  const host = new URL(source.url).hostname;
+  return (
+    <PetalTooltip side="top" label={host + " · " + source.title}>
+      <button
+        type="button"
+        aria-label={t("lumen.revealWeb", { number: source.number }) + " · " + host}
+        className="mx-0.5 inline-flex items-center gap-0.5 rounded-[9px] px-1.5 bg-(--accent-soft) text-[11.5px] font-medium text-(--accent-hover) hover:bg-(--card-tint-rose)"
+        onClick={(event) => {
+          // Citation numbers restart with each reply. Never interpret model
+          // output as a URL or open an external site from the inline chip.
+          const reply = event.currentTarget.closest("[data-lumen-reply]");
+          const link = reply?.querySelector<HTMLElement>(
+            `[data-web-source="${source.number}"] [role="link"]`,
+          );
+          if (!link) return;
+          link.focus({ preventScroll: true });
+          link.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "nearest" });
+          link
+            .getAnimations()
+            .filter((a) => a.id === "petal-web-source")
+            .forEach((a) => a.cancel());
+          link.animate(
+            [
+              { backgroundColor: "var(--accent-soft)", boxShadow: "inset 0 0 0 1px var(--accent)" },
+              { backgroundColor: "transparent", boxShadow: "inset 0 0 0 1px transparent" },
+            ],
+            { duration: reduced ? 0 : 1400, easing: "ease-out", id: "petal-web-source" },
+          );
+        }}
+      >
+        <Globe2 aria-hidden className="size-2.5" strokeWidth={1.5} />
+        [W{source.number}]
+      </button>
+    </PetalTooltip>
+  );
+}
+
 export function Transcript({ ctx, chat }: Props) {
   const { t } = useI18n();
   const viewport = useRef<HTMLDivElement>(null);
@@ -336,10 +380,12 @@ const SavedMessages = memo(
           </div>
         );
       return (
-        <div key={message.id}>
+        <div key={message.id} data-lumen-reply>
           <div className="whitespace-pre-wrap">
             {citationParts(content).map((part, i) => {
               if (typeof part === "string") return part;
+              const web = citations.web?.find((s) => "W" + s.number === part.id);
+              if (web) return <WebCitation key={i} source={web} />;
               const hit = citations.sources.find((s) => String(s.number) === part.id);
               return hit ? <Source key={i} chat={chat} ctx={ctx} hit={hit} inline /> : "[" + part.id + "]";
             })}
@@ -364,18 +410,19 @@ const SavedMessages = memo(
                 {t("lumen.webSources")}
               </div>
               {citations.web.map((source) => (
-                <WebLink
-                  key={source.number}
-                  address={source.url}
-                  label={source.title}
-                  className="w-full px-1.5 py-1 hover:bg-(--accent-soft)"
-                >
-                  <span className="text-(--accent-hover)">[W{source.number}]</span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block truncate text-(--ink-body)">{source.title}</span>
-                    <span className="block truncate">{new URL(source.url).hostname}</span>
-                  </span>
-                </WebLink>
+                <div key={source.number} data-web-source={source.number}>
+                  <WebLink
+                    address={source.url}
+                    label={source.title}
+                    className="w-full px-1.5 py-1 hover:bg-(--accent-soft)"
+                  >
+                    <span className="text-(--accent-hover)">[W{source.number}]</span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block truncate text-(--ink-body)">{source.title}</span>
+                      <span className="block truncate">{new URL(source.url).hostname}</span>
+                    </span>
+                  </WebLink>
+                </div>
               ))}
             </div>
           )}
@@ -396,7 +443,7 @@ const SavedMessages = memo(
               busy={chat.busy}
               conflict={chat.conflict === message.id}
               path={location(ctx, stage.pageId) || t("lumen.missing")}
-              onResolve={(apply) => void chat.decide(message, apply)}
+              onResolve={(apply, count) => void chat.decide(message, apply, count)}
             />
           )}
         </div>

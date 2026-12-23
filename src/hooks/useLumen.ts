@@ -26,9 +26,9 @@ import {
 import { buildRequest, errorFor, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
 import { composer, emptyComposer } from "@/lib/lumenComposer";
 import { searchWeb, WebSearchError, type WebResult } from "@/lib/lumenWeb";
-import { makeStage } from "@/lib/staging";
+import { makeStage, NoteMatchError } from "@/lib/staging";
 import { isTauriRuntime } from "@/lib/platform";
-import { useI18n } from "@/i18n";
+import { dictionary, useI18n } from "@/i18n";
 
 export interface LumenContext {
   config: AppConfig;
@@ -40,7 +40,7 @@ export interface LumenContext {
   vaultBusy: boolean;
   indexVersion: number;
   onJump: (hit: Citation) => void;
-  onResolve: (message: Message, apply: boolean) => Promise<Decision>;
+  onResolve: (message: Message, apply: boolean, confirmedDeletions: number) => Promise<Decision>;
 }
 
 type Issue =
@@ -48,6 +48,7 @@ type Issue =
   | StreamIssue
   | "storage"
   | "invalidStage"
+  | "ambiguousEdit"
   | "missing"
   | "fileScope"
   | "needKey"
@@ -436,7 +437,9 @@ export function useLumen(ctx: LumenContext) {
       const { answer, operations } = await streamAnswer(request.body, key, signal, progress);
       signal.throwIfAborted();
       failure = "invalidStage";
-      const stage = operations.length ? makeStage(operations, page.spaceId, pageId, baseline) : null;
+      const stage = operations.length
+        ? makeStage(operations, page.spaceId, pageId, baseline, request.permissions, dictionary(config.locale))
+        : null;
       if (
         stage &&
         (stage.changes.some((c) => c.before && !request.allowed.has(c.before.id)) ||
@@ -483,6 +486,7 @@ export function useLumen(ctx: LumenContext) {
       } else if (!signal.aborted) {
         if (e instanceof WebSearchError && [401, 402, 403, 429].includes(e.status))
           setError(errorFor(e.status).code);
+        else if (e instanceof NoteMatchError) setError("ambiguousEdit");
         else setError(e instanceof StreamError ? e.code : failure);
       }
     } finally {
@@ -505,10 +509,10 @@ export function useLumen(ctx: LumenContext) {
     }
   }
 
-  async function decide(message: Message, apply: boolean) {
+  async function decide(message: Message, apply: boolean, confirmedDeletions: number) {
     if (!lock()) return;
     try {
-      const status = await ctx.onResolve(message, apply);
+      const status = await ctx.onResolve(message, apply, confirmedDeletions);
       if (status === "conflict") {
         setConflict(message.id);
         return;

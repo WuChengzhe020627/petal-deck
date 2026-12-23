@@ -270,9 +270,11 @@ fn reveal_main_window(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .manage(ExitGate::default())
+        .manage(updates::Updates::default())
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && matches!(payload.event(), PageLoadEvent::Started) {
                 webview.state::<ExitGate>().loading();
+                webview.state::<updates::Updates>().reset();
             }
         })
         .plugin(tauri_plugin_opener::init())
@@ -291,13 +293,22 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|e| format!("Could not resolve app_data_dir: {e}"))?;
             let db_state = DbState::open(data_dir)?;
+            let locale = db_state.load_config().map(|c| c.locale).unwrap_or_default();
             app.manage(db_state);
 
-            let open_item = MenuItemBuilder::with_id("open", "Open PetalDeck").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "Quit PetalDeck").build(app)?;
+            let labels = tray_labels(&locale);
+            let open_item = MenuItemBuilder::with_id("open", labels[0]).build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", labels[1]).build(app)?;
             let tray_menu = MenuBuilder::new(app)
                 .items(&[&open_item, &quit_item])
                 .build()?;
+            app.listen("petal:locale", move |event| {
+                if let Ok(locale) = serde_json::from_str::<String>(event.payload()) {
+                    let labels = tray_labels(&locale);
+                    let _ = open_item.set_text(labels[0]);
+                    let _ = quit_item.set_text(labels[1]);
+                }
+            });
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("PetalDeck")
@@ -398,6 +409,8 @@ pub fn run() {
             lumen::asset_revision,
             lumen::extract_document,
             updates::check_update,
+            updates::download_update,
+            updates::cancel_update,
             updates::install_update,
             reindex,
             export_vault,
@@ -437,10 +450,25 @@ pub fn run() {
         });
 }
 
+fn tray_labels(locale: &str) -> [&'static str; 2] {
+    // The native tray must work before the webview loads, including a
+    // failed launch. Never let an event supply arbitrary menu text.
+    let labels: std::collections::HashMap<&str, [&str; 2]> =
+        serde_json::from_str(include_str!("../../src/i18n/tray.json"))
+            .expect("bundled tray labels");
+    labels.get(locale).copied().unwrap_or(labels["en"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tauri::ipc::InvokeBody;
+
+    #[test]
+    fn native_tray_uses_only_known_translations() {
+        assert_ne!(tray_labels("zh-CN"), tray_labels("en"));
+        assert_eq!(tray_labels("unknown"), tray_labels("en"));
+    }
 
     #[test]
     fn failed_start_or_reload_never_traps_close_or_tray_quit() {

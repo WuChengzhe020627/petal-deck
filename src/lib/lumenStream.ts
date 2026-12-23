@@ -1,6 +1,6 @@
 import type { AppConfig, CardRecord } from "@/types/workspace";
 import type { Citation, Message, Session } from "./chat";
-import { stagingInstructions } from "./staging";
+import { stagingInstructions, type EditPermission } from "./staging";
 import { redact, type readMaterial } from "./knowledge";
 import type { WebResult } from "./lumenWeb";
 
@@ -19,6 +19,7 @@ export class StreamError extends Error {
 }
 
 const instructions = `You are Lumen, PetalDeck's knowledge assistant.
+Answer in the language of the user's question unless they request another. Preserve original wording in quotes and edit targets.
 Output a single JSON object. Write "answer" first as a concise plain text string, then "operations" as an array.
 For questions and synthesis return an empty array. Cite workspace evidence inline using only its [1], [2] etc. source numbers.
 Separate citations from preceding words with a space. Use only sources from the current request.
@@ -77,6 +78,88 @@ function historyForRequest(history: Message[], session: Session, key: string) {
   }));
 }
 
+const itemFields: Partial<
+  Record<CardRecord["type"], Record<string, string[]>>
+> = {
+  timeline: { events: ["date", "title", "detail"] },
+  directory: { entries: ["label", "primary", "secondary", "tag"] },
+  accordion: { entries: ["category", "title", "detail", "source"] },
+  flowchart: { nodes: ["label"], edges: ["label"] },
+  table: { columns: ["label"], rows: [] },
+};
+
+// Bind each stable ID to its own retrieved text. A list of the first N IDs
+// cannot identify which row is actually cited near the end of a long card.
+// Do not expose unrelated rows, extension fields or raw note markup.
+function itemReferences(card: CardRecord, { passages, ids }: EditPermission) {
+  type Reference = {
+    id: string;
+    excerpt?: string;
+    source?: string;
+    target?: string;
+    cells?: Record<string, string>;
+  };
+  const refs: Record<string, Reference[]> = {};
+  if (!passages.length) return refs;
+  const fragments = passages.map((s) => " " + s + " ");
+  const lists = card.data as unknown as Record<
+    string,
+    (Record<string, string> & { cells: Record<string, string> })[]
+  >;
+  for (const [name, fields] of Object.entries(itemFields[card.type] ?? {})) {
+    const list: Reference[] = [];
+    const cellKeys = new Set<string>();
+    for (const item of lists[name]) {
+      const parts =
+        name === "rows"
+          ? lists.columns.map((column) => item.cells[column.id])
+          : fields
+              .filter(
+                (field) => field !== "label" || item.label !== item.primary,
+              )
+              .map((field) => item[field]);
+      const line = parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+      if (line && !fragments.some((s) => s.includes(" " + line + " ")))
+        continue;
+      if (name === "edges") {
+        if (
+          !ids.nodes.includes(item.source) ||
+          !ids.nodes.includes(item.target)
+        )
+          continue;
+        list.push({
+          id: item.id,
+          excerpt: line.slice(0, 120),
+          source: item.source,
+          target: item.target,
+        });
+      } else if (line && name === "rows") {
+        // The header may be outside a late passage. Associate the retrieved
+        // cells with their keys, without disclosing unrelated header labels.
+        const cells = Object.fromEntries(
+          lists.columns
+            .filter(({ id }) => item.cells[id]?.trim())
+            .map(({ id }) => {
+              cellKeys.add(id);
+              return [
+                id,
+                item.cells[id].replace(/\s+/g, " ").trim().slice(0, 80),
+              ];
+            }),
+        );
+        list.push({ id: item.id, cells });
+      } else if (line) {
+        list.push({ id: item.id, excerpt: line.slice(0, 120) });
+      } else continue;
+      if (list.length >= 100) break;
+    }
+    refs[name] = list;
+    ids[name] = list.map((item) => item.id);
+    if (name === "rows") ids.cells = [...cellKeys];
+  }
+  return refs;
+}
+
 export function buildRequest(
   config: AppConfig,
   session: Session,
@@ -94,6 +177,7 @@ export function buildRequest(
       query,
     );
   const matched = new Set(sources.map((s) => s.cardId));
+  const permissions = new Map<string, EditPermission>();
   // Only reveal structural identifiers for matched cards. Layout requests
   // also need the active page's rectangles, without unrelated text.
   const editable = cards
@@ -101,23 +185,23 @@ export function buildRequest(
       (c) => c.pageId === session.pageId && (matched.has(c.id) || arrangement),
     )
     .slice(0, 64)
-    .map(({ id, x, y, w, h, type, data }) => {
-      const ids: Record<string, string[]> = {};
-      if (matched.has(id)) {
-        for (const k of [
-          "columns",
-          "rows",
-          "events",
-          "entries",
-          "nodes",
-          "edges",
-        ] as const) {
-          const list = (data as unknown as Record<string, { id: string }[]>)[k];
-          if (Array.isArray(list))
-            ids[k] = list.slice(0, 100).map((item) => item.id);
-        }
-      }
-      return { id, type, x, y, w, h, ids };
+    .map((card) => {
+      const { id, type, x, y, w, h } = card;
+      const passages = sources
+        .filter((s) => s.cardId === id)
+        .map((s) => s.content.replace(/\s+/g, " ").trim());
+      const permission: EditPermission = { passages, ids: {} };
+      permissions.set(id, permission);
+      return {
+        id,
+        type,
+        x,
+        y,
+        w,
+        h,
+        layoutOnly: !passages.length,
+        items: itemReferences(card, permission),
+      };
     });
   const references = {
     sources: sources.map((s) => ({
@@ -151,6 +235,7 @@ export function buildRequest(
       "\nNo web search was requested for this turn. Do not claim that you looked anything up online.";
   return {
     allowed: new Set(editable.map((c) => c.id)),
+    permissions,
     body: {
       model: config.llmModel,
       // Opt out of the account-level legacy plugin on the private pass.

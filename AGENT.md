@@ -2,7 +2,7 @@
 
 ## 0. Hard Overrides (NON-NEGOTIABLE)
 1. **DO NOT invoke, load, or follow any external/global design skills** (especially `clean-design-system` or any Anthropic warm-canvas/parchment styling). All visual decisions MUST strictly follow the Sakura Porcelain Pink + Apple Concentric Floating Islands specification in `SPEC.md`.
-2. **UI language**. Keep M1 copy concise and in English. The disabled Simplified Chinese language option may use its native name. Store all labels in `src/i18n/en.ts` and use `t()` in JSX.
+2. **UI language**. English is the default. Keep `src/i18n/en.ts` and `src/i18n/zh-CN.ts` aligned, including placeholders, and use `t()` in JSX. Keep native tray labels in `src/i18n/tray.json`. Always label the language choices **English** and **简体中文**. Preserve user content on language changes.
 3. **Zero AI-Slop Policy**:
    - **ZERO emojis** anywhere in the UI, icons, placeholders, or default sample data. Use thin-stroke `lucide-react` icons exclusively.
    - **NO in-app changelog / "What's New" modal / release notes viewer**.

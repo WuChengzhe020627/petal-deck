@@ -121,6 +121,7 @@ body,
 
 .petal-card-title {
   color: var(--ink-primary);
+  height: 25px;
   font-size: 19px;
   line-height: 25px;
   font-weight: 560;
@@ -420,32 +421,31 @@ input, textarea, [contenteditable] {
   transition: transform 190ms ease-out, opacity 150ms ease-out;
 }
 
-.petal-card-label {
-  transition: margin 200ms cubic-bezier(.25, .72, .28, 1);
-}
-
 article[data-editing="true"] .petal-card-grip {
   opacity: 1;
   transform: none;
 }
 
-article[data-editing="true"] .petal-card-label {
-  margin-inline: 22px 112px;
+/* Edit controls straddle the card's upper border within the grid's 16px gap.
+   On narrow notes the active formatting controls temporarily share this slot. */
+@container card (width < 344px) {
+  article:has(.petal-note-tools) .petal-card-actions { visibility: hidden; }
 }
 
-article[data-editing="true"] .petal-card-label.petal-confirming {
-  margin-right: 144px;
+@container card (width < 190px) {
+  .petal-note-tools button { width: 20px; }
 }
 
-@container card (width < 310px) {
-  article[data-editing="true"] .petal-card-head { height: 81px; }
-  article[data-editing="true"] .petal-card-label,
-  article[data-editing="true"] .petal-card-label.petal-confirming { margin-right: 0; }
-}
-
-article[data-titled="false"][data-editing="false"] .petal-card-head {
+article[data-titled="false"] .petal-card-head {
   height: 0;
   opacity: 0;
+}
+
+/* Opening the footer may introduce a vertical scrollbar. Keep the same
+   available line length in WebKit and on systems with classic scrollbars. */
+.petal-card-body > .petal-scroll,
+.petal-card-body > div > .petal-scroll {
+  overflow-y: scroll;
 }
 
 .petal-edit-badge {

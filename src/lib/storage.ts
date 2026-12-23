@@ -67,6 +67,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
 
 function normalizeConfig(raw?: Partial<AppConfig>): AppConfig {
   const merged = { ...DEFAULT_APP_CONFIG, ...(raw ?? {}) };
+  if (merged.locale !== "zh-CN") merged.locale = "en";
   merged.sidebarWidth = railWidth("left", merged.sidebarWidth);
   merged.aiPanelWidth = railWidth("right", merged.aiPanelWidth);
   if (!Array.isArray(merged.chatModels) || merged.chatModels.length === 0) {

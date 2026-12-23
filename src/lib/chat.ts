@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./platform";
 import { readLocalSnapshot, writeLocalSnapshot } from "./storage";
-import { mergeStage, stageMatches, validStage, type Stage } from "./staging";
+import { deletionCount, mergeStage, stageMatches, validStage, type Stage } from "./staging";
 import { webSource, type WebSource } from "./lumenWeb";
 
 export type Scope = "page" | "global";
@@ -171,8 +171,8 @@ export async function changeChat(sessionId: string, title?: string) {
 
 export type Decision = "applied" | "discarded" | "conflict";
 
-export async function resolveStage(messageId: string, expected: Stage, apply: boolean): Promise<Decision> {
-  if (isTauriRuntime()) return invoke("resolve_stage", { messageId, expected, apply });
+export async function resolveStage(messageId: string, expected: Stage, apply: boolean, confirmedDeletions = 0): Promise<Decision> {
+  if (isTauriRuntime()) return invoke("resolve_stage", { messageId, expected, apply, confirmedDeletions });
   const { snap, chat } = history();
   const stage = chat.messages.find((m) => m.id === messageId && m.role === "assistant")?.stage;
   if (!validStage(stage)) return "conflict";
@@ -180,7 +180,8 @@ export async function resolveStage(messageId: string, expected: Stage, apply: bo
   if (stage.status !== "pending") return stage.status;
   if (
     apply &&
-    (!snap.pages.some((p) => p.id === stage.pageId && p.spaceId === stage.spaceId) ||
+    (confirmedDeletions !== deletionCount(stage) ||
+      !snap.pages.some((p) => p.id === stage.pageId && p.spaceId === stage.spaceId) ||
       !stageMatches(stage, snap.cards))
   )
     return "conflict";

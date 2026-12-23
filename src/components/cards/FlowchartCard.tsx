@@ -272,11 +272,11 @@ export function FlowchartCard({
   const current = node ?? edge;
   const fieldName = node ? t("flowchartCard.nodeLabel") : t("flowchartCard.edgeLabel");
   return (
-    <div className="petal-diagram bento-no-drag h-full flex flex-col">
+    <div className="petal-diagram bento-no-drag h-full flex flex-col-reverse">
       <EditTools open={editMode}>
         <div
           data-find-ignore
-          className="flex items-center gap-0.5 pb-1.5 @max-[235px]/card:flex-wrap"
+          className="flex items-center gap-0.5 pt-1.5 @max-[235px]/card:flex-wrap"
         >
           {current ? (
             <>

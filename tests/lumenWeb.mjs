@@ -135,6 +135,12 @@ export async function testLumenWeb(page) {
     .waitFor();
   const links = log.getByRole("link");
   assert.equal(await links.count(), 1);
+  const chips = log.getByRole("button", { name: "Show web source [W1] · public.example" });
+  assert.equal(await chips.count(), 2);
+  await chips.first().click();
+  assert.equal(await page.evaluate(() => window.opened), undefined);
+  assert.equal(await links.evaluate((link) => link === document.activeElement), true);
+  assert.equal(await log.getByRole("button", { name: /Show web source \[W[24]\]/ }).count(), 0);
   await links.click();
   assert.deepEqual(await page.evaluate(() => window.opened), [
     url,
@@ -197,5 +203,6 @@ export async function testLumenWeb(page) {
   await button(page, "Recent").click();
   await page.getByText(first, { exact: true }).click();
   await log.getByRole("link", { name: /Public report/ }).waitFor();
+  await chips.last().waitFor();
   assert.equal(await links.count(), 1);
 }
