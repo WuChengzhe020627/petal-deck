@@ -1,0 +1,27 @@
+# PetalDeck handoff
+
+## Start a new session
+
+Read [AGENT.md](../AGENT.md), [SPEC.md](../SPEC.md) and [README.md](../README.md) first. Check `git status -sb`, `git log -3 --oneline` and the user's latest request. The working tree and the actual workflow for the current commit determine delivery status.
+
+PetalDeck is a local-first Tauri desktop workspace for Windows and macOS. The three milestones, bilingual interface and interaction refinements are in the same app. Keep the Sakura Porcelain palette, the concentric floating islands and the existing shell. Product copy lives in the two locale files. Keep model names, paths and user data as supplied. Use the repository's own [motion guide](MOTION.md) and [review checklist](QA.md).
+
+## Where to look
+
+| Concern | Entry points and invariants |
+| --- | --- |
+| Live edits and saves | `src/App.tsx`, `src/lib/saveQueue.ts`, `src/lib/storage.ts`. Read the latest in-memory card before accepting a change. Keep the serial save queue and transactional database writes. |
+| Geometry and scrolling | `BentoGrid.tsx`, `MainCanvas.tsx`, `bentoLayout.ts`, `cardFade.ts`. Keep 12 columns, 20 px rows, reversible previews, collision checks and independent scroll regions. |
+| Links, metrics and timeline | `EntryGrip.tsx`, `EntryList.tsx`, `TileList.tsx`, `tiles.ts`. Only the grip captures a pointer. Preserve the original root fields, optional `primaryIndex` and the IDs of entries in `additional`. A blank new link or metric is an editor draft. Timeline events retain their IDs in array order. |
+| Matrix | `TableCard.tsx`, `TableOptions.tsx`, `TablePopover.tsx`, `useMatrixMotion.ts`, `tableStatus.ts`. Display Text, Option and Code while preserving persisted kinds `text`, `status` and `mono`. Preserve custom options, translations and color preferences. |
+| Editing and search | `NoteCard.tsx`, `usePageFind.ts`, `workspaceSearch.ts`, `revealSearchResult.ts`, `assetSearch.ts`. Protect the caret, IME, rich marks and selection. Keep the displayed order and find targets consistent. |
+| Lumen and models | `useLumen.ts`, `LumenPanel.tsx`, `LumenConversation.tsx`, `MorphingModelPicker.tsx`, `FilterOption.tsx`. Keep private context scoped, model search local until requested, and web search opt-in. Test stop, restore, queued follow-ups and switching sessions. |
+| Proposals and retrieval | `staging.ts`, `StagingPreview.tsx`, `src-tauri/src/db/{chat,index,rag}.rs`. Validate live baselines and stored state. Require explicit Apply. Preserve nested IDs and unknown fields, use a transaction and invalidate stale citations. |
+| Files and backup | `src-tauri/src/vault.rs`, `src-tauri/src/db/{extract,media}.rs`, `src/lib/assetTypes.json`. Keep the seven snapshot tables backward compatible. Use temporary test folders. Protect the API key and preserve binary IPC, asset previews and worker search. |
+
+## Operating notes
+
+- Run `npm run tauri dev` for desktop development. A Rust change can restart a live development window. Keep unfinished changes in a separate worktree when needed.
+- Validate with the commands in [AGENT.md](../AGENT.md). Browser checks use isolated production previews. Tauri CI runs on Windows and macOS. Match the workflow to the pushed SHA and inspect failed job annotations before retrying.
+- Update downloads and explicit restart are separate. Updater signing and OS distribution credentials are separate release tasks. Keep private keys and their passwords out of Git, logs, handoffs and ordinary vault backups.
+- For a new machine, clone the repository and install the native toolchain and dependencies. Move personal data via a verified vault backup. Keep the original device and its backup until the restored workspace and attachments have been checked.

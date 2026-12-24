@@ -578,6 +578,11 @@ pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
                 &["title", "note", "url"]
             };
             strings(data, fields)
+                && data.get("primaryIndex").is_none_or(|at| {
+                    at.as_u64().is_some_and(|n| {
+                        n <= data["additional"].as_array().map_or(0, Vec::len) as u64
+                    })
+                })
                 && data
                     .get("additional")
                     .is_none_or(|list| items(list, |entry| strings(entry, fields)))
@@ -598,6 +603,17 @@ pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
             items(&data["columns"], |v| {
                 v["label"].is_string()
                     && matches!(v["kind"].as_str(), Some("text" | "mono" | "status"))
+                    && v.get("showDots").is_none_or(Value::is_boolean)
+                    && v.get("presetLabels").is_none_or(|names| {
+                        names
+                            .as_array()
+                            .is_some_and(|values| values.iter().all(Value::is_string))
+                    })
+                    && v.get("dotTones").is_none_or(|tones| {
+                        tones
+                            .as_array()
+                            .is_some_and(|values| values.iter().all(Value::is_u64))
+                    })
                     && v.get("options").is_none_or(|options| {
                         let mut seen = HashSet::new();
                         options.as_array().is_some_and(|values| {
@@ -904,7 +920,8 @@ mod tests {
         seed(&db)?;
         let cards = json!({
             "note": {"html":"<p>local <em>search</em></p>"},
-            "table": {"columns":[{"id":"x","label":"Owner","kind":"status","options":["Alex","Lee"]}],"rows":[{"id":"r","cells":{"x":"Alex"}}]},
+            "table": {"columns":[{"id":"x","label":"Owner","kind":"status","options":["Alex","Lee"],
+                "showDots":false,"presetLabels":[],"dotTones":[0,1]}],"rows":[{"id":"r","cells":{"x":"Alex"}}]},
             "directory": {"entries":[{"id":"d","primary":"Reviewers","tag":"Team"}]},
             "flowchart": {
                 "nodes":[{"id":"n","x":0,"y":0.5,"label":"Draft","tint":"#34375F"},
@@ -913,10 +930,10 @@ mod tests {
             },
             "timeline": {"events":[{"id":"t","date":"Q1","title":"Launch","detail":"Notes"}]},
             "accordion": {"entries":[{"id":"a","category":"Plan","title":"Budget","detail":"Limits","source":""}]},
-            "metric": {"value":"42","label":"Views","caption":"Today","citation":"Report",
+            "metric": {"value":"42","label":"Views","caption":"Today","citation":"Report","primaryIndex":1,
                 "additional":[{"id":"kpi","value":"106","label":"Followers","caption":"","citation":""}]},
-            "bookmark": {"title":"Reference","url":"https://example.org","note":"Docs",
-                "additional":[{"id":"doc","title":"Guide","url":"https://example.org/setup","note":"Checklist"}]}
+            "bookmark": {"title":"Reference","url":"https://example.org","note":"Docs","primaryIndex":1,
+                "additional":[{"id":"doc","title":"Guide","url":"https://example.org/setup","note":"Checklist","extension":{"x":1}}]}
         });
         for (kind, data) in cards.as_object().unwrap() {
             db.conn.lock().unwrap().execute(
@@ -938,6 +955,24 @@ mod tests {
         assert_eq!(db.search_cards("Followers")?, ["metric"]);
         assert_eq!(db.search_cards("Checklist")?, ["bookmark"]);
         assert_eq!(db.search_cards("Alex")?, ["table"]);
+        for (first, second) in [("Followers", "Views"), ("Checklist", "Reference")] {
+            let hit = db.retrieve(first, None, "", vec![])?.remove(0);
+            assert!(hit.content.find(first).unwrap() < hit.content.find(second).unwrap());
+        }
+        for at in [json!(-1), json!(1.2), json!(2), json!("0")] {
+            let mut invalid = cards["metric"].clone();
+            invalid["primaryIndex"] = at;
+            assert!(!valid_card("metric", &invalid));
+        }
+        for (key, value) in [
+            ("showDots", json!("no")),
+            ("dotTones", json!([0, -1])),
+            ("presetLabels", json!([false])),
+        ] {
+            let mut invalid = cards["table"].clone();
+            invalid["columns"][0][key] = value;
+            assert!(!valid_card("table", &invalid));
+        }
         let mut invalid = cards["bookmark"].clone();
         invalid["additional"] = json!([invalid["additional"][0], invalid["additional"][0]]);
         assert!(!valid_card("bookmark", &invalid));

@@ -15,6 +15,7 @@ import type {
 } from "@/types/workspace";
 import type { AssetSnippet } from "./assetSearch";
 import { tableStatus } from "./tableStatus";
+import { orderedTiles } from "./tiles";
 import { zhCN } from "@/i18n/zh-CN";
 
 interface SearchLocation {
@@ -104,13 +105,13 @@ export function cardFields(card: CardRecord, locale = "en") {
       break;
     case "metric": {
       const data = card.data as MetricCardData;
-      for (const m of [data, ...(data.additional ?? [])])
+      for (const { value: m } of orderedTiles(data))
         fields.push(field(m.value), field(m.label), field(m.caption), field(m.citation));
       break;
     }
     case "bookmark": {
       const data = card.data as BookmarkCardData;
-      for (const link of [data, ...(data.additional ?? [])])
+      for (const { value: link } of orderedTiles(data))
         fields.push(field(link.title), field(link.url), field(link.note));
       break;
     }

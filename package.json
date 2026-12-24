@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
+    "test:motion": "npm run build && node --test --test-name-pattern=\"\\[motion\\]\" tests/ui.test.mjs",
     "test:ui": "node --test tests/ui.test.mjs tests/staging.test.mjs tests/localization.test.mjs"
   },
   "dependencies": {

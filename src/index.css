@@ -79,8 +79,8 @@ body,
 }
 
 ::selection {
-  background: #FAD2DE;
-  color: var(--ink-primary);
+  background: #fbe6ed;
+  color: #392d34;
 }
 
 .font-display,
@@ -132,7 +132,7 @@ button:enabled {
   cursor: pointer;
 }
 
-:is(button, [role="link"], [tabindex="0"]):focus-visible {
+:is(button, [role="link"], [tabindex="0"]):not([contenteditable]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -255,6 +255,23 @@ input, textarea, [contenteditable] {
   font-weight: 400;
 }
 
+.petal-sort-list {
+  overflow-anchor: none;
+}
+
+.petal-sort-list > li[data-moving] {
+  z-index: 3;
+  background: var(--card-surface);
+  border-radius: 11px;
+  box-shadow: 0 1px 3px #54213414, 0 8px 22px -8px #54213433;
+}
+
+button.petal-entry-grip:enabled { cursor: grab; }
+button.petal-entry-grip:active { cursor: grabbing; }
+
+.petal-fade-in { animation: petalFadeIn 170ms ease-out; }
+@keyframes petalFadeIn { from { opacity: 0; } }
+
 .petal-name-line {
   position: relative;
 }
@@ -292,9 +309,24 @@ input, textarea, [contenteditable] {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Keep short labels like “Matrix Table” on one line. Longer cells still
-   wrap, and both the editor and reading view share the same column sizes. */
-.petal-cell-short > span { white-space: pre; }
+.petal-matrix-menu {
+  transition: left 230ms cubic-bezier(.22,.72,.28,1), width 230ms ease-out, top 230ms ease-out;
+  overflow-anchor: none;
+}
+
+.petal-matrix-menu[data-compact] {
+  padding: 4px;
+  font-size: 11.5px;
+}
+.petal-matrix-menu[data-compact] [role="switch"] { height: 24px; }
+.petal-matrix-menu[data-compact] [role="alertdialog"],
+.petal-matrix-menu[data-compact] [role="alertdialog"] button { padding-inline: 5px; }
+
+.petal-cell-code {
+  font: 400 12px/20px "SF Mono", "Cascadia Mono", Consolas, Menlo, ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.012em;
+}
 [data-card-type="table"], [data-card-type="metric"], [data-card-type="media"] {
   font-variant-numeric: tabular-nums;
 }

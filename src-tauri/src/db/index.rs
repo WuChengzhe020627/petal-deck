@@ -283,17 +283,31 @@ fn card_text(kind: &str, data: &Value) -> String {
                 append(item, &["category", "title", "detail", "source"]);
             }
         }
-        "metric" => {
-            for item in std::iter::once(data).chain(list(data, "additional")) {
-                append(item, &["value", "label", "caption", "citation"]);
+        "metric" | "bookmark" => {
+            let extra = list(data, "additional");
+            let at = data["primaryIndex"]
+                .as_u64()
+                .unwrap_or_default()
+                .min(extra.len() as u64) as usize;
+            let names: &[&str] = if kind == "metric" {
+                &["value", "label", "caption", "citation"]
+            } else {
+                &["title", "url", "note"]
+            };
+            for item in &extra[..at] {
+                append(item, names);
             }
-        }
-        "bookmark" => {
-            // Keep the original field order for existing chunk IDs, vectors
-            // and citations. Further entries follow Lumen's item references.
-            append(data, &["url", "title", "note"]);
-            for item in list(data, "additional") {
-                append(item, &["title", "url", "note"]);
+            // Retain the original root URL order for existing embeddings.
+            append(
+                data,
+                if kind == "bookmark" {
+                    &["url", "title", "note"]
+                } else {
+                    names
+                },
+            );
+            for item in &extra[at..] {
+                append(item, names);
             }
         }
         _ => {}

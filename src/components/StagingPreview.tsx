@@ -14,6 +14,7 @@ import type {
   TimelineCardData,
 } from "@/types/workspace";
 import { Disclosure } from "./cards/EntryList";
+import { orderedTiles } from "@/lib/tiles";
 
 interface Props {
   stage: Stage;
@@ -43,10 +44,8 @@ function rows(card: CardRecord, t: Translator, showData: boolean) {
   switch (card.type) {
     case "metric": {
       const data = card.data as MetricCardData;
-      for (const key of ["label", "value", "caption", "citation"] as const)
-        field(t(`metricCard.${key}`), data[key]);
-      data.additional?.forEach((entry, i) =>
-        row("additional:" + entry.id, t("staging.entry", { n: i + 2 }), [
+      orderedTiles(data).forEach(({ id, value: entry }, i) =>
+        row(id === null ? "primary" : "additional:" + id, t("staging.entry", { n: i + 1 }), [
           [t("metricCard.label"), entry.label],
           [t("metricCard.value"), entry.value],
           [t("metricCard.caption"), entry.caption],
@@ -57,9 +56,8 @@ function rows(card: CardRecord, t: Translator, showData: boolean) {
     }
     case "bookmark": {
       const data = card.data as BookmarkCardData;
-      for (const key of ["title", "url", "note"] as const) field(t(`bookmarkCard.${key}`), data[key]);
-      data.additional?.forEach((entry, i) =>
-        row("additional:" + entry.id, t("staging.entry", { n: i + 2 }), [
+      orderedTiles(data).forEach(({ id, value: entry }, i) =>
+        row(id === null ? "primary" : "additional:" + id, t("staging.entry", { n: i + 1 }), [
           [t("bookmarkCard.title"), entry.title],
           [t("bookmarkCard.url"), entry.url],
           [t("bookmarkCard.note"), entry.note],

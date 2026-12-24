@@ -72,6 +72,11 @@ export interface TableColumnDef {
   kind: TableColumnKind;
   /** Omit for the localized status presets. Custom labels are user content. */
   options?: string[];
+  /** Only original status labels follow the app language. */
+  presetLabels?: TableStatusValue[];
+  showDots?: boolean;
+  /** The palette index follows its option when the label changes. */
+  dotTones?: number[];
 }
 
 export interface TableRowItem {
@@ -172,12 +177,16 @@ export interface BookmarkFields {
   note: string;
 }
 
-// Keep the first item in the original fields so single-item cards, old
-// previews and backups round-trip without rewriting stored identifiers.
+// Reordering must not turn a nested record into a different root record.
+// Old cards omit primaryIndex and keep their original item at position zero.
+export type TileData<T> = T & {
+  primaryIndex?: number;
+  additional?: (T & { id: string })[];
+};
 export type BookmarkEntry = BookmarkFields & { id: string };
 export type MetricEntry = MetricFields & { id: string };
-export type BookmarkCardData = BookmarkFields & { additional?: BookmarkEntry[] };
-export type MetricCardData = MetricFields & { additional?: MetricEntry[] };
+export type BookmarkCardData = TileData<BookmarkFields>;
+export type MetricCardData = TileData<MetricFields>;
 
 export type CardDataPayload =
   | NoteCardData

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Check,
   ChevronDown,
@@ -19,6 +19,7 @@ import {
 } from "@/lib/openrouter";
 import type { OpenRouterModelOption } from "@/types/workspace";
 import { SettingsDrawer } from "./SettingsDrawer";
+import { FilterOption, revealOption } from "./FilterOption";
 import { InlineRename } from "./InlineRename";
 import { PetalTooltip } from "./PetalTooltip";
 
@@ -172,7 +173,7 @@ export function MorphingModelPicker({
           ? last
           : highlight - 1;
     setHighlight(next);
-    listRef.current?.children[next]?.scrollIntoView({ block: "nearest" });
+    revealOption(listRef.current, `${listId}-${next}`);
   };
 
   return (
@@ -319,67 +320,44 @@ export function MorphingModelPicker({
               </div>
               <div className="petal-divider mx-3" />
 
-              {/* An unchanged result set stays still while the user keeps typing. */}
-              <div className="relative h-[150px] [@media(max-height:855px)]:h-[102px] overflow-hidden">
-                <AnimatePresence initial={false}>
-                  <ResultList
-                    key={resultKey}
-                    listRef={listRef}
-                    id={listId}
-                    multi={mode === "chat"}
-                    label={t(mode === "chat" ? "settings.chatModelsLabel" : "settings.embeddingModelLabel")}
-                    onLeave={() => setHighlight(-1)}
-                  >
-                    {(present) => (
-                      <>
-                        {options.length === 0 && (
-                          <div
-                            role="status"
-                            className="h-full flex items-center justify-center text-[12px] text-(--ink-secondary)"
-                          >
-                            {t("settings.noModelResults")}
-                          </div>
-                        )}
-                        {options.map((opt, index) => {
-                          const selected =
-                            selectedId === opt.id || existingIds.includes(opt.id);
-                          return (
-                            <button
-                              key={opt.id}
-                              id={present ? `${listId}-${index}` : undefined}
-                              type="button"
-                              role="option"
-                              tabIndex={-1}
-                              aria-selected={selected}
-                              onMouseDown={(event) => event.preventDefault()}
-                              onMouseMove={() => setHighlight(index)}
-                              onClick={() => choose(opt)}
-                              className={`w-full h-[46px] flex items-center justify-between gap-2 px-2 rounded-[8px] text-left transition-colors ${highlight === index ? "bg-(--accent-soft)" : ""}`}
-                            >
-                              <span className="min-w-0">
-                                <span className="block text-[13px] leading-[18px] text-(--ink-primary) font-medium truncate">
-                                  {opt === custom
-                                    ? t("settings.useCustomId", { id: opt.id })
-                                    : (savedNames?.[opt.id] ?? opt.name)}
-                                </span>
-                                {opt !== custom && (
-                                  <span className="block petal-model-id truncate">
-                                    {opt.id}
-                                  </span>
-                                )}
-                              </span>
-                              {selected && (
-                                <Check
-                                  className="w-4 h-4 text-(--accent) shrink-0"
-                                  strokeWidth={1.5}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </>
-                    )}
-                  </ResultList>
+              <div
+                id={listId}
+                ref={listRef}
+                role="listbox"
+                aria-label={t(mode === "chat" ? "settings.chatModelsLabel" : "settings.embeddingModelLabel")}
+                aria-multiselectable={mode === "chat"}
+                tabIndex={-1}
+                onMouseLeave={() => setHighlight(-1)}
+                style={{ overflowY: "scroll" }}
+                className="relative flex flex-col gap-0.5 h-[150px] [@media(max-height:855px)]:h-[102px] petal-scroll [scrollbar-gutter:stable_both-edges] overscroll-contain bg-white p-1"
+              >
+                {!options.length && (
+                  <div role="status" className="h-full flex items-center justify-center text-[12px] text-(--ink-secondary) petal-fade-in">
+                    {t("settings.noModelResults")}
+                  </div>
+                )}
+                <AnimatePresence initial={false} mode="popLayout">
+                  {options.map((opt, index) => {
+                    const selected = selectedId === opt.id || existingIds.includes(opt.id);
+                    return (
+                      <FilterOption
+                        key={opt.id}
+                        id={`${listId}-${index}`}
+                        selected={selected}
+                        onHover={() => setHighlight(index)}
+                        onChoose={() => choose(opt)}
+                        className={`w-full h-[46px] flex items-center justify-between gap-2 px-2 rounded-[8px] text-left transition-colors ${highlight === index ? "bg-(--accent-soft)" : ""}`}
+                      >
+                        <span className="min-w-0">
+                          <span className="block text-[13px] leading-[18px] text-(--ink-primary) font-medium truncate">
+                            {opt === custom ? t("settings.useCustomId", { id: opt.id }) : (savedNames?.[opt.id] ?? opt.name)}
+                          </span>
+                          {opt !== custom && <span className="block petal-model-id truncate">{opt.id}</span>}
+                        </span>
+                        {selected && <Check className="w-4 h-4 text-(--accent) shrink-0" strokeWidth={1.5} />}
+                      </FilterOption>
+                    );
+                  })}
                 </AnimatePresence>
               </div>
             </SettingsDrawer>
@@ -387,40 +365,5 @@ export function MorphingModelPicker({
         </AnimatePresence>
       </div>
     </div>
-  );
-}
-
-// Retiring rows are visual only. Keyboard navigation, IDs and pointer events
-// belong to the latest results immediately, even across rapid filter changes.
-function ResultList({ listRef, id, multi, label, onLeave, children }: {
-  listRef: React.RefObject<HTMLDivElement | null>;
-  id: string;
-  multi: boolean;
-  label: string;
-  onLeave: () => void;
-  children: (present: boolean) => React.ReactNode;
-}) {
-  const present = useIsPresent();
-  const reduced = useReducedMotion();
-  return (
-    <motion.div
-      id={present ? id : undefined}
-      ref={present ? listRef : undefined}
-      inert={!present}
-      aria-hidden={!present}
-      role="listbox"
-      aria-multiselectable={multi}
-      aria-label={label}
-      tabIndex={-1}
-      onMouseLeave={present ? onLeave : undefined}
-      initial={reduced ? false : { opacity: 0.2, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: reduced ? 0 : 0.16, ease: "easeOut" }}
-      exit={{ opacity: 0, transition: { duration: reduced ? 0 : 0.09 } }}
-      style={{ overflowY: "scroll" }}
-      className="absolute inset-0 petal-scroll [scrollbar-gutter:stable_both-edges] overscroll-contain bg-white p-1 space-y-0.5"
-    >
-      {children(present)}
-    </motion.div>
   );
 }

@@ -1094,20 +1094,28 @@ mod tests {
         added["data"]["additional"] =
             json!([{"id":"l","title":"Next","url":"https://example.org/2","note":""}]);
         assert!(can_apply(&links, &added));
+        added["data"]["primaryIndex"] = json!(1);
         let mut renamed = added.clone();
         renamed["data"]["additional"][0]["title"] = json!("Last");
         assert!(can_apply(&added, &renamed));
+        renamed["data"]["primaryIndex"] = json!(0);
+        assert!(!can_apply(&added, &renamed));
+        renamed["data"]["primaryIndex"] = json!(1);
         renamed["data"]["additional"][0]["id"] = json!("other");
         assert!(!can_apply(&added, &renamed));
         let mut table = note("b", 0);
         table["type"] = json!("table");
         table["data"] = json!({
-            "columns":[{"id":"c","label":"City","kind":"status","options":["Oslo","Tokyo"]}],
+            "columns":[{"id":"c","label":"City","kind":"status","options":["Oslo","Tokyo"],
+                "showDots":false,"presetLabels":[],"dotTones":[5,6]}],
             "rows":[{"id":"r","cells":{"c":"Oslo"}}]
         });
         let mut patch = table.clone();
         patch["data"]["rows"][0]["cells"]["c"] = json!("Tokyo");
         assert!(can_apply(&table, &patch));
+        patch["data"]["columns"][0]["showDots"] = json!(true);
+        assert!(!can_apply(&table, &patch));
+        patch["data"]["columns"][0]["showDots"] = json!(false);
         patch["data"]["rows"][0]["cells"]["c"] = json!("Ready");
         assert!(!can_apply(&table, &patch));
         patch["data"]["columns"][0]["options"] = json!(["Ready"]);

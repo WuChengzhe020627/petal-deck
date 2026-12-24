@@ -90,9 +90,15 @@ fn upgrade_refreshes_options_and_extra_entries_without_ghost_hits() -> Test {
     assert_eq!(db.valid_chunks(vec![citation.clone()])?, [citation]);
     db.upsert_card(&links)?;
     let old = db.retrieve("Workshop", None, "", vec![])?[0].id.clone();
-    links.data["additional"] = json!([]);
+    links.data["primaryIndex"] = json!(1);
     db.upsert_card(&links)?;
     assert!(db.valid_chunks(vec![old])?.is_empty());
+    let moved = db.retrieve("Workshop", None, "", vec![])?.remove(0);
+    assert!(moved.content.find("Workshop").unwrap() < moved.content.find("Reference").unwrap());
+    links.data["primaryIndex"] = json!(0);
+    links.data["additional"] = json!([]);
+    db.upsert_card(&links)?;
+    assert!(db.valid_chunks(vec![moved.id])?.is_empty());
     assert!(db.search_cards("Workshop")?.is_empty());
     Ok(())
 }

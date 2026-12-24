@@ -15,6 +15,7 @@
 9. **Shared interactions**. Keep the topbar search local and workspace-wide. Check cross-space jumps and keyboard selection when adding card types. Use the shared color palette for Space accents and card tints. Keep both directions of Edit / Done and inline rename transitions, and disable input as soon as edit controls begin to leave.
 10. **Canvas and rails**. Follow SPEC §4.1 for 20 px rows and reversible previews. Test a shallow collision, a deliberate swap, a return before release, Escape and edge resizing with real pointer events. Keep rail widths integral, scroll only the page list when revealing a Page and route database writes through `run_db`.
 11. **Color presets**. Keep Space, card and diagram presets within the Sakura palette in SPEC §2.2. Preserve custom colors and the original appearance of saved legacy colors.
+12. **Interaction review**. For UI work, select an existing pattern from [docs/MOTION.md](docs/MOTION.md) and run both passes in [docs/QA.md](docs/QA.md). Check adjacent uses of the component, intermediate frames, reverse transitions, keyboard focus, reduced motion and persistence. Reproduce and fix related defects within scope. Mark new motion tests with `[motion]` in `tests/ui.test.mjs` so they run in both `npm run test:motion` and the full suite. Use independent reviewers when authorized and available.
 
 ## 1. Engineering Autonomy & Git Workflow
 - Read `SPEC.md` completely before writing code.

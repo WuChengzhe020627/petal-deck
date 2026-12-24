@@ -231,6 +231,8 @@ export const zhCN = {
     connection: "从 {source} 到 {target}",
   },
   listCard: {
+    reorder: "调整条目顺序",
+    reorderHint: "拖动或按上下方向键排序",
     editEntry: "编辑条目",
     finishEntry: "完成条目编辑",
     up: "上移",
@@ -307,6 +309,9 @@ export const zhCN = {
     moveRight: "右移",
     deleteColumn: "删除列",
     deleteRow: "删除行",
+    confirmRow: "删除第 {n} 行？",
+    confirmColumn: "删除“{column}”列？",
+    dots: "彩色圆点",
     typeText: "文本",
     typeStatus: "单选",
     columnType: "列类型",
@@ -321,7 +326,8 @@ export const zhCN = {
     duplicateOption: "该选项已存在",
     cancel: "取消",
     remove: "删除",
-    typeMono: "等宽文本",
+    typeMono: "代码",
+    codeHint: "等宽显示代码和编号",
     statusOptions: {
       Active: "进行中",
       Ready: "已就绪",

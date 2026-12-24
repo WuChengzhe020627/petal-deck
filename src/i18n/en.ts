@@ -229,6 +229,8 @@ export const en = {
     connection: "From {source} to {target}",
   },
   listCard: {
+    reorder: "Reorder entry",
+    reorderHint: "Drag or use the up and down arrows",
     editEntry: "Edit entry",
     finishEntry: "Finish editing entry",
     up: "Move up",
@@ -305,6 +307,9 @@ export const en = {
     moveRight: "Move right",
     deleteColumn: "Remove column",
     deleteRow: "Remove row",
+    confirmRow: "Delete row {n}?",
+    confirmColumn: "Delete column “{column}”?",
+    dots: "Color dots",
     typeText: "Text",
     typeStatus: "Option",
     columnType: "Column type",
@@ -319,7 +324,8 @@ export const en = {
     duplicateOption: "Option already exists",
     cancel: "Cancel",
     remove: "Remove",
-    typeMono: "Mono",
+    typeMono: "Code",
+    codeHint: "Monospaced text for code and IDs",
     statusOptions: {
       Active: "Active",
       Ready: "Ready",

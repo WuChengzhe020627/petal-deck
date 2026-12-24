@@ -63,9 +63,9 @@ function Metric({ data, editMode, findQuery, full, patch }: {
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      {(data.label || data.citation || full) && (
-        <div className="flex items-center gap-1">
+    <div>
+      <EditTools open={!!data.label || !!data.citation || full}>
+        <div className="flex items-center gap-1 pb-1.5">
           {(data.label || full) && field("label")}
           {data.citation && !found && (
             <CardAction
@@ -77,13 +77,15 @@ function Metric({ data, editMode, findQuery, full, patch }: {
             />
           )}
         </div>
-      )}
+      </EditTools>
       {data.value || full ? field("value") : (
         <div className={styles.value} data-find-ignore>—</div>
       )}
-      {(data.caption || full) && field("caption")}
-      {found ? field("citation") : (
-        <EditTools open={data.citation ? expanded : full}>{field("citation")}</EditTools>
+      <EditTools open={!!data.caption || full}>
+        <div className="pt-1.5">{field("caption")}</div>
+      </EditTools>
+      {found ? <div className="pt-1.5">{field("citation")}</div> : (
+        <EditTools open={data.citation ? expanded : full}><div className="pt-1.5">{field("citation")}</div></EditTools>
       )}
     </div>
   );

@@ -8,21 +8,41 @@ import {
 } from "framer-motion";
 import { popoverMotion } from "@/lib/motion";
 
-export function EditTools({ open, children }: { open: boolean; children: ReactNode }) {
+interface ToolsProps {
+  children: ReactNode;
+  inline?: boolean;
+  overlay?: string;
+}
+
+export function EditTools({ open, ...props }: ToolsProps & { open: boolean }) {
   return (
     <AnimatePresence initial={false}>
-      {open && <ToolsRow>{children}</ToolsRow>}
+      {open && <ToolsRow {...props} />}
     </AnimatePresence>
   );
 }
 
-function ToolsRow({ children }: { children: ReactNode }) {
+function ToolsRow({ children, inline, overlay }: ToolsProps) {
   const present = useIsPresent();
   const reduced = useReducedMotion();
-  return (
+  if (overlay) return (
     <motion.div
+      className={`absolute right-0 flex ${overlay}`}
       inert={!present}
-      className="shrink-0 overflow-hidden"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: reduced ? 0 : 0.16 }}
+    >
+      {children}
+    </motion.div>
+  );
+  const Row = inline ? motion.span : motion.div;
+  return (
+    <Row
+      inert={!present}
+      data-tools-row=""
+      className="block shrink-0 overflow-clip"
       initial={{ height: 0, opacity: 0 }}
       animate={{ height: "auto", opacity: 1 }}
       exit={{ height: 0, opacity: 0 }}
@@ -33,25 +53,28 @@ function ToolsRow({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-    </motion.div>
+    </Row>
   );
 }
 
 export function EditPopover({
-  children, className, style, ref,
+  children, className, style, ref, anchored,
 }: {
   children: ReactNode;
   className: string;
   style?: MotionStyle;
   ref?: Ref<HTMLDivElement>;
+  anchored?: boolean;
 }) {
   const present = useIsPresent();
   const reduced = useReducedMotion();
+  const animation = popoverMotion(reduced);
   return (
     <motion.div
       ref={ref}
       inert={!present}
-      {...popoverMotion(reduced)}
+      {...animation}
+      initial={anchored && !reduced ? { opacity: 0, scale: 1, y: 0 } : animation.initial}
       style={style}
       className={className}
     >

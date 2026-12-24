@@ -17,8 +17,12 @@ export function useDismissMenu(
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
+      // Portalled menus may pass the trigger itself. A descendant query
+      // alone misses it when WebKit sends Escape to the document body.
+      const trigger = root.current instanceof HTMLButtonElement
+        ? root.current : root.current?.querySelector<HTMLButtonElement>("button[aria-expanded]");
       setOpen(false);
-      root.current?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.focus({ preventScroll: true });
+      trigger?.focus({ preventScroll: true });
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);

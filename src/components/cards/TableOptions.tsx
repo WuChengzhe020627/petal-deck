@@ -1,41 +1,49 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { useIsPresent } from "framer-motion";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { useDismissMenu } from "@/hooks/useDismissMenu";
-import { columnOptions, tableStatus } from "@/lib/tableStatus";
+import { selectionSpring, surfaceTransition } from "@/lib/motion";
+import { columnOptions, dotColor, showsDots, tableStatus, withOptions } from "@/lib/tableStatus";
 import type { TableCardData, TableColumnDef, TableColumnKind } from "@/types/workspace";
+import { PetalTooltip } from "../ui/PetalTooltip";
 import { CardAction } from "./CardFields";
-import { EditPopover, EditTools } from "./EditTools";
+import { EditTools } from "./EditTools";
+import { ConfirmRemoval, TablePopover } from "./TablePopover";
 
-const statusColors = {
-  Active: "#29755D", Ready: "#B87528", Complete: "#29755D",
-  "In Review": "#8552A1", Planned: "#8F8289", Paused: "#B59CA5",
-};
+const kinds = ["text", "status", "mono"] as const;
+const kindLabels = { text: "typeText", status: "typeStatus", mono: "typeMono" } as const;
+
+function OptionDot({ column, value }: { column: TableColumnDef; value: string }) {
+  const shown = showsDots(column);
+  return (
+    <span
+      aria-hidden
+      data-option-dot={shown ? "" : undefined}
+      className={`h-2 rounded-full shrink-0 transition-[width,margin,opacity] duration-200 ${shown ? "w-2 mr-2" : "w-0 opacity-0"}`}
+      style={{ backgroundColor: dotColor(column, value) }}
+    />
+  );
+}
 
 export function OptionLabel({ column, value }: { column: TableColumnDef; value: string }) {
   const { t } = useI18n();
   const status = tableStatus(value, column);
-  const text = status ? t(`tableCard.statusOptions.${status}`) : value;
   return (
-    <>
-      <span
-        className="size-2 rounded-full shrink-0"
-        style={{ backgroundColor: status ? statusColors[status] : "var(--accent)" }}
-      />
-      <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</span>
-    </>
+    <span className="flex items-center min-w-0">
+      <OptionDot column={column} value={value} />
+      <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {status ? t(`tableCard.statusOptions.${status}`) : value}
+      </span>
+    </span>
   );
 }
-
-const kinds = ["text", "status", "mono"] as const;
-const kindLabels = { text: "typeText", status: "typeStatus", mono: "typeMono" } as const;
 
 interface TableOptionsProps {
   anchor: HTMLButtonElement;
   data: TableCardData;
   column: TableColumnDef;
   rowId?: string;
+  onEditOptions: () => void;
   onMove: (delta: -1 | 1) => void;
   onDelete: () => void;
   onChange: (data: TableCardData) => void;
@@ -43,186 +51,164 @@ interface TableOptionsProps {
 }
 
 export function TableOptions({
-  anchor, data, column, rowId, onMove, onDelete, onChange, onClose,
+  anchor, data, column, rowId, onEditOptions, onMove, onDelete, onChange, onClose,
 }: TableOptionsProps) {
-  const { t, locale } = useI18n();
-  const present = useIsPresent();
-  const panel = useRef<HTMLDivElement>(null);
-  const trigger = useRef(anchor);
-  const autoScroll = useRef<number | null>(null);
-  const [editing, setEditing] = useState(!rowId);
-  const selected = data.rows.find((row) => row.id === rowId)?.cells[column.id] ?? "";
+  const { t } = useI18n();
+  const reduced = useReducedMotion();
+  const editing = !rowId;
+  const [deleting, setDeleting] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const selected = data.rows.find(row => row.id === rowId)?.cells[column.id] ?? "";
   const options = columnOptions(column, data.rows);
   const position = data.columns.indexOf(column);
-  useDismissMenu(present, trigger, onClose, panel);
-
-  // Keep the picker outside the clipped table. A move keeps it anchored to
-  // the same column even when the table is narrower than the picker.
-  useLayoutEffect(() => {
-    const menu = panel.current;
-    if (!menu) return;
-    let rect = anchor.getBoundingClientRect();
-    const scroller = anchor.closest<HTMLElement>(".petal-scroll");
-    if (scroller && !rowId) {
-      // Keep the arrow reachable after moving a column off a narrow card.
-      const view = scroller.getBoundingClientRect();
-      const dx = Math.min(0, rect.left - view.left) + Math.max(0, rect.right - view.right);
-      if (Math.abs(dx) >= 1) {
-        scroller.scrollLeft += dx;
-        autoScroll.current = scroller.scrollLeft;
-        rect = anchor.getBoundingClientRect();
-      }
-    }
-    const above = rect.top > innerHeight - rect.bottom;
-    menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.left + rect.width / 2 - menu.offsetWidth / 2)) + "px";
-    menu.style.top = above ? "auto" : rect.bottom + 6 + "px";
-    menu.style.bottom = above ? innerHeight - rect.top + 6 + "px" : "auto";
-    menu.style.maxHeight = Math.max(rect.top, innerHeight - rect.bottom) - 14 + "px";
-    menu.style.transformOrigin = above ? "bottom center" : "top center";
-  }, [anchor, data, editing, locale, rowId]);
-
-  useLayoutEffect(() => {
-    const menu = panel.current;
-    if (!menu) return;
-    const target = menu.querySelector<HTMLButtonElement>('[aria-pressed="true"], [aria-selected="true"]')
-      ?? menu.querySelector<HTMLButtonElement>("button");
-    target?.focus({ preventScroll: true });
-    if (target) target.scrollIntoView({ block: "nearest" });
-  }, [editing]);
-
-  useLayoutEffect(() => {
-    if (!present) return;
-    const dismiss = (event: Event) => {
-      if (event.target instanceof HTMLElement && event.target.scrollLeft === autoScroll.current &&
-          event.target === anchor.closest(".petal-scroll")) {
-        autoScroll.current = null;
-        return;
-      }
-      if (event.target === window || (event.target instanceof Node && event.target.contains(anchor))) onClose();
-    };
-    window.addEventListener("scroll", dismiss, true);
-    window.addEventListener("resize", dismiss);
-    return () => {
-      window.removeEventListener("scroll", dismiss, true);
-      window.removeEventListener("resize", dismiss);
-    };
-  }, [anchor, onClose, present]);
+  const label = column.label || t("tableCard.columnNamePlaceholder");
 
   function updateColumn(patch: Partial<TableColumnDef>, rows = data.rows) {
     onChange({
       ...data,
-      columns: data.columns.map((col) => col === column ? { ...col, ...patch } : col),
+      columns: data.columns.map(col => col === column ? { ...col, ...patch } : col),
       rows,
     });
   }
 
   function setKind(kind: TableColumnKind) {
     if (kind === column.kind) return;
-    updateColumn(kind === "status" ? { kind, options } : { kind });
+    // Materialize the defaults before leaving a preset column, including
+    // values not yet selected. Switching back keeps the entire vocabulary.
+    if (kind === "status" || column.kind === "status") {
+      updateColumn({ ...withOptions(column, options), kind });
+    } else updateColumn({ kind });
   }
 
   function select(value: string) {
-    onChange({
-      ...data,
-      rows: data.rows.map(row => row.id === rowId
-        ? { ...row, cells: { ...row.cells, [column.id]: value } }
-        : row),
-    });
+    if (value !== selected) {
+      onChange({
+        ...data,
+        rows: data.rows.map(row => row.id === rowId
+          ? { ...row, cells: { ...row.cells, [column.id]: value } }
+          : row),
+      });
+    }
     anchor.focus({ preventScroll: true });
     onClose();
   }
 
-  function navigate(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      anchor.focus({ preventScroll: true });
-      onClose();
-      return;
-    }
-    if (event.target instanceof HTMLInputElement) return;
-    const { key } = event;
-    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(key)) return;
-    const root = (event.target as HTMLElement).closest('[role="listbox"]') ?? event.currentTarget;
-    const buttons = [...root.querySelectorAll<HTMLButtonElement>("button:enabled")]
-      .filter(button => !button.closest("[inert]"));
-    const index = buttons.indexOf(event.target as HTMLButtonElement);
-    event.preventDefault();
-    const next = key === "End" ? -1 : key === "Home" ? 0 : index + (key === "ArrowUp" ? -1 : 1);
-    buttons.at(next % buttons.length)?.focus();
-  }
-
   return (
-    <EditPopover
-      ref={panel}
-      className="fixed z-50 petal-popover petal-scroll rounded-[15px] p-2 text-[12px] text-(--ink-body) transition-[left] duration-200 ease-out"
-      style={{ width: editing ? 238 : 196 }}
-    >
-      <div aria-hidden={!present} onKeyDown={navigate} onBlur={event => {
-        if (event.relatedTarget && event.relatedTarget !== anchor && !event.currentTarget.contains(event.relatedTarget)) onClose();
-      }}>
-        {editing ? (
-          <>
-            <div className="flex items-center gap-0.5 mb-1.5">
-              <span className="flex-1 min-w-0 truncate px-1.5 font-medium text-(--ink-primary)">
-                {column.label || t("tableCard.columnNamePlaceholder")}
-              </span>
-              <CardAction icon={ArrowLeft} label={t("tableCard.moveLeft")} disabled={position === 0} onClick={() => onMove(-1)} />
-              <CardAction icon={ArrowRight} label={t("tableCard.moveRight")} disabled={position === data.columns.length - 1} onClick={() => onMove(1)} />
-              <CardAction icon={Trash2} label={t("tableCard.deleteColumn")} danger disabled={data.columns.length === 1} onClick={onDelete} />
+    <TablePopover anchor={anchor} position={position} placement={editing ? "column" : "cell"} onClose={onClose}>
+      {editing ? (
+        <div className="petal-fade-in">
+          <div className="flex items-center gap-0.5 mb-1">
+            <span className="flex-1 min-w-0 truncate px-1.5 font-medium text-(--ink-primary)">{label}</span>
+            <CardAction icon={ArrowLeft} label={t("tableCard.moveLeft")} disabled={deleting || position === 0} onClick={() => onMove(-1)} />
+            <CardAction icon={ArrowRight} label={t("tableCard.moveRight")} disabled={deleting || position === data.columns.length - 1} onClick={() => onMove(1)} />
+            <CardAction icon={Trash2} label={t("tableCard.deleteColumn")} aria-expanded={deleting} danger
+              disabled={data.columns.length === 1}
+              onClick={event => {
+                deleteTrigger.current = event.currentTarget;
+                setDeleting(!deleting);
+              }}
+            />
+          </div>
+          <EditTools open={deleting}>
+            <div className="rounded-[10px] bg-(--accent-soft) mb-1.5">
+              <ConfirmRemoval
+                message={t("tableCard.confirmColumn", { column: label })}
+                onCancel={() => {
+                  setDeleting(false);
+                  deleteTrigger.current?.focus({ preventScroll: true });
+                }}
+                onConfirm={onDelete}
+              />
             </div>
-            <div role="group" aria-label={t("tableCard.columnType")} className="grid grid-cols-3 rounded-full p-0.5 bg-(--card-tint-rose)">
-              {kinds.map(kind => (
-                <button
-                  type="button"
-                  key={kind}
-                  aria-pressed={column.kind === kind}
-                  onClick={() => setKind(kind)}
-                  className="h-7 rounded-full text-(--ink-secondary) hover:text-(--accent-hover) aria-pressed:bg-white aria-pressed:text-(--accent) aria-pressed:shadow-(--shadow-active-pill) transition-colors"
-                >
-                  {t(`tableCard.${kindLabels[kind]}`)}
-                </button>
-              ))}
+          </EditTools>
+          <div inert={deleting}>
+            <div role="group" aria-label={t("tableCard.columnType")} className="relative grid grid-cols-3 rounded-full p-0.5 bg-(--card-tint-rose)">
+              <motion.span
+                aria-hidden
+                initial={false}
+                animate={{ x: kinds.indexOf(column.kind) * 100 + "%" }}
+                transition={reduced ? { duration: 0 } : selectionSpring}
+                className="absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] bg-white rounded-full shadow-(--shadow-active-pill) pointer-events-none"
+              />
+              {kinds.map(kind => {
+                const button = (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={column.kind === kind}
+                    onClick={() => setKind(kind)}
+                    className="relative w-full h-7 rounded-full text-(--ink-secondary) hover:text-(--accent-hover) aria-pressed:text-(--accent) transition-colors"
+                  >
+                    {t(`tableCard.${kindLabels[kind]}`)}
+                  </button>
+                );
+                return kind === "mono" ? (
+                  <PetalTooltip key={kind} label={t("tableCard.codeHint")}>{button}</PetalTooltip>
+                ) : button;
+              })}
             </div>
             <EditTools open={column.kind === "status"}>
-              <OptionEditor
-                data={data}
-                column={column}
-                options={options}
-                onChange={updateColumn}
-              />
+              <OptionEditor data={data} column={column} options={options} onChange={updateColumn} />
             </EditTools>
-          </>
-        ) : (
-          <>
-            <div role="listbox" aria-label={column.label || t("tableCard.choose")} className="petal-scroll max-h-44">
-              {options.map(value => (
-                <button
-                  type="button"
-                  role="option"
-                  key={value}
-                  aria-selected={selected === value}
-                  onClick={() => select(value)}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 text-left rounded-[8px] transition-colors hover:bg-(--card-tint-rose) aria-selected:bg-(--accent-soft)"
-                >
-                  <OptionLabel column={column} value={value} />
-                  {selected === value && <Check className="ml-auto shrink-0 size-3.5 text-(--accent)" strokeWidth={1.5} />}
-                </button>
-              ))}
-            </div>
-            {options.length > 0 && <div className="petal-divider mx-1.5 my-1" />}
-            {selected && (
-              <button type="button" className="w-full px-2 h-7 text-left rounded-[8px] hover:bg-(--card-tint-rose)" onClick={() => select("")}>
-                {t("tableCard.clear")}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div role="listbox" aria-label={label}>
+            {options.map(value => (
+              <button
+                type="button"
+                role="option"
+                key={value}
+                aria-selected={selected === value}
+                onClick={() => select(value)}
+                className="w-full flex items-center gap-2 px-2 py-1.5 text-left rounded-[8px] transition-colors hover:bg-(--card-tint-rose) aria-selected:bg-(--accent-soft)"
+              >
+                <OptionLabel column={column} value={value} />
+                {selected === value && <Check className="ml-auto shrink-0 size-3.5 text-(--accent)" strokeWidth={1.5} />}
               </button>
-            )}
-            <button type="button" className="w-full px-2 h-7 text-left rounded-[8px] text-(--accent) hover:bg-(--card-tint-rose)" onClick={() => setEditing(true)}>
-              {t("tableCard.editOptions")}
+            ))}
+          </div>
+          {options.length > 0 && <div className="petal-divider mx-1.5 my-1" />}
+          {selected && (
+            <button type="button" className="w-full px-2 h-7 text-left rounded-[8px] hover:bg-(--card-tint-rose)" onClick={() => select("")}>
+              {t("tableCard.clear")}
             </button>
-          </>
-        )}
-      </div>
-    </EditPopover>
+          )}
+          <button type="button" className="w-full px-2 h-7 text-left rounded-[8px] text-(--accent) hover:bg-(--card-tint-rose)" onClick={onEditOptions}>
+            {t("tableCard.editOptions")}
+          </button>
+        </>
+      )}
+    </TablePopover>
+  );
+}
+
+function ChoiceRow({ children, confirming, added }: {
+  children: ReactNode;
+  confirming: boolean;
+  added: boolean;
+}) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  const row = useRef<HTMLDivElement>(null);
+  return (
+    <motion.div
+      ref={row}
+      data-option={present ? "" : undefined}
+      inert={!present}
+      className={`group/option overflow-clip rounded-[10px] transition-colors ${confirming ? "bg-(--accent-soft)" : "hover:bg-(--card-tint-rose) focus-within:bg-(--card-tint-rose)"}`}
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: "auto" }}
+      exit={{ opacity: 0, height: 0 }}
+      transition={reduced ? { duration: 0 } : { ...surfaceTransition, opacity: { duration: 0.15 } }}
+      onAnimationComplete={() => {
+        if (added && present && row.current?.closest(".petal-matrix-menu")?.contains(document.activeElement))
+          row.current.scrollIntoView({ block: "nearest" });
+      }}
+    >
+      {children}
+    </motion.div>
   );
 }
 
@@ -234,127 +220,172 @@ function OptionEditor({ data, column, options, onChange }: {
 }) {
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState("");
-  const [rename, setRename] = useState<string>();
+  const [rename, setRename] = useState<{ name: string; draft: string }>();
   const [removing, setRemoving] = useState<string>();
+  const list = useRef<HTMLDivElement>(null);
+  const restore = useRef<{ index: number; action: "rename" | "remove" }>(undefined);
+  // A label can change. Keep the row and its underline alive until the
+  // editor closes, including when a renamed value becomes available again.
+  const added = useRef<string>(undefined);
+  const [keys, setKeys] = useState(() => options.map((_, index) => String(index)));
+  const display = (value: string) => {
+    const preset = tableStatus(value, column);
+    return preset ? t(`tableCard.statusOptions.${preset}`) : value;
+  };
+  const duplicate = (value: string, except?: string) => !!value && options.some(name =>
+    name !== except && (name.trim() === value || display(name).trim() === value));
   const value = draft.trim();
-  const duplicate = !!value && options.some(name => name !== rename && name.trim() === value);
-  const valid = !!value && !duplicate && value !== rename;
+  const conflict = duplicate(value);
+  const renamed = rename?.draft.trim() ?? "";
+  const collision = duplicate(renamed, rename?.name);
   const usage = removing ? data.rows.filter(row => row.cells[column.id] === removing).length : 0;
 
-  function reset() {
-    setDraft("");
+  // Returning from inline actions must leave the keyboard inside the menu.
+  useLayoutEffect(() => {
+    const target = restore.current;
+    if (!target || !list.current) return;
+    restore.current = undefined;
+    const actions = list.current.querySelectorAll<HTMLButtonElement>(
+      `[data-option] [data-action="${target.action}"]`,
+    );
+    const button = actions[Math.min(actions.length - 1, target.index)];
+    (button ?? input.current)?.focus({ preventScroll: true });
+  });
+
+  function cancel() {
+    if (rename) restore.current = { index: options.indexOf(rename.name), action: "rename" };
+    else if (removing) restore.current = { index: options.indexOf(removing), action: "remove" };
+    else setDraft("");
     setRename(undefined);
     setRemoving(undefined);
+  }
+
+  function add() {
+    if (!value || conflict) return;
+    setRename(undefined);
+    setRemoving(undefined);
+    added.current = crypto.randomUUID();
+    setKeys([...keys, added.current]);
+    onChange(withOptions(column, [...options, value]));
+    setDraft("");
     input.current?.focus({ preventScroll: true });
   }
 
-  // Rename or delete in a single save, keeping row and column IDs intact.
   function replace(previous: string, next: string) {
+    restore.current = { index: options.indexOf(previous), action: "rename" };
     const choices = next
       ? options.map(name => name === previous ? next : name)
       : options.filter(name => name !== previous);
-    onChange({ options: choices }, data.rows.map(row => row.cells[column.id] === previous
-      ? { ...row, cells: { ...row.cells, [column.id]: next } }
-      : row));
-    reset();
+    if (!next) setKeys(keys.filter((_, i) => options[i] !== previous));
+    onChange(withOptions(column, choices, { from: previous, to: next }), data.rows.map(row =>
+      row.cells[column.id] === previous ? { ...row, cells: { ...row.cells, [column.id]: next } } : row));
+    setRemoving(undefined);
+    setRename(undefined);
   }
 
   function save() {
-    if (!valid) return;
-    if (rename !== undefined) replace(rename, value);
-    else {
-      onChange({ options: [...options, value] });
-      reset();
-      requestAnimationFrame(() => {
-        if (list.current) list.current.scrollTop = list.current.scrollHeight;
-      });
-    }
+    if (!rename || !renamed || collision) return;
+    if (renamed === display(rename.name)) cancel();
+    else replace(rename.name, renamed);
   }
 
   return (
-    <div
-      className="pt-2"
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Escape" && (draft || rename || removing)) {
-          event.stopPropagation();
-          event.preventDefault();
-          reset();
-        } else if (event.key === "Enter" && event.target === input.current) {
-          event.preventDefault();
-          save();
-        }
-      }}
-    >
-      <div className="petal-field flex h-8 items-center gap-0.5 pl-2 pr-1 rounded-[10px]">
+    <div className="pt-1" onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape" && (rename || removing || draft)) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      } else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+        event.preventDefault();
+        if (event.target === input.current) add();
+        else save();
+      }
+    }}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={showsDots(column)}
+        onClick={() => onChange({ showDots: !showsDots(column) })}
+        className="group/dots flex items-center justify-between w-full h-8 rounded-lg px-2 text-(--ink-secondary) hover:bg-(--card-tint-rose) transition-colors"
+      >
+        {t("tableCard.dots")}
+        <span className="rounded-full w-7 p-0.5 shrink-0 transition-colors bg-[#CFC6CA] group-aria-checked/dots:bg-(--accent)">
+          <span className="block size-3.5 rounded-full bg-white transition-transform group-aria-checked/dots:translate-x-2.5" />
+        </span>
+      </button>
+      <div className="petal-field flex h-8 items-center gap-0.5 pl-2 pr-1 mt-1 rounded-[10px]">
         <input
           ref={input}
           value={draft}
-          aria-invalid={duplicate}
-          aria-label={t(rename ? "tableCard.renameOption" : "tableCard.addOption")}
-          placeholder={t(rename ? "tableCard.renameOption" : "tableCard.addOption")}
+          aria-invalid={conflict}
+          aria-label={t("tableCard.addOption")}
+          placeholder={t("tableCard.addOption")}
           className="min-w-0 flex-1 text-[12px] outline-none placeholder:text-(--ink-muted)"
-          onChange={event => {
-            setRemoving(undefined);
-            setDraft(event.target.value);
-          }}
+          onChange={event => setDraft(event.target.value)}
         />
-        {rename && <CardAction icon={X} label={t("tableCard.cancel")} onClick={reset} />}
-        <CardAction
-          icon={rename ? Check : Plus}
-          label={t(rename ? "tableCard.saveOption" : "tableCard.addOption")}
-          disabled={!valid}
-          onClick={save}
-        />
+        <CardAction icon={Plus} label={t("tableCard.addOption")} disabled={!value || conflict} onClick={add} />
       </div>
-      {duplicate && <div role="alert" className="pt-1 px-1 text-[11px] text-(--danger)">{t("tableCard.duplicateOption")}</div>}
-      {options.length > 0 && (
-        <div ref={list} className="mt-1 max-h-36 petal-scroll">
-          {options.map(name => removing === name ? (
-            <div key={name} className="petal-reveal p-2 rounded-[10px] bg-(--accent-soft) text-[11px]">
-              <div className="flex items-center gap-2 mb-1"><OptionLabel column={column} value={name} /></div>
-              <div>{t("tableCard.clearCells", { count: usage })}</div>
-              <div className="mt-1 flex justify-end gap-1">
-                <button type="button" autoFocus className="h-6 px-2 rounded-full hover:bg-white" onClick={reset}>
-                  {t("tableCard.cancel")}
-                </button>
-                <button type="button" className="h-6 px-2 rounded-full bg-(--danger) text-white" onClick={() => replace(name, "")}>
-                  {t("tableCard.remove")}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div key={name} data-option className="group/option flex items-center gap-1 min-h-7 pl-2 rounded-[8px] hover:bg-(--card-tint-rose) focus-within:bg-(--card-tint-rose)">
-              <span className="flex-1 flex items-center min-w-0 gap-2">
-                <OptionLabel column={column} value={name} />
-              </span>
-              <div className="flex transition-opacity [@media(hover:hover)]:opacity-0 group-hover/option:opacity-100 focus-within:opacity-100">
-                <CardAction
-                  icon={Pencil}
-                  label={t("tableCard.renameOption")}
-                  onClick={() => {
-                    setRemoving(undefined);
-                    setRename(name);
-                    setDraft(name);
-                    requestAnimationFrame(() => input.current?.select());
-                  }}
-                />
-                <CardAction
-                  icon={Trash2}
-                  label={t("tableCard.removeOption")}
-                  danger
-                  onClick={() => {
-                    if (data.rows.some(row => row.cells[column.id] === name)) setRemoving(name);
-                    else replace(name, "");
-                  }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      <EditTools open={conflict}>
+        <div role="alert" className="pt-1 px-1 text-[11px] text-(--danger)">{t("tableCard.duplicateOption")}</div>
+      </EditTools>
+      <div ref={list} className="mt-1">
+        <AnimatePresence initial={false}>
+          {options.map((name, index) => {
+            const editing = rename?.name === name;
+            const confirming = removing === name;
+            return (
+              <ChoiceRow key={keys[index] ?? name} added={!!added.current && added.current === keys[index]} confirming={confirming}>
+                <div className="flex gap-1 items-center min-h-7 pl-2">
+                  <span className="flex-1 flex items-center min-w-0">
+                    <OptionDot column={column} value={name} />
+                    <span className="petal-name-line flex-1 min-w-0" data-editing={editing}>
+                      <span className={`block truncate ${editing ? "invisible" : ""}`} aria-hidden={editing}>{display(name)}</span>
+                      {editing && (
+                        <input
+                          autoFocus
+                          aria-label={t("tableCard.renameOption")}
+                          aria-invalid={collision}
+                          className="absolute inset-0 w-full bg-transparent outline-none"
+                          value={rename.draft}
+                          onFocus={e => e.currentTarget.select()}
+                          onChange={e => setRename({ name, draft: e.target.value })}
+                        />
+                      )}
+                    </span>
+                  </span>
+                  {editing ? (
+                    <div className="flex petal-fade-in">
+                      <CardAction icon={X} label={t("tableCard.cancel")} onClick={cancel} />
+                      <CardAction icon={Check} label={t("tableCard.saveOption")} disabled={!renamed || collision} onClick={save} />
+                    </div>
+                  ) : (
+                    <div inert={confirming} className={`flex transition-opacity ${confirming ? "opacity-0" : "[@media(hover:hover)]:opacity-0 group-hover/option:opacity-100 focus-within:opacity-100"}`}>
+                      <CardAction icon={Pencil} data-action="rename" label={t("tableCard.renameOption")} onClick={() => {
+                        setRemoving(undefined);
+                        setRename({ name, draft: display(name) });
+                      }} />
+                      <CardAction icon={Trash2} data-action="remove" label={t("tableCard.removeOption")} danger onClick={() => {
+                        setRename(undefined);
+                        if (data.rows.some(row => row.cells[column.id] === name)) setRemoving(name);
+                        else replace(name, "");
+                      }} />
+                    </div>
+                  )}
+                </div>
+                <EditTools open={editing && collision}>
+                  <div role="alert" className="px-2 pb-1 text-[11px] text-(--danger)">{t("tableCard.duplicateOption")}</div>
+                </EditTools>
+                <EditTools open={confirming}>
+                  <ConfirmRemoval choice message={t("tableCard.clearCells", { count: usage })}
+                    onCancel={cancel} onConfirm={() => replace(name, "")} />
+                </EditTools>
+              </ChoiceRow>
+            );
+          })}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

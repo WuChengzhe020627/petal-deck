@@ -1,0 +1,33 @@
+# PetalDeck motion
+
+Motion should make it clear what changed and where to continue working. An unchanged title, line of text, selection or caret is an anchor. Keep it in place and at full opacity.
+
+## Choose an existing pattern
+
+| Interaction | What moves | Reference |
+| --- | --- | --- |
+| Switch Edit and Done | Leave the reading layout in place. Fade overlay controls in and out over 160 ms. Reserve their width in both modes. | `EditTools`, `useEditSurface`, `TileList` |
+| Rename a label | Keep the name and editor on the same baseline. Reveal a 1 px underline from the left in 200 ms. Retract it toward the left on save, cancel and Escape. | `.petal-name-line` in `src/index.css`, `InlineRename` |
+| Show a field or ask for confirmation | Keep the selected name mounted. Expand only the space beneath it over 190–230 ms and fade in the new controls. Reverse on cancel. | `EditTools`, `ContentHeight`, `ConfirmRemoval` |
+| Add an item | Let the item rise 9 px from below over 280 ms, with a shorter fade. Focus the first field and reveal it in its own scroller. | `AnimatedEntry` in `EntryList.tsx` |
+| Reorder items | The held row tracks the pointer directly. Neighbors yield over 190 ms. On release or keyboard movement, settle from the painted positions over 220 ms. | `EntryGrip`, `nudgeEntry` |
+| Change a choice or filter a list | Fade a changed value for 170 ms. Keep unchanged rows. Move a surviving result by at most one visible row over 210 ms. Limit arrivals from outside the list to 5 px. | `.petal-fade-in`, `FilterOption`, `revealOption` |
+| Change a matrix | Column types keep the same widths. After a structural edit, measure visible cells before and after the change. Translate surviving cells for 245 ms. Removed text fades for 130 ms. | `TablePopover`, `useMatrixMotion` |
+| Move the selected segment | Slide one white pill or highlight between targets with `selectionSpring`. If the entire group moves, carry the selection with it. | `src/lib/motion.ts`, `LumenPanel`, `TableOptions` |
+| Open a menu | Attach to the trigger with a small offset and scale. Keep column actions inside the card where space permits. Release focus and pointer targets as the 110 ms exit starts. | `popoverMotion`, `EditPopover` |
+| Switch a page or Space | Fade the previous page over 105 ms. Introduce the destination from 11 px below over 320 ms, slowing into place. | `MainCanvas` |
+| Change a panel or the canvas | Synchronize rails and grid over 260 ms. Track a resize directly, settling to the grid over 130 ms. Fade a removed card for 180 ms before contracting the grid over 290 ms. | `railTransition`, `BentoGrid` |
+
+Use the constants in [motion.ts](../src/lib/motion.ts) for the shared springs and surface easing. Keep timing in one place for each pattern. Add a pattern here when a new interaction has different constraints.
+
+## Implementation rules
+
+1. **Preserve identity.** Key items by their persistent IDs. Keep an option's temporary row identity through a rename. A changed model must leave an unchanged Lumen setup hint mounted.
+2. **Protect the text.** Match reading and editing fonts, width, line height, wrapping, padding and scrollbar gutter. Avoid scaling text to mimic resizing. For multiline input, let the caret follow the browser immediately. Move only displaced content below the caret. Respect IME composition.
+3. **Move the right boundary.** Measure natural content at the final width. Animate the container height when surrounding content must move. For reordering, translate from the last painted position. Keep the moving preview separate from the persisted order.
+4. **Allow interruption.** Check fast reversals, Escape, pointer cancellation, window blur and focus changes. Make departing UI inert immediately and exclude it from search and the active accessibility tree. Return focus to the trigger after inline actions.
+5. **Respect scrolling.** Reveal controls in their own viewport. Check a low confirmation before any automation tool scrolls to click it. Release measurements, pointer capture, observers, animation frames and listeners on cleanup.
+6. **Respect reduced motion.** Cover CSS, Motion and Web Animations. Preserve the final size, focus, selection and write behavior when durations are zero. An animation completing must never authorize a mutation.
+7. **Keep rendering cheap.** Group geometry reads, then write transforms. Limit measurement to the affected visible elements. Schedule layout-affecting observer work outside resize delivery. Investigate browser errors at their source.
+
+Use the [verification checklist](QA.md) for both the happy path and interrupted interactions.

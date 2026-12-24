@@ -3,11 +3,12 @@ import { AnimatePresence } from "framer-motion";
 import { Check, Pencil, Trash2, X } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
+import type { TileData } from "@/types/workspace";
+import { orderedTiles, setTileOrder } from "@/lib/tiles";
+import { EntryGrip } from "./EntryGrip";
 import { CardAction, type CardProps } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
 import { AddEntry, AnimatedEntry } from "./EntryList";
-
-type Tiles<T> = T & { additional?: (T & { id: string })[] };
 
 function RemoveTile({ label, onRemove }: { label: string; onRemove: () => void }) {
   const { t } = useI18n();
@@ -38,11 +39,11 @@ function RemoveTile({ label, onRemove }: { label: string; onRemove: () => void }
   );
 }
 
-// The first entry uses the original fields. Keep every other entry keyed by
-// its own ID and preserve extension fields on both the card and its entries.
+type Entry<T> = { id: string | null; value: T };
+
 export function TileList<T extends object>({
   data, editMode, onChange, blank, addLabel, removeLabel, fallback, children,
-}: CardProps<Tiles<T>> & {
+}: CardProps<TileData<T>> & {
   blank: T;
   addLabel: string;
   removeLabel: string;
@@ -51,83 +52,123 @@ export function TileList<T extends object>({
 }) {
   const { t } = useI18n();
   const surface = useEditSurface(editMode);
-  const added = useRef(false);
-  const [expanded, setExpanded] = useState<string>();
+  const focusNew = useRef(false);
+  const [draft, setDraft] = useState<Entry<T>>();
+  const [expanded, setExpanded] = useState<string | null>();
   const fields = Object.keys(blank) as (keyof T)[];
-  const additional = data.additional ?? [];
-  const multiple = additional.length > 0;
-  const rows = [data, ...additional];
-  const empty = (row: T) => !fields.some(field => row[field]);
+  const empty = (row: T) => !fields.some(field => String(row[field] ?? "").trim());
+  const all = orderedTiles<T>(data);
+  const supplied = all.filter(row => !empty(row.value));
+  // A click on Add is just a request for a field. Do not write a placeholder
+  // to the save queue, search index or a pending Lumen proposal's baseline.
+  const rows = all.filter(row => !empty(row.value) ||
+    (editMode && (row.id === expanded || (!supplied.length && row.id === null))));
+  if (editMode && draft && !rows.some(row => row.id === draft.id)) rows.push(draft);
+  const multiple = rows.length > 1;
 
   useLayoutEffect(() => {
-    if (!editMode) setExpanded(undefined);
-    if (!added.current || !surface.current) return;
-    added.current = false;
+    if (!editMode) {
+      setExpanded(undefined);
+      setDraft(undefined);
+      return;
+    }
+    if (!focusNew.current || !surface.current) return;
+    focusNew.current = false;
     const row = surface.current.querySelector<HTMLElement>("li:not([inert]):last-child");
     const first = row?.querySelector<HTMLElement>("input, textarea");
     first?.focus({ preventScroll: true });
     const target = row && row.offsetHeight <= surface.current.clientHeight ? row : first;
     target?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [editMode, additional.length, surface]);
+  }, [editMode, draft, surface]);
 
   function add() {
-    added.current = true;
-    onChange({ ...data, additional: [...additional, { ...blank, id: crypto.randomUUID() }] });
+    const unused = all.find(row => empty(row.value));
+    // Reuse an empty record from an older workspace without dropping its ID
+    // or extension fields. Whitespace alone never promotes a new draft.
+    const next = draft ?? unused ?? { id: crypto.randomUUID(), value: blank };
+    if (!supplied.length || draft || rows.some(row => row.id === next.id)) {
+      surface.current?.querySelector<HTMLElement>("li:not([inert]):last-child :is(input, textarea)")?.focus();
+      return;
+    }
+    focusNew.current = true;
+    setExpanded(undefined);
+    setDraft(next);
   }
 
-  function remove(index: number) {
-    if (index === 0) {
-      const [{ id: _id, ...first }, ...remaining] = additional;
-      onChange({ ...data, ...first, additional: remaining });
+  function change(row: Entry<T>, field: keyof T, value: string) {
+    const { id } = row;
+    const next = { ...row.value, [field]: value };
+    if (row === draft && empty(next)) {
+      setDraft({ id, value: next });
+      return;
+    }
+    if (empty(row.value) || !value) setExpanded(id);
+    if (row === draft) setDraft(undefined);
+    const extra = data.additional ?? [];
+    const updated = id === null
+      ? { ...data, [field]: value }
+      : { ...data, additional: extra.some(item => item.id === id)
+          ? extra.map(item => item.id === id ? { ...item, [field]: value } : item)
+          : [...extra, { ...next, id }] };
+    if (row === draft && all.some(item => item.id === id) && all.at(-1)?.id !== id) {
+      // An old blank may have lived in the middle. Keep the user's new
+      // field where it opened when committing the first character.
+      onChange(setTileOrder<T>(updated, [...all.filter(item => item.id !== id).map(item => item.id), id]));
+    } else onChange(updated);
+  }
+
+  function remove(row: Entry<T>) {
+    if (row === draft) setDraft(undefined);
+    else if (row.id === null) {
+      // Keep all surviving nested records keyed by their own stable IDs.
+      onChange({ ...data, ...blank, primaryIndex: data.additional?.length ?? 0 });
     } else {
-      onChange({ ...data, additional: additional.filter((_, i) => i !== index - 1) });
+      onChange(setTileOrder<T>(data, all.filter(item => item.id !== row.id).map(item => item.id)));
     }
     setExpanded(undefined);
+  }
+
+  function move(from: number, to: number) {
+    const ids = supplied.map(row => row.id);
+    ids.splice(to, 0, ...ids.splice(from, 1));
+    let next = 0;
+    onChange(setTileOrder<T>(data, all.map(row => empty(row.value) ? row.id : ids[next++])));
   }
 
   return (
     <div className="h-full flex flex-col">
       <div ref={surface} className="flex-1 petal-scroll pr-0.5 select-text [overflow-wrap:anywhere]">
-        {!editMode && rows.every(empty) ? fallback : (
-          <ul className="min-h-full flex flex-col justify-center divide-y divide-(--card-border)">
+        {!rows.length ? fallback : (
+          <ul className="petal-sort-list min-h-full flex flex-col justify-center divide-y divide-(--card-border)">
             <AnimatePresence initial={false}>
-              {rows.map((row, index) => {
-                const isEmpty = empty(row);
-                if (!editMode && isEmpty) return null;
-                const key = index ? "extra-" + additional[index - 1].id : "first";
-                const partial = !isEmpty && fields.some(field => !row[field]);
-                const full = editMode && (isEmpty || (partial && expanded === key));
-                function patch(field: keyof T, value: string) {
-                  if (isEmpty || !value) setExpanded(key);
-                  if (!index) onChange({ ...data, [field]: value });
-                  else onChange({
-                    ...data,
-                    additional: additional.map((old, i) =>
-                      i === index - 1 ? { ...old, [field]: value } : old),
-                  });
-                }
+              {rows.map(row => {
+                const isEmpty = empty(row.value);
+                const partial = !isEmpty && fields.some(field => !row.value[field]);
+                const full = editMode && (isEmpty || (partial && expanded === row.id));
                 return (
                   <AnimatedEntry
-                    key={key}
+                    key={row.id === null ? "primary" : "extra-" + row.id}
                     count={rows.length}
-                    className="flex items-start gap-1.5 shrink-0 py-3 first:pt-1 last:pb-1"
+                    className="relative shrink-0 py-3"
                   >
-                    <div className="flex-1 min-w-0">{children(row, full, patch)}</div>
-                    {(partial || multiple || isEmpty) && (
-                      <div className="w-6 shrink-0 flex flex-col">
-                        {editMode && multiple && (
-                          <RemoveTile label={removeLabel} onRemove={() => remove(index)} />
-                        )}
-                        {editMode && partial && (
+                    <div className={multiple ? "pr-[72px] @max-[265px]/card:pr-12" : "pr-6"}>
+                      {children(row.value, full, (field, value) => change(row, field, value))}
+                    </div>
+                    <EditTools open={editMode} overlay="top-2.5 items-start">
+                      {supplied.length > 1 && !isEmpty && <EntryGrip onMove={move} />}
+                      <div className="flex @max-[265px]/card:flex-col">
+                        {multiple && !partial && <span aria-hidden className="size-6 shrink-0" />}
+                        {partial && (
                           <CardAction
                             icon={Pencil}
                             label={t(full ? "listCard.hideEmpty" : "listCard.showEmpty")}
                             aria-expanded={full}
-                            onClick={() => setExpanded(full ? undefined : key)}
+                            onClick={() => setExpanded(full ? undefined : row.id)}
                           />
                         )}
+                        {multiple && <RemoveTile label={removeLabel} onRemove={() => remove(row)} />}
                       </div>
-                    )}
+                    </EditTools>
                   </AnimatedEntry>
                 );
               })}
@@ -135,7 +176,6 @@ export function TileList<T extends object>({
           </ul>
         )}
       </div>
-      {/* Keep the centered values stationary as the footer appears. */}
       <div className="shrink-0 h-8">
         <AddEntry editMode={editMode} onAdd={add} label={addLabel} />
       </div>

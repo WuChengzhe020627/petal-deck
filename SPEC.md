@@ -77,6 +77,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer Songti SC or Source Han Serif SC for Chinese titles. Use PingFang SC, MiSans or Source Han Sans SC for body text with Noto and Microsoft YaHei UI fallbacks. Use the same sans serif face at 11.5 px and regular weight for secondary model IDs in Settings and Lumen. Reserve monospace for paths, shortcuts and technical counters.
 - Bundle Latin variable WOFF2 files and their OFL notices in `public/fonts/`. The files come from the Latin standard normal builds of `@fontsource-variable/source-serif-4` and `@fontsource-variable/inter` 5.3.2. Keep text available offline.
 - Share selection and panel springs from `src/lib/motion.ts`. Slide the page dot with its background. Scale radio dots inside stationary rings. Use the same restrained selection motion for scope, search and future conversation switches. Respect reduced motion in CSS and Motion. Ignore shortcut keys while an input method is composing.
+- Follow the [motion patterns](docs/MOTION.md) and [interaction checks](docs/QA.md). Keep unchanged labels mounted when filtering or switching models. Text selection uses pale porcelain pink. Rich notes keep a visible caret without drawing a rectangle around the active paragraph.
 - Draw a fine rose underline from left to right when editing names. Retract it toward the left on save or cancel. Space, Page and model rename controls offer a rose checkmark, Enter to confirm and Escape to cancel.
 - Play the three-petal splash once per cold launch. Balance a few falling petals above the logo with a wider staff below it. Mount the measured grid and editors underneath it, then fade the overlay with a single 1.2 s CSS timeline. Animate only transform and opacity. Remove the overlay on its own animation end and skip the sequence for reduced motion.
 - The Getting Started gallery contains First Bloom and First Phrase. Only seed empty workspaces. Resolve the bundled illustration previews without overwriting existing cards or files. Keep the staff decorative and free of song excerpts.
@@ -137,7 +138,7 @@ Data rules:
 
 ### 4.2 The 9 Built-in Card Types
 1. **`note` (Rich Text)**: TipTap editor with Markdown shortcuts, headings, bullet/todo lists, blockquotes, subtle rose callout box, inline code.
-2. **`table` (Dynamic Matrix)**: Animate column reordering with stable cell identities. Support text, monospace and single-choice columns, inline editing and spreadsheet paste. Store per-column choices in optional `options` on `kind: "status"`. Missing options retain localized presets. Preserve custom labels verbatim and confirm before clearing a choice in use.
+2. **`table` (Dynamic Matrix)** supports Text, Code (monospaced) and Option (single choice). Keep widths stable across type changes. Open column actions inside the card where possible. Rename choices in place. Confirm row and column deletion and clearing choices in use. Animate reordering, removal and selection while keeping surviving cell identities. For `kind: "status"`, missing `options` retain localized presets. Optional `presetLabels`, `showDots` and `dotTones` preserve localized labels, column display preferences and colors independently. Custom names remain verbatim.
 3. **`flowchart` (Interactive Diagram)**: React Flow canvas inside card. Double-click to add node, drag handles to connect (bidirectional/directional arrows), editable edge labels, dashed/solid line toggle, node color picker, fit-to-view button.
 4. **`timeline` (Chronology)**: Vertical clean timeline with date/stage label, title, collapsible detail body and inline event editing. Append or insert between events and focus the new date.
 5. **`media` (Media & File Vault)**: Drag-and-drop images, PDFs, Excel, Word, Markdown directly onto the card. Images render in a clean rounded grid with click-to-open Lightbox viewer; documents render as sleek file rows with native QuickLook/Preview or open-with-system-app + automatic text extraction into FTS5/RAG.
@@ -146,7 +147,9 @@ Data rules:
 8. **`metric` (KPI / Latency Tile)**: One or more tabular-numeral readouts with short labels, captions and optional citations.
 9. **`bookmark` (Web Link Card)**: One or more links with a title, address, note and icon. Open each link separately in the default browser.
 
-For metrics and bookmarks keep the original first item's fields at the root and store further items with stable IDs in an optional `additional` array. Index each item and show its fields in Staging Preview. In Edit, only partially filled items need a toggle to show or hide empty fields.
+For metrics and bookmarks keep the original item's fields at the root and store further items with stable IDs in an optional `additional` array. Optional `primaryIndex` gives the root item's position, defaulting to zero. Keep display, local search, retrieval and Staging Preview in the same order. In Edit, only partially filled items need a toggle to show or hide empty fields. Keep untouched added items out of storage.
+
+For bookmarks, metrics and timeline events, drag a handle or use its arrow keys to reorder. Scroll the list at its edges. Preview changes until drop, preserve stored IDs and extension fields, and cancel on Escape, pointer cancellation or blur.
 
 ---
 

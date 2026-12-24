@@ -1,4 +1,7 @@
 // Selection can settle softly. Panel edges must stay in step with the grid.
+export const surfaceTransition = { duration: 0.23, ease: [0.22, 0.72, 0.28, 1] } as const;
+export const surfaceEasing = "cubic-bezier(0.22, 0.72, 0.28, 1)";
+
 export const selectionSpring = {
   type: "spring",
   stiffness: 500,

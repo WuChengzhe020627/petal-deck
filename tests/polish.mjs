@@ -151,17 +151,19 @@ export async function testSettingsMotion(page) {
     const transitions = await input.evaluate(async field => {
       const id = field.getAttribute("aria-controls");
       const old = document.getElementById(id);
+      const previous = [...old.querySelectorAll('[role="option"]')];
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "openai");
       field.dispatchEvent(new Event("input", { bubbles: true }));
       await Promise.resolve();
       const current = document.getElementById(id);
       return {
         active: document.activeElement === field,
-        stale: old.isConnected && !old.inert,
+        stable: old === current,
+        stale: previous.some(row => !/openai/i.test(row.textContent) && row.isConnected && !row.inert),
         opacity: Number(getComputedStyle(current).opacity),
       };
     });
-    assert.ok(transitions.active && !transitions.stale && transitions.opacity < 1);
+    assert.ok(transitions.active && transitions.stable && !transitions.stale && transitions.opacity === 1);
     await input.fill("nothing-matches-here");
     await input.fill(mode === "chat" ? "anthropic" : "cohere");
     await input.fill("openai");

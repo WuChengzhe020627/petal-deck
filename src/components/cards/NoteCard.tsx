@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, useReducedMotion } from "framer-motion";
+import { surfaceEasing } from "@/lib/motion";
 import { createDocument, type Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
@@ -156,6 +157,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const { t } = useI18n();
   const labels = useRef(t);
   const [focused, setFocused] = useState(false);
+  const reduced = useReducedMotion();
   const [slashState, setSlashState] = useState<{
     query: string;
     from: number;
@@ -292,6 +294,42 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   }, [editor, editMode]);
 
   const showSlash = editMode && focused && slashState !== null && filteredSlash.length > 0;
+  // Never animate the editable line or the caret. Ease the nearby blocks
+  // below it when a return or soft wrap displaces existing text.
+  useLayoutEffect(() => {
+    if (!editor || !editMode || !focused || reduced) return;
+    const root = editor.view.dom;
+    const viewport = root.closest(".petal-scroll");
+    if (!viewport) return;
+    let last: DOMRectReadOnly | undefined;
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      const previous = last;
+      last = contentRect;
+      if (!previous || previous.width !== contentRect.width || editor.isDestroyed ||
+          editor.view.composing || document.activeElement !== root) return;
+      const delta = previous.height - contentRect.height;
+      if (Math.abs(delta) < 1) return;
+      const selection = window.getSelection();
+      if (!selection?.isCollapsed) return;
+      let node = selection.anchorNode;
+      while (node && node.parentNode !== root) node = node.parentNode;
+      if (!(node instanceof HTMLElement)) return;
+      const end = viewport.getBoundingClientRect().bottom;
+      // Limit travel to the gap between lines so the caret and active
+      // paragraph cannot be obscured during a long paste.
+      const offset = Math.sign(delta) * Math.min(8, Math.abs(delta));
+      const displaced: Element[] = [];
+      for (let next = node.nextElementSibling; next && next.getBoundingClientRect().top < end; next = next.nextElementSibling) {
+        displaced.push(next);
+      }
+      for (const next of displaced) {
+        next.animate([{ translate: "0 " + offset + "px" }, { translate: "0 0" }],
+          { id: "note-wrap", duration: 160, easing: surfaceEasing });
+      }
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [editor, editMode, focused, reduced]);
   useLayoutEffect(() => {
     if (!editor || !editMode) return;
     // Chromium can deliver an input before ProseMirror observes the DOM

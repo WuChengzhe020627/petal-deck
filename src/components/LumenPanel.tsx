@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowUp,
@@ -23,6 +23,7 @@ import { useLumen, type LumenContext } from "@/hooks/useLumen";
 import { acceptedAttachments } from "@/lib/knowledge";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import { RecentChats, Transcript, WorkspaceFiles } from "./LumenConversation";
+import { ContentHeight } from "./ui/ContentHeight";
 import { LumenMark } from "./LumenMark";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
@@ -81,34 +82,28 @@ function useDraftHeight() {
   };
 }
 
-// Pin the actions to the bottom edge while text, notices or attachment
-// chips change height. Only the natural child size is observed.
-function ComposerTray({ children }: { children: ReactNode }) {
-  const inner = useRef<HTMLDivElement>(null);
+// A name change should only affect this pill. Animate its natural width
+// without scaling the glyphs or replaying the empty conversation.
+function ModelLabel({ name }: { name: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const width = useRef<number>(undefined);
+  const reduced = useReducedMotion();
   useLayoutEffect(() => {
-    const content = inner.current!;
-    const tray = content.parentElement!;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      // The transcript above this tray also observes its own height. Don't
-      // resize that ancestor during WebKit's current observation cycle.
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        tray.style.height = content.offsetHeight + "px";
-      });
-    });
-    observer.observe(content);
+    const label = ref.current!;
+    const before = width.current;
+    const after = label.offsetWidth;
+    width.current = after;
+    if (reduced || before === undefined || before === after) return;
+    const resize = label.animate({ width: [before + "px", after + "px"] }, { duration: 210, easing: "ease-out" });
     return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
+      if (resize.playState === "running") width.current = label.getBoundingClientRect().width;
+      resize.cancel();
     };
-  }, []);
+  }, [name, reduced]);
   return (
-    <div className="h-0 shrink-0 overflow-clip transition-[height] duration-200 ease-out motion-reduce:transition-none">
-      <div ref={inner} className="flow-root">
-        {children}
-      </div>
-    </div>
+    <span ref={ref} className="truncate">
+      <span className="petal-fade-in" key={name}>{name}</span>
+    </span>
   );
 }
 
@@ -160,6 +155,9 @@ export function LumenPanel(props: LumenPanelProps) {
 
   const activeModel = chatModels.find((m) => m.id === activeChatModelId) ?? chatModels[0];
 
+  const hint = config.openrouterApiKey.trim() && activeModel
+    ? t("lumen.shellReady", { model: activeModel.displayName })
+    : t("lumen.shellStatus");
   const { setOpen } = models;
   useEffect(() => {
     if (collapsed) setOpen(false);
@@ -239,13 +237,8 @@ export function LumenPanel(props: LumenPanelProps) {
                     ref={details}
                     className="flex flex-col items-center transition-opacity duration-150 motion-reduce:transition-none inert:opacity-0"
                   >
-                    <p
-                      key={activeModel?.id}
-                      className="petal-reveal mt-1.5 text-[13px] text-(--ink-secondary) leading-relaxed max-w-[244px] line-clamp-2 text-balance [overflow-wrap:anywhere]"
-                    >
-                      {config.openrouterApiKey.trim() && activeModel
-                        ? t("lumen.shellReady", { model: activeModel.displayName })
-                        : t("lumen.shellStatus")}
+                    <p className="mt-1.5 text-[13px] text-(--ink-secondary) leading-relaxed max-w-[244px] min-h-[2lh] line-clamp-2 text-balance [overflow-wrap:anywhere]">
+                      <span className="petal-fade-in" key={hint}>{hint}</span>
                     </p>
                     <button
                       type="button"
@@ -266,7 +259,7 @@ export function LumenPanel(props: LumenPanelProps) {
         </div>
 
         <div className="min-h-0 flex flex-col p-3">
-          <ComposerTray>
+          <ContentHeight startClosed>
             {chat.error && (
               <div role="alert" className="flex items-center gap-1.5 text-[12px] text-(--danger) pb-2.5">
                 <span className="flex-1">{chat.error}</span>
@@ -283,7 +276,7 @@ export function LumenPanel(props: LumenPanelProps) {
                 {t(`lumen.${chat.index}`)}
               </div>
             )}
-          </ComposerTray>
+          </ContentHeight>
           {/* Animate only the local horizontal selection. The whole strip
                 travels with the composer as attachments and lines change. */}
           <div className="relative flex shrink-0 items-center justify-center mb-2.5">
@@ -355,7 +348,7 @@ export function LumenPanel(props: LumenPanelProps) {
             }}
             className="petal-field rounded-[15px] p-2.5 min-h-0 flex flex-col"
           >
-            <ComposerTray>
+            <ContentHeight startClosed>
               <DraftActions chat={chat} resume={resume} />
               {chat.web && (
                 <p role="status" className="mb-1.5 text-[11.5px] text-(--accent-hover)">
@@ -379,7 +372,7 @@ export function LumenPanel(props: LumenPanelProps) {
                   ))}
                 </div>
               )}
-            </ComposerTray>
+            </ContentHeight>
             <div
               className="relative min-h-[42px] overflow-clip transition-[height] duration-200 ease-out motion-reduce:transition-none text-[13px] leading-[21px]"
               style={{ height }}
@@ -429,9 +422,7 @@ export function LumenPanel(props: LumenPanelProps) {
                     disabled={busy}
                     className="h-6 px-2.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) transition-colors max-w-full"
                   >
-                    <span key={activeModel?.id} className="petal-reveal truncate">
-                      {activeModel?.displayName ?? t("lumen.noModels")}
-                    </span>
+                    <ModelLabel name={activeModel?.displayName ?? t("lumen.noModels")} />
                     <ChevronDown className="w-3 h-3 text-(--ink-muted) shrink-0" strokeWidth={1.7} />
                   </button>
                 </PetalTooltip>

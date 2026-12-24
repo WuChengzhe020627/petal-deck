@@ -21,6 +21,9 @@ import { testMultiEntries } from "./multiEntries.mjs";
 import { testMatrixOptions } from "./matrixOptions.mjs";
 import { testResizeScroll } from "./resizeScroll.mjs";
 import { testFlowMotion } from "./flowMotion.mjs";
+import { testEntryOrdering } from "./entryOrdering.mjs";
+import { testPanelContinuity } from "./panelContinuity.mjs";
+import { testMatrixContinuity } from "./matrixContinuity.mjs";
 import { testLanguage, testRewrite } from "./m31.mjs";
 import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
@@ -261,16 +264,22 @@ for (const engine of [chromium, webkit]) {
       testDesktopLumen(await open(t, workspace(), true)));
     test("background update waits for a clean, explicit restart", async (t) =>
       testUpdater(await open(t, workspace())));
-    test("Edit, focus and Done keep reading geometry across all nine card types", async (t) =>
+    test("[motion] Edit, focus and Done keep reading geometry across all nine card types", async (t) =>
       testEditGeometry(await open(t, workspace())));
-    test("multiple links, metrics and timeline insertion survive edits", async (t) =>
+    test("[motion] multiple links, metrics and timeline insertion survive edits", async (t) =>
       testMultiEntries(await open(t, workspace())));
-    test("matrix options and animated column moves preserve cell identities", async (t) =>
+    test("[motion] matrix options and animated column moves preserve cell identities", async (t) =>
       testMatrixOptions(await open(t, workspace())));
-    test("resizing at the bottom scrolls the canvas and supports wheel input", async (t) =>
+    test("[motion] resizing at the bottom scrolls the canvas and supports wheel input", async (t) =>
       testResizeScroll(await open(t, workspace())));
-    test("flowchart resize stays stable and removal fades without delayed writes", async (t) =>
+    test("[motion] flowchart resize stays stable and removal fades without delayed writes", async (t) =>
       testFlowMotion(await open(t, workspace())));
+    test("[motion] entry order follows pointer and keyboard without saving drafts", async (t) =>
+      testEntryOrdering(await open(t, workspace())));
+    test("[motion] note focus, model filtering and switching keep their anchors", async (t) =>
+      testPanelContinuity(await open(t, workspace())));
+    test("[motion] matrix menus, types, selections and confirmed removal remain continuous", async (t) =>
+      testMatrixContinuity(await open(t, workspace())));
     test("language changes preserve drafts, localize search and persist across reload", async (t) =>
       testLanguage(await open(t, workspace())));
     test("Lumen rewrites marked text and confirms exact deletions after reload", async (t) =>
@@ -279,7 +288,7 @@ for (const engine of [chromium, webkit]) {
       testLumenCjk(open, t, workspace()));
     test("directory roles survive preview, copy, editing and search", async (t) =>
       testDirectory(await open(t, workspace())));
-    test("Porcelain page edges, space confirmation and stable language controls", async (t) => {
+    test("[motion] Porcelain page edges, space confirmation and stable language controls", async (t) => {
       const data = workspace();
       for (let i = 1; i <= 20; i++) {
         data.pages.push({ id: "p" + i, title: "Long page title for the bottom of the list " + i,
@@ -287,13 +296,13 @@ for (const engine of [chromium, webkit]) {
       }
       await testPolish(await open(t, data));
     });
-    test("Lumen file chooser, steady logo and expandable draft", async (t) =>
+    test("[motion] Lumen file chooser, steady logo and expandable draft", async (t) =>
       testComposerMotion(await open(t, workspace())));
     test("Windows native Lumen picker preserves drafts and handles raw attachments", async (t) =>
       testWindowsPicker(await open(t, workspace(), true)));
-    test("Settings collapse follows scroll and both model lists animate live matches", async (t) =>
+    test("[motion] Settings collapse follows scroll and both model lists animate live matches", async (t) =>
       testSettingsMotion(await open(t, workspace(), true)));
-    test("Canvas transitions, cancellation and bottom-card removal", async (t) =>
+    test("[motion] Canvas transitions, cancellation and bottom-card removal", async (t) =>
       testCanvasMotion(await open(t, workspace())));
     test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>
       testLumen(await open(t, workspace())));
@@ -313,11 +322,11 @@ for (const engine of [chromium, webkit]) {
       testLumenConflict(await open(t, workspace())));
     test("Lumen validates document sources and restores pending previews after a failed write", async (t) =>
       testLumenRecovery(await open(t, workspace())));
-    test("reversible drag, edge snapping, Esc, resize and persistence", async (t) => testBento(await open(t)));
-    test("corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
+    test("[motion] reversible drag, edge snapping, Esc, resize and persistence", async (t) => testBento(await open(t)));
+    test("[motion] corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
     test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));
-    test("sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
-    test("keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));
+    test("[motion] sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
+    test("[motion] keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));
     test("pink presets and preserved legacy Space and card colors", async (t) => testPalette(await open(t)));
     test("caret menu, external note changes and undo", async (t) => testNote(await open(t)));
 

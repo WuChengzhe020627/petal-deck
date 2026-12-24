@@ -2,8 +2,10 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { surfaceTransition } from "@/lib/motion";
 import { CardAction, EmptyCard } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
+import { EntryGrip, nudgeEntry } from "./EntryGrip";
 
 export function AnimatedEntry({ count, className, children }: {
   count: number;
@@ -17,12 +19,14 @@ export function AnimatedEntry({ count, className, children }: {
       inert={!present}
       data-find-ignore={present ? undefined : ""}
       className={className}
-      initial={reduced ? false : { opacity: 0, y: -4 }}
+      initial={reduced ? false : { opacity: 0, y: 9 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, height: 0, paddingBlock: 0, overflow: "hidden" }}
       layout={reduced ? false : "position"}
       layoutDependency={count}
-      transition={{ duration: reduced ? 0 : 0.2, ease: "easeOut" }}
+      transition={reduced ? { duration: 0 } : {
+        ...surfaceTransition, duration: 0.28, opacity: { duration: 0.19 },
+      }}
     >
       {children}
     </motion.li>
@@ -55,6 +59,7 @@ export function EntryList<T extends { id: string }>({
   items,
   onChange,
   editMode,
+  sortable = false,
   addLabel,
   makeEntry,
   removeLabel,
@@ -65,6 +70,7 @@ export function EntryList<T extends { id: string }>({
   items: T[];
   onChange: (items: T[]) => void;
   editMode: boolean;
+  sortable?: boolean;
   addLabel: string;
   makeEntry: () => T;
   removeLabel: string;
@@ -78,6 +84,7 @@ export function EntryList<T extends { id: string }>({
 }) {
   const { t } = useI18n();
   const surface = useEditSurface(editMode);
+  const reduced = !!useReducedMotion();
   const added = useRef<string | null>(null);
   const [editing, setEditing] = useState<string>();
   const editingId = editMode ? editing : undefined;
@@ -103,10 +110,9 @@ export function EntryList<T extends { id: string }>({
     onChange([...items.slice(0, index), entry, ...items.slice(index)]);
   }
 
-  function move(index: number, delta: number) {
+  function move(index: number, target: number) {
     const next = items.slice();
-    const target = index + delta;
-    [next[index], next[target]] = [next[target], next[index]];
+    next.splice(target, 0, ...next.splice(index, 1));
     onChange(next);
   }
 
@@ -116,19 +122,18 @@ export function EntryList<T extends { id: string }>({
     const opened = editingId === entry.id;
     return (
       <div className="relative min-w-0 flex-1" data-entry={entry.id}>
-        <div className="pr-6" data-find-ignore={opened ? "" : undefined}>
+        <div className={sortable && items.length > 1 ? "pr-12" : "pr-6"} data-find-ignore={opened ? "" : undefined}>
           {summary}
         </div>
-        {editMode && (
-          <div className="absolute -top-0.5 right-0">
-            <CardAction
-              icon={Pencil}
-              label={opened ? t("listCard.finishEntry") : t("listCard.editEntry")}
-              aria-expanded={opened}
-              onClick={() => setEditing(opened ? undefined : entry.id)}
-            />
-          </div>
-        )}
+        <EditTools open={editMode} overlay="-top-0.5">
+          {sortable && items.length > 1 && <EntryGrip onMove={move} />}
+          <CardAction
+            icon={Pencil}
+            label={opened ? t("listCard.finishEntry") : t("listCard.editEntry")}
+            aria-expanded={opened}
+            onClick={() => setEditing(opened ? undefined : entry.id)}
+          />
+        </EditTools>
         <EditTools open={opened}>
           <div className="pt-2 space-y-1.5">
             {renderFields(entry, (changes) =>
@@ -139,13 +144,13 @@ export function EntryList<T extends { id: string }>({
                 icon={ArrowUp}
                 label={t("listCard.up")}
                 disabled={!index}
-                onClick={() => move(index, -1)}
+                onClick={e => nudgeEntry(e.currentTarget, reduced, () => move(index, index - 1))}
               />
               <CardAction
                 icon={ArrowDown}
                 label={t("listCard.down")}
                 disabled={index === items.length - 1}
-                onClick={() => move(index, 1)}
+                onClick={e => nudgeEntry(e.currentTarget, reduced, () => move(index, index + 1))}
               />
               <CardAction
                 icon={Trash2}
@@ -165,7 +170,9 @@ export function EntryList<T extends { id: string }>({
       <div ref={surface} className="flex-1 petal-scroll pr-0.5 select-text [overflow-wrap:anywhere]">
         {!items.length ? <EmptyCard>{emptyLabel}</EmptyCard> : children(render, editingId, insert)}
       </div>
-      <AddEntry editMode={editMode} label={addLabel} onAdd={() => insert(items.length)} />
+      <div className={sortable ? "h-8 shrink-0" : "shrink-0"}>
+        <AddEntry editMode={editMode} label={addLabel} onAdd={() => insert(items.length)} />
+      </div>
     </div>
   );
 }

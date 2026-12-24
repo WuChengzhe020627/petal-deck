@@ -14,6 +14,7 @@ export function TimelineCard({ data, editMode, onChange, findQuery }: CardProps<
   return (
     <EntryList
       items={data.events}
+      sortable
       editMode={editMode}
       onChange={(events) => onChange({ ...data, events })}
       addLabel={t("timelineCard.add")}
@@ -44,13 +45,13 @@ export function TimelineCard({ data, editMode, onChange, findQuery }: CardProps<
       )}
     >
       {(render, _editingId, insert) => (
-        <ol className="pt-1 pl-1.5">
+        <ol className="petal-sort-list pt-1 pl-1.5">
           <AnimatePresence initial={false}>
             {data.events.map((event, index) => (
               <AnimatedEntry
                 key={event.id}
                 count={data.events.length}
-                className="relative pl-5 pb-4 last:pb-0"
+                className="relative pl-5 pb-4"
               >
                 {index < data.events.length - 1 && (
                   <span

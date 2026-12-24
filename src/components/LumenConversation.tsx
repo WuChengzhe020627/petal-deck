@@ -10,6 +10,7 @@ import type { WebSource } from "@/lib/lumenWeb";
 import { WebLink } from "./cards/WebLink";
 import { sourceCard } from "@/lib/knowledge";
 import type { MediaCardData } from "@/types/workspace";
+import { ContentHeight } from "./ui/ContentHeight";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { StagingPreview } from "./StagingPreview";
 
@@ -64,117 +65,125 @@ export function RecentChats({ chat }: { chat: Chat }) {
             inert={!open || chat.busy}
             className="absolute top-9 left-0 -right-9 z-40 rounded-[16px] p-1.5 petal-popover text-[12.5px]"
           >
-            {deleting ? (
-              <div role="alertdialog" className="p-2 text-(--ink-body)">
-                <p>{t("lumen.confirm")}</p>
-                <div className="mt-2 flex gap-2 justify-end">
-                  <button type="button" onClick={() => setDeleting(undefined)}>
-                    {t("settings.cancel")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void chat.modify(deleting.id);
-                      setOpen(false);
-                    }}
-                    className="rounded-[9px] bg-(--danger) px-3 h-7 text-white"
-                  >
-                    {t("sidebar.delete")}
-                  </button>
+            <ContentHeight>
+              {deleting ? (
+                <div role="alertdialog" className="petal-fade-in p-2 text-(--ink-body)">
+                  <p>{t("lumen.confirm")}</p>
+                  <div className="mt-2 flex gap-2 justify-end">
+                    <button type="button" onClick={() => setDeleting(undefined)}>
+                      {t("settings.cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void chat.modify(deleting.id);
+                        setOpen(false);
+                      }}
+                      className="rounded-[9px] bg-(--danger) px-3 h-7 text-white"
+                    >
+                      {t("sidebar.delete")}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="petal-scroll max-h-[42vh]">
-                {!chat.sessions.length && (
-                  <div className="p-3 text-(--ink-muted)">{t("lumen.historyEmpty")}</div>
-                )}
-                {chat.sessions.map((s) => (
-                  <div
-                    key={s.id}
-                    className="relative group flex items-center gap-1 rounded-[10px] px-2.5 py-1.5 hover:bg-(--card-tint-rose)"
-                  >
-                    {s.id === chat.current?.id && (
-                      <motion.span
-                        layoutId="lumen-session"
-                        transition={reduced ? { duration: 0 } : selectionSpring}
-                        className="absolute inset-0 rounded-[10px] bg-(--accent-soft) pointer-events-none"
-                      />
-                    )}
-                    {editing === s ? (
-                      <>
-                        <input
-                          type="text"
-                          autoFocus
-                          aria-label={t("lumen.rename")}
-                          value={title}
-                          maxLength={120}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) => setTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                            if (e.key === "Escape") {
-                              e.preventDefault();
-                              setEditing(undefined);
-                            }
-                            if (e.key === "Enter") rename();
-                          }}
-                          className="relative flex-1 min-w-0 outline-none border-b border-(--accent)"
+              ) : (
+                <div className="petal-scroll max-h-[42vh]">
+                  {!chat.sessions.length && (
+                    <div className="p-3 text-(--ink-muted)">{t("lumen.historyEmpty")}</div>
+                  )}
+                  {chat.sessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="relative group flex items-center gap-1 rounded-[10px] px-2.5 py-1.5 hover:bg-(--card-tint-rose)"
+                    >
+                      {s.id === chat.current?.id && (
+                        <motion.span
+                          layoutId="lumen-session"
+                          transition={reduced ? { duration: 0 } : selectionSpring}
+                          className="absolute inset-0 rounded-[10px] bg-(--accent-soft) pointer-events-none"
                         />
-                        <button
-                          type="button"
-                          className={`relative ${iconButton}`}
-                          onClick={rename}
-                          aria-label={t("sidebar.save")}
-                        >
-                          <Check className="size-4" strokeWidth={1.5} />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="relative flex-1 min-w-0 text-left"
-                          onClick={() => {
-                            void chat.select(s);
-                            setOpen(false);
-                          }}
-                        >
-                          <span className="block truncate font-medium">{s.title}</span>
-                          <span className="block truncate text-[11px] text-(--ink-secondary)">
-                            {Number.isFinite(new Date(s.updatedAt).valueOf()) && date.format(s.updatedAt)}
-                          </span>
-                        </button>
-                        <div className="relative flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                          <PetalTooltip label={t("lumen.rename")}>
+                      )}
+                      <div className="relative flex-1 min-w-0">
+                        <div className="petal-name-line font-medium" data-editing={editing === s}>
+                          {editing === s ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              aria-label={t("lumen.rename")}
+                              value={title}
+                              maxLength={120}
+                              onFocus={e => e.target.select()}
+                              onChange={e => setTitle(e.target.value)}
+                              onKeyDown={e => {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                if (e.key === "Escape" || e.key === "Enter") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (e.key === "Enter") rename();
+                                  else setEditing(undefined);
+                                }
+                              }}
+                              className="block w-full bg-transparent outline-none"
+                            />
+                          ) : (
                             <button
                               type="button"
-                              aria-label={t("lumen.rename")}
-                              className={iconButton}
+                              className="block w-full text-left truncate after:absolute after:inset-x-0 after:top-0 after:h-[35px]"
                               onClick={() => {
-                                setTitle(s.title);
-                                setEditing(s);
+                                void chat.select(s);
+                                setOpen(false);
                               }}
                             >
-                              <Pencil className="size-3.5" strokeWidth={1.5} />
+                              {s.title}
                             </button>
-                          </PetalTooltip>
-                          <PetalTooltip label={t("lumen.remove")}>
-                            <button
-                              type="button"
-                              aria-label={t("lumen.remove")}
-                              className={iconButton}
-                              onClick={() => setDeleting(s)}
-                            >
-                              <Trash2 className="size-3.5" strokeWidth={1.5} />
-                            </button>
-                          </PetalTooltip>
+                          )}
                         </div>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+                        <span className="block truncate text-[11px] text-(--ink-secondary)">
+                          {Number.isFinite(new Date(s.updatedAt).valueOf()) && date.format(s.updatedAt)}
+                        </span>
+                      </div>
+                      <div className="relative flex w-12 shrink-0">
+                        {editing === s ? (
+                          <button
+                            type="button"
+                            className={`ml-auto petal-fade-in text-(--accent) ${iconButton}`}
+                            onClick={rename}
+                            aria-label={t("sidebar.save")}
+                          >
+                            <Check className="size-4" strokeWidth={1.5} />
+                          </button>
+                        ) : (
+                          <div className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                            <PetalTooltip label={t("lumen.rename")}>
+                              <button
+                                type="button"
+                                aria-label={t("lumen.rename")}
+                                className={iconButton}
+                                onClick={() => {
+                                  setTitle(s.title);
+                                  setEditing(s);
+                                }}
+                              >
+                                <Pencil className="size-3.5" strokeWidth={1.5} />
+                              </button>
+                            </PetalTooltip>
+                            <PetalTooltip label={t("lumen.remove")}>
+                              <button
+                                type="button"
+                                aria-label={t("lumen.remove")}
+                                className={iconButton}
+                                onClick={() => setDeleting(s)}
+                              >
+                                <Trash2 className="size-3.5" strokeWidth={1.5} />
+                              </button>
+                            </PetalTooltip>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </ContentHeight>
           </motion.div>
         )}
       </AnimatePresence>

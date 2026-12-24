@@ -12,9 +12,11 @@ In **Edit**, hover over a card or focus it with the keyboard to reveal its tools
 
 New cards start on white. Use the palette to change a card's background. Existing cards and duplicates keep their colors. When resizing with the bottom or lower-right handle, hold the pointer near the canvas edge to scroll, or turn the wheel while dragging. **Escape** restores the original size and scroll position.
 
-- **Bookmark** and **Metric Tile** can hold several items. Choose **Add link** or **Add metric** in Edit. Blank items show every field. On a partially filled item, the pencil shows or hides only the empty fields.
+- **Bookmark** and **Metric Tile** can hold several items. Choose **Add link** or **Add metric** in Edit. The pencil reveals empty fields on a partially filled item. Choosing Done leaves an untouched new item out of the card.
 - **Timeline** lets you insert an event with the **+** between two events. The new date field receives focus. **Add event** still appends to the end.
-- **Comparison Matrix** supports a different single-choice list in each column. Open a column's menu and choose **Option**. Converting a City column keeps existing city names as choices. Use **Add option** to add more, or **Edit options** from a cell to rename a choice across the column. Removing a choice in use asks for confirmation before clearing the affected cells.
+- To reorder links, metrics or timeline events, drag the dotted grip next to an item. Hold near a list edge to scroll. Press **Escape** to cancel. You can also focus the grip and press **Up** or **Down**.
+- **Comparison Matrix** supports **Text**, **Code** and **Option**. Code uses fixed-width characters for paths and IDs. Option lets you pick one value per cell. Converting a City column keeps existing city names as choices. **Color dots** can be set separately for each list.
+- In the column menu, use **Add option** for a new value. Choose the pencil beside an existing choice to rename it in place across the column. Press Enter to save or Escape to cancel. Removing a choice in use asks before clearing the affected cells. Removing a row or column also requires confirmation.
 
 Flowcharts preserve manual zoom and pan while editing or resizing. Choose **Fit to view** to center the diagram and resume automatic fitting on card resize.
 
@@ -72,6 +74,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 After building the frontend, run `npx playwright install chromium webkit` and `npm run test:ui` for isolated production-preview tests. Set `CHROME_CHANNEL=chrome` to use an installed Google Chrome for the Chromium suite.
+
+For focused interaction checks, `npm run test:motion` builds and runs the motion scenarios in both engines. See the [motion patterns](docs/MOTION.md), [QA checklist](docs/QA.md) and [project handoff](docs/HANDOFF.md).
 
 ## Releases
 

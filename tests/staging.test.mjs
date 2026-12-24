@@ -11,6 +11,9 @@ const vite = await createServer({
 const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff, NoteMatchError } =
   await vite.ssrLoadModule("/src/lib/staging.ts");
 const { buildRequest } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
+const { orderedTiles, setTileOrder } = await vite.ssrLoadModule("/src/lib/tiles.ts");
+const { columnOptions, dotColor, showsDots, tableStatus, withOptions } =
+  await vite.ssrLoadModule("/src/lib/tableStatus.ts");
 const { createDefaultCardPayload, buildCardsFromTemplate } = await vite.ssrLoadModule("/src/data/seed.ts");
 const { SaveQueue } = await vite.ssrLoadModule("/src/lib/saveQueue.ts").finally(() => vite.close());
 
@@ -119,6 +122,8 @@ test("Multi-entry proposals retain fields and constrain selections to the target
   const cards = mergeStage(stage, []);
   const [bookmark, tile, table] = cards;
   tile.data.additional[0].extension = true;
+  tile.data = setTileOrder(tile.data, ["also", null]);
+  table.data.columns[0] = { ...column, ...withOptions(column, column.options) };
   const patch = plan([
     edit(bookmark.id, { data: { additional: [link] } }),
     edit(tile.id, { data: { additional: [{ id: "also", value: "24" }] } }),
@@ -128,13 +133,41 @@ test("Multi-entry proposals retain fields and constrain selections to the target
   const [links, metrics, matrix] = mergeStage(patch, cards);
   assert.deepEqual(links.data, { ...first, additional: [link] });
   assert.deepEqual(metrics.data.additional[0], { ...metric, id: "also", extension: true, value: "24" });
+  assert.deepEqual(orderedTiles(metrics.data).map(({ value }) => value.value), ["24", "17"]);
+  assert.throws(() => plan([edit(tile.id, { data: { primaryIndex: 0 } })], cards));
   assert.deepEqual(matrix.data.rows, select("Tokyo"));
+  assert.deepEqual(matrix.data.columns, table.data.columns);
   for (const data of [
+    { columns: [{ id: "city", showDots: true }] },
     { rows: select("Planned") },
     { columns: [{ ...column, options: ["Boston", "Paris"] }] },
   ]) assert.throws(() => plan([edit(table.id, { data })], cards));
   assert.throws(() => plan([create("bookmark", { ...first, additional: [{ ...link, url: "file:///tmp" }] })]));
   assert.throws(() => plan([create("metric", { ...metric, additional: [{ ...metric, id: "" }] })]));
+});
+
+test("Status colors, translated presets and user labels remain independent across edits", () => {
+  const status = { id: "s", label: "Status", kind: "status" };
+  const original = columnOptions(status, []);
+  const extended = { ...status, ...withOptions(status, [...original, "Waiting"]) };
+  assert.ok(!original.some(name => dotColor(extended, name) === dotColor(extended, "Waiting")));
+  for (const name of original) {
+    assert.equal(dotColor(extended, name), dotColor(status, name));
+    assert.equal(tableStatus(name, extended), name);
+  }
+  const names = extended.options.map(name => name === "Active" ? "Working" : name);
+  const renamed = { ...extended, ...withOptions(extended, names, { from: "Active", to: "Working" }) };
+  assert.equal(dotColor(renamed, "Working"), dotColor(status, "Active"));
+  assert.equal(tableStatus("Working", renamed), undefined);
+  assert.equal(tableStatus("Ready", renamed), "Ready");
+  const plain = { ...renamed, kind: "text", showDots: false };
+  const back = { ...plain, ...withOptions(plain, columnOptions(plain, [])), kind: "status" };
+  assert.deepEqual(back, { ...renamed, showDots: false });
+  const custom = { id: "city", label: "City", kind: "text" };
+  const city = { ...custom, ...withOptions(custom, ["Paris", "Ready"]), kind: "status" };
+  assert.equal(showsDots(city), false);
+  assert.equal(tableStatus("Ready", city), undefined);
+  assert.equal(showsDots({ ...city, showDots: true }), true);
 });
 
 test("A swap reserves stationary neighbors and cannot overwrite an edit, deletion or new obstacle", () => {

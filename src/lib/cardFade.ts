@@ -54,9 +54,15 @@ export function observeCardFade(body: HTMLDivElement | null) {
     });
   };
   observe();
+  // A layout observer (e.g. React Flow) can itself commit a DOM change.
+  // Re-subscribing synchronously during delivery creates a new resize loop.
+  let frame = 0;
   const children = new MutationObserver((changes) => {
     if (changes.some(({ target }) => target === body || target.parentElement === body ||
-        (target instanceof HTMLElement && target.classList.contains("petal-scroll")))) observe();
+        (target instanceof HTMLElement && target.classList.contains("petal-scroll")))) {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(observe);
+    }
   });
   children.observe(body, { childList: true, subtree: true });
   const scroll = ({ target }: Event) => {
@@ -64,6 +70,7 @@ export function observeCardFade(body: HTMLDivElement | null) {
   };
   body.addEventListener("scroll", scroll, true);
   return () => {
+    cancelAnimationFrame(frame);
     resize.disconnect();
     children.disconnect();
     body.removeEventListener("scroll", scroll, true);
