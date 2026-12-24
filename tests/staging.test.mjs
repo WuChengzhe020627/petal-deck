@@ -11,6 +11,7 @@ const vite = await createServer({
 const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff, NoteMatchError } =
   await vite.ssrLoadModule("/src/lib/staging.ts");
 const { buildRequest } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
+const { createDefaultCardPayload, buildCardsFromTemplate } = await vite.ssrLoadModule("/src/data/seed.ts");
 const { SaveQueue } = await vite.ssrLoadModule("/src/lib/saveQueue.ts").finally(() => vite.close());
 
 test("Retry of an unrelated failed write cannot silently replay an Apply", async () => {
@@ -88,6 +89,13 @@ test("Nine card schemas survive a chat round trip in clear grid cells", () => {
   const cards = mergeStage(restored, [old]);
   assert.equal(cards.length, 10);
   assert.equal(cards[0], old);
+  for (const created of cards.slice(1)) {
+    assert.equal(created.tint, "white");
+    assert.equal(createDefaultCardPayload(created.type).tint, "white");
+  }
+  for (const template of ["architecture", "comparison", "research"]) {
+    for (const card of buildCardsFromTemplate("p", template)) assert.equal(card.tint, "white");
+  }
   for (const a of cards) {
     assert.ok(a.x >= 0 && a.x + a.w <= 12 && a.y >= 0 && a.h >= 12);
     for (const b of cards)
@@ -95,6 +103,38 @@ test("Nine card schemas survive a chat round trip in clear grid cells", () => {
         assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
       }
   }
+});
+
+test("Multi-entry proposals retain fields and constrain selections to the target column", () => {
+  const first = { title: "Doc", url: "https://example.org", note: "ref" };
+  const link = { ...first, id: "link", title: "Wiki" };
+  const metric = { value: "17", label: "Views", caption: "", citation: "" };
+  const column = { id: "city", label: "City", kind: "status", options: ["Boston", "Tokyo"] };
+  const select = (city) => [{ id: "r", cells: { city } }];
+  const stage = plan([
+    create("bookmark", first),
+    create("metric", { ...metric, additional: [{ ...metric, id: "also" }] }),
+    create("table", { columns: [column], rows: select("Boston") }),
+  ]);
+  const cards = mergeStage(stage, []);
+  const [bookmark, tile, table] = cards;
+  tile.data.additional[0].extension = true;
+  const patch = plan([
+    edit(bookmark.id, { data: { additional: [link] } }),
+    edit(tile.id, { data: { additional: [{ id: "also", value: "24" }] } }),
+    edit(table.id, { data: { rows: select("Tokyo") } }),
+  ], cards);
+  assert.ok(validStage(JSON.parse(JSON.stringify(patch))));
+  const [links, metrics, matrix] = mergeStage(patch, cards);
+  assert.deepEqual(links.data, { ...first, additional: [link] });
+  assert.deepEqual(metrics.data.additional[0], { ...metric, id: "also", extension: true, value: "24" });
+  assert.deepEqual(matrix.data.rows, select("Tokyo"));
+  for (const data of [
+    { rows: select("Planned") },
+    { columns: [{ ...column, options: ["Boston", "Paris"] }] },
+  ]) assert.throws(() => plan([edit(table.id, { data })], cards));
+  assert.throws(() => plan([create("bookmark", { ...first, additional: [{ ...link, url: "file:///tmp" }] })]));
+  assert.throws(() => plan([create("metric", { ...metric, additional: [{ ...metric, id: "" }] })]));
 });
 
 test("A swap reserves stationary neighbors and cannot overwrite an edit, deletion or new obstacle", () => {

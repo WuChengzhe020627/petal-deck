@@ -42,6 +42,62 @@ fn card(kind: &str, data: Value) -> CardRecord {
 }
 
 #[test]
+fn upgrade_refreshes_options_and_extra_entries_without_ghost_hits() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    let mut table = card(
+        "table",
+        json!({
+            "columns":[{"id":"city","label":"City","kind":"status"}],
+            "rows":[{"id":"r","cells":{"city":"Planned"}}]
+        }),
+    );
+    db.upsert_card(&table)?;
+    let stale = db.retrieve("Planned", None, "", vec![])?[0].id.clone();
+    let original = card(
+        "bookmark",
+        json!({
+            "title":"Reference","url":"https://example.org","note":""
+        }),
+    );
+    db.upsert_card(&original)?;
+    let citation = db.retrieve("Reference", None, "", vec![])?[0].id.clone();
+    table.data["rows"][0]["cells"]["city"] = json!("Boston");
+    table.data["columns"][0]["options"] = json!(["Boston", "Vienna"]);
+    let mut links = card(
+        "bookmark",
+        json!({
+            "title":"Reference","url":"https://example.org","note":"",
+            "additional":[{"id":"link","title":"Workshop","url":"https://example.org/work","note":""}]
+        }),
+    );
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE cards SET data_json=?1 WHERE id='table'",
+            [table.data.to_string()],
+        )?;
+        conn.pragma_update(None, "user_version", DIRECTORY_LABEL_INDEX_VERSION)?;
+    }
+    drop(db);
+    let db = DbState::initialize(root.path().into())?;
+    assert!(db.valid_chunks(vec![stale])?.is_empty());
+    assert!(db.search_cards("Planned")?.is_empty());
+    assert_eq!(db.search_cards("Boston")?, ["table"]);
+    assert!(db.search_cards("Vienna")?.is_empty());
+    assert_eq!(db.retrieve("Boston", None, "", vec![])?[0].card_id, "table");
+    db.upsert_card(&original)?;
+    assert_eq!(db.valid_chunks(vec![citation.clone()])?, [citation]);
+    db.upsert_card(&links)?;
+    let old = db.retrieve("Workshop", None, "", vec![])?[0].id.clone();
+    links.data["additional"] = json!([]);
+    db.upsert_card(&links)?;
+    assert!(db.valid_chunks(vec![old])?.is_empty());
+    assert!(db.search_cards("Workshop")?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn indexes_only_searchable_fields_and_ranks_title_matches() -> Test {
     let root = tempdir()?;
     let db = fixture(root.path());

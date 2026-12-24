@@ -55,13 +55,13 @@ Data formats (values are strings unless noted, URL fields use HTTP(S) or empty s
 note {text} for creation, {append} to add paragraphs, OR {edits:[{"find":"exact original","replace":"new text"},{"deleteParagraph":"exact whole paragraph"}]}.
 For rewrites use edits. Quote a unique exact phrase from the source. Keep each replacement inside one text style in one paragraph, heading or list item.
 Use nonempty single-line text. Only delete whole top-level paragraphs if specifically requested, leaving other content.
-metric {value,label,caption,citation}
-bookmark {title,url,note}
+metric {value,label,caption,citation,additional?:[{id,value,label,caption,citation}]}
+bookmark {title,url,note,additional?:[{id,title,url,note}]}
 timeline {events:[{id,date,title,detail}]}
 accordion {entries:[{id,category,title,detail,source}]}
 directory {entries:[{id,label,primary,secondary,tag}]}
-table {columns:[{id,label,kind:"text"|"mono"|"status"}],rows:[{id,cells:{columnId:value}}]}
-Only use "status" for these values: ${STATUS_VALUES.join(", ")}. Use "text" otherwise.
+table {columns:[{id,label,kind:"text"|"mono"|"status",options?:string[]}],rows:[{id,cells:{columnId:value}}]}
+"status" is single-choice. For new columns supply options or use the defaults: ${STATUS_VALUES.join(", ")}. Never change existing option lists.
 flowchart {nodes:[{id,x:number,y:number,label,tint:"rose"}],edges:[{id,source,target,label,bidirectional:boolean,dashed:boolean}]}
 media {items:[]} for empty containers only. Never edit files.
 Use unique IDs for list items. Send only changed items by existing id to patch them, or new IDs to append.
@@ -124,13 +124,19 @@ const schemas: Record<CardType, Rules> = {
       );
     },
   },
-  metric: { value: text, label: text, caption: text, citation: text },
-  bookmark: { title: text, url: link, note: text },
+  metric: {
+    value: text, label: text, caption: text, citation: text,
+    additional: { id, value: text, label: text, caption: text, citation: text },
+  },
+  bookmark: { title: text, url: link, note: text, additional: { id, title: text, url: link, note: text } },
   timeline: { events: { id, date: text, title: text, detail: text } },
   accordion: { entries: { id, category: text, title: text, detail: text, source: link } },
   directory: { entries: { id, label: optional, primary: text, secondary: optional, tag: optional } },
   table: {
-    columns: { id, label: text, kind: (v) => v === "text" || v === "status" || v === "mono" },
+    columns: {
+      id, label: text, kind: (v) => v === "text" || v === "status" || v === "mono",
+      options: (v) => v === undefined || (Array.isArray(v) && v.every((s) => text(s) && !!s.trim()) && new Set(v).size === v.length),
+    },
     rows: {
       id,
       cells: (cells, old) =>
@@ -182,6 +188,7 @@ function validateFields(fields: unknown, old: Fields, rules: Rules) {
   for (const [key, rule] of Object.entries(rules)) {
     const value = fields[key];
     const previous = old[key];
+    if (key === "additional" && value === undefined && previous === undefined) continue;
     if (typeof rule === "function") {
       check(rule(value, previous));
       continue;
@@ -256,17 +263,22 @@ function validateCard(card: unknown, pageId: string, original: unknown): asserts
     const kinds = new Map(data.columns.map((c) => [c.id, c.kind]));
     const old = previous as Partial<TableCardData>;
     const oldKinds = new Map(old.columns?.map((c) => [c.id, c.kind]));
-    const statuses = new Set<string>(STATUS_VALUES);
+    const choices = new Map<string, Set<string>>();
+    data.columns.forEach((column, i) => {
+      const prior = old.columns?.[i];
+      if (prior) check(same(prior.options, column.options));
+      else if (column.options) check(column.kind === "status");
+      if (column.kind === "status") choices.set(column.id, new Set(column.options ?? STATUS_VALUES));
+    });
     // A small, sparse provider payload can otherwise expand into millions
     // of mounted table cells. Existing large tables may still be moved.
     check(kinds.size && (kinds.size * data.rows.length <= 4096 || same(previous, data)));
     data.rows.forEach((row, i) => {
       for (const [key, value] of Object.entries(row.cells)) {
         const previousValue = old.rows?.[i]?.cells[key];
-        // Untouched legacy cells retain their original bytes. Reject new
-        // status values the table would silently display as "Planned".
+        // Preserve legacy values verbatim. New selections must belong to this column.
         if (value === previousValue && kinds.get(key) === oldKinds.get(key)) continue;
-        check(kinds.has(key) && (kinds.get(key) !== "status" || statuses.has(value)));
+        check(kinds.has(key) && (!choices.has(key) || value === "" || choices.get(key)?.has(value)));
       }
     });
   }
@@ -458,7 +470,9 @@ function checkTargets(before: CardRecord, patch: Fields, permission: EditPermiss
   }
   const data = before.data as unknown as Record<string, { id: string }[]>;
   const checkId = (key: string, value: unknown) => {
-    check(id(value) && Array.isArray(data[key]));
+    check(id(value));
+    if (key === "additional" && (before.type === "metric" || before.type === "bookmark") && data[key] === undefined) return;
+    check(Array.isArray(data[key]));
     if (data[key].some((item) => item.id === value)) check(permission.ids[key]?.includes(value));
   };
   for (const [key, values] of Object.entries(patch)) {

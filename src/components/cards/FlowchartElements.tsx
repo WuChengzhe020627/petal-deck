@@ -14,8 +14,8 @@ import { useI18n } from "@/i18n";
 import { cardInk, cardSurface } from "@/lib/color";
 import type { CardTint } from "@/types/workspace";
 
-export type DiagramNode = Node<{ label: string; tint: CardTint }, "step">;
-export type DiagramEdge = Edge<{ select?: () => void }, "connection">;
+export type DiagramNode = Node<{ label: string; tint: CardTint; leaving?: boolean }, "step">;
+export type DiagramEdge = Edge<{ select?: () => void; leaving?: boolean }, "connection">;
 
 export const NODE_WIDTH = 128;
 export const NODE_HEIGHT = 42;
@@ -29,6 +29,7 @@ function Step({ data, selected, isConnectable }: NodeProps<DiagramNode>) {
       }`}
       style={{ width: NODE_WIDTH, minHeight: NODE_HEIGHT, backgroundColor: cardSurface(data.tint) }}
       data-ink={cardInk(data.tint)}
+      data-find-ignore={data.leaving ? "" : undefined}
     >
       {data.label ? (
         <span data-find-text className={isConnectable ? "" : "nopan select-text cursor-text"}>
@@ -67,7 +68,9 @@ function Connection(props: EdgeProps<DiagramEdge>) {
       {props.label && (
         <EdgeLabelRenderer>
           <div
-            data-find-text
+            data-find-text={!props.data?.leaving ? "" : undefined}
+            data-find-ignore={props.data?.leaving ? "" : undefined}
+            data-leaving={props.data?.leaving}
             onClick={props.data?.select}
             style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
             className={`nopan nodrag absolute pointer-events-auto max-w-32 px-1.5 py-0.5 rounded-[8px] bg-(--card-surface) text-center text-[11.5px] [overflow-wrap:anywhere] ${

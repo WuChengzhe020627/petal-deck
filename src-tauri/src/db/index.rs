@@ -248,23 +248,7 @@ fn card_text(kind: &str, data: &Value) -> String {
                 for col in columns {
                     let key = col["id"].as_str().unwrap_or_default();
                     let cell = row["cells"][key].as_str().unwrap_or_default();
-                    fields.push(
-                        if col["kind"] == "status"
-                            && !matches!(
-                                cell,
-                                "Active"
-                                    | "Ready"
-                                    | "Complete"
-                                    | "In Review"
-                                    | "Planned"
-                                    | "Paused"
-                            )
-                        {
-                            "Planned".to_owned()
-                        } else {
-                            normalize(cell)
-                        },
-                    );
+                    fields.push(normalize(cell));
                 }
             }
         }
@@ -299,8 +283,19 @@ fn card_text(kind: &str, data: &Value) -> String {
                 append(item, &["category", "title", "detail", "source"]);
             }
         }
-        "metric" => append(data, &["value", "label", "caption", "citation"]),
-        "bookmark" => append(data, &["url", "title", "note"]),
+        "metric" => {
+            for item in std::iter::once(data).chain(list(data, "additional")) {
+                append(item, &["value", "label", "caption", "citation"]);
+            }
+        }
+        "bookmark" => {
+            // Keep the original field order for existing chunk IDs, vectors
+            // and citations. Further entries follow Lumen's item references.
+            append(data, &["url", "title", "note"]);
+            for item in list(data, "additional") {
+                append(item, &["title", "url", "note"]);
+            }
+        }
         _ => {}
     }
     fields.join("\n")

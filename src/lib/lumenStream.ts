@@ -82,6 +82,8 @@ const itemFields: Partial<
   Record<CardRecord["type"], Record<string, string[]>>
 > = {
   timeline: { events: ["date", "title", "detail"] },
+  metric: { additional: ["value", "label", "caption", "citation"] },
+  bookmark: { additional: ["title", "url", "note"] },
   directory: { entries: ["label", "primary", "secondary", "tag"] },
   accordion: { entries: ["category", "title", "detail", "source"] },
   flowchart: { nodes: ["label"], edges: ["label"] },
@@ -109,7 +111,7 @@ function itemReferences(card: CardRecord, { passages, ids }: EditPermission) {
   for (const [name, fields] of Object.entries(itemFields[card.type] ?? {})) {
     const list: Reference[] = [];
     const cellKeys = new Set<string>();
-    for (const item of lists[name]) {
+    for (const item of lists[name] ?? []) {
       const parts =
         name === "rows"
           ? lists.columns.map((column) => item.cells[column.id])

@@ -40,6 +40,14 @@ type Graph = ReactFlowInstance<DiagramNode, DiagramEdge>;
 
 const arrow = { type: MarkerType.ArrowClosed, width: 13, height: 13, orient: "auto-start-reverse" };
 const fitOptions = { padding: "10%", maxZoom: 1.1, minZoom: 0.05 } as const;
+const flowOptions = { hideAttribution: true };
+const retiring = {
+  className: "petal-flow-exit",
+  selected: false,
+  selectable: false,
+  focusable: false,
+  domAttributes: { "aria-hidden": true },
+} as const;
 
 export function FlowchartCard({
   data,
@@ -61,6 +69,12 @@ export function FlowchartCard({
   const [preview, setPreview] = useState<CardTint | null>(null);
   const [sizes, setSizes] = useState(new Map<string, Dimensions>());
   const [drag, setDrag] = useState<{ id: string; position: XYPosition } | null>(null);
+  const [leaving, setLeaving] = useState<{ nodes: DiagramNode[]; edges: DiagramEdge[] }>();
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = window.setTimeout(() => setLeaving(undefined), 190);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
   const node =
     editMode && selected?.kind === "node"
       ? data.nodes.find((n) => n.id === selected.id)
@@ -200,8 +214,30 @@ export function FlowchartCard({
   }
 
   function removeSelected() {
+    // Commit the deletion immediately. The renderer keeps only inert copies
+    // for the fade, never a delayed write that could undo a subsequent edit.
+    if (!reduced && (node || edge)) {
+      const departing = nodes.find((item) => item.id === node?.id);
+      const connections = edges.filter((item) =>
+        edge ? item.id === edge.id : item.source === node?.id || item.target === node?.id,
+      );
+      setLeaving((previous) => ({
+        nodes: [
+          ...(previous?.nodes ?? []),
+          ...(departing ? [{
+            ...departing, ...retiring, draggable: false, connectable: false,
+            data: { ...departing.data, leaving: true },
+          }] : []),
+        ],
+        edges: [
+          ...(previous?.edges ?? []),
+          ...connections.map((item) => ({ ...item, ...retiring, data: { leaving: true } })),
+        ],
+      }));
+    }
     if (node) {
       onChange({
+        ...data,
         nodes: data.nodes.filter((n) => n.id !== node.id),
         edges: data.edges.filter((e) => e.source !== node.id && e.target !== node.id),
       });
@@ -363,6 +399,7 @@ export function FlowchartCard({
       >
         <ReactFlow<DiagramNode, DiagramEdge>
           id={id}
+          proOptions={flowOptions}
           aria-label={t("cardTypes.flowchart")}
           ariaLabelConfig={{
             "node.a11yDescription.default": t("flowchartCard.nodeHelp"),
@@ -371,8 +408,8 @@ export function FlowchartCard({
               t("flowchartCard.moved", { x, y }),
             "handle.ariaLabel": t("flowchartCard.handle"),
           }}
-          nodes={nodes}
-          edges={edges}
+          nodes={leaving ? [...nodes, ...leaving.nodes.filter(n => !nodes.some(live => live.id === n.id))] : nodes}
+          edges={leaving ? [...edges, ...leaving.edges.filter(e => !edges.some(live => live.id === e.id))] : edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onInit={(instance) => {
@@ -487,7 +524,7 @@ export function FlowchartCard({
             startLabel({ kind: "edge", id: added.id });
           }}
         />
-        {!nodes.length && (
+        {!nodes.length && !leaving && (
           <div className="absolute inset-0 pointer-events-none">
             <EmptyCard>
               {editMode ? t("flowchartCard.empty") : t("flowchartCard.noNodes")}

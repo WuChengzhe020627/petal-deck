@@ -17,6 +17,10 @@ import { testLumenFollowup, testLumenStopEdit, testLumenPaused } from "./lumenFo
 import { testLumenWeb } from "./lumenWeb.mjs";
 import { testUpdater } from "./update.mjs";
 import { testEditGeometry } from "./editGeometry.mjs";
+import { testMultiEntries } from "./multiEntries.mjs";
+import { testMatrixOptions } from "./matrixOptions.mjs";
+import { testResizeScroll } from "./resizeScroll.mjs";
+import { testFlowMotion } from "./flowMotion.mjs";
 import { testLanguage, testRewrite } from "./m31.mjs";
 import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
@@ -259,6 +263,14 @@ for (const engine of [chromium, webkit]) {
       testUpdater(await open(t, workspace())));
     test("Edit, focus and Done keep reading geometry across all nine card types", async (t) =>
       testEditGeometry(await open(t, workspace())));
+    test("multiple links, metrics and timeline insertion survive edits", async (t) =>
+      testMultiEntries(await open(t, workspace())));
+    test("matrix options and animated column moves preserve cell identities", async (t) =>
+      testMatrixOptions(await open(t, workspace())));
+    test("resizing at the bottom scrolls the canvas and supports wheel input", async (t) =>
+      testResizeScroll(await open(t, workspace())));
+    test("flowchart resize stays stable and removal fades without delayed writes", async (t) =>
+      testFlowMotion(await open(t, workspace())));
     test("language changes preserve drafts, localize search and persist across reload", async (t) =>
       testLanguage(await open(t, workspace())));
     test("Lumen rewrites marked text and confirms exact deletions after reload", async (t) =>

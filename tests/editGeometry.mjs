@@ -98,7 +98,7 @@ export async function testEditGeometry(page) {
   await directory.getByPlaceholder("Role or label").fill("Operations");
   const firstColumn = page.locator("thead th").first();
   await firstColumn.hover();
-  const remove = firstColumn.getByRole("button", { name: "Remove column" });
+  const remove = page.getByRole("button", { name: "Remove column" });
   assert.equal(await remove.count(), 0);
   await firstColumn.locator("button[aria-expanded]").click();
   await remove.waitFor();

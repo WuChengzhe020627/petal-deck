@@ -8,7 +8,6 @@
   --xy-edge-stroke-width: 1.5;
   --xy-connectionline-stroke: var(--accent);
   --xy-connectionline-stroke-width: 1.5;
-  --xy-attribution-background-color: transparent;
 }
 
 .petal-diagram .react-flow__handle {
@@ -25,8 +24,26 @@
   box-shadow: 0 0 0 4px #c2436b22;
 }
 
-.petal-diagram .react-flow__attribution a {
-  color: var(--ink-muted);
+.petal-diagram :is(.petal-flow-exit, [data-leaving="true"]),
+.petal-diagram .petal-flow-exit * {
+  pointer-events: none !important;
+}
+
+.petal-diagram :is(.petal-flow-exit, [data-leaving="true"]) {
+  animation: petal-flow-fade 170ms ease-out forwards;
+}
+
+/* The parent transform belongs to React Flow's pan and zoom renderer. */
+.petal-diagram .react-flow__node.petal-flow-exit > div {
+  animation: petal-step-exit 170ms ease-out forwards;
+}
+
+@keyframes petal-flow-fade {
+  to { opacity: 0; }
+}
+
+@keyframes petal-step-exit {
+  to { scale: .9; }
 }
 
 .petal-diagram .react-flow__node:focus-visible,

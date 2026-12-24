@@ -242,7 +242,7 @@ export function createSampleWorkspaceSeed(): {
       y: 0,
       w: 5,
       h: 21,
-      tint: "rose",
+      tint: "white",
       data: {
         html: `<h3>${en.sample.frame}</h3><p>${en.sample.corners}</p><p>${en.sample.tint}</p>`,
       } satisfies NoteCardData,
@@ -381,12 +381,12 @@ export function createDefaultCardPayload(type: CardType, labels: TranslationDict
       };
     case "metric":
       return {
-        title: labels.cardTypes.metric, w: 4, h: 15, tint: "peony",
+        title: labels.cardTypes.metric, w: 4, h: 15, tint: "white",
         data: { value: "", label: "", caption: "", citation: "" },
       };
     case "bookmark":
       return {
-        title: labels.cardTypes.bookmark, w: 5, h: 15, tint: "sakura",
+        title: labels.cardTypes.bookmark, w: 5, h: 15, tint: "white",
         data: { url: "", title: "", note: "" },
       };
     case "media":
@@ -394,7 +394,7 @@ export function createDefaultCardPayload(type: CardType, labels: TranslationDict
         title: labels.cardTypes.media,
         w: 5,
         h: 21,
-        tint: "rose",
+        tint: "white",
         data: {
           items: [],
         },
@@ -404,7 +404,7 @@ export function createDefaultCardPayload(type: CardType, labels: TranslationDict
         title: labels.cardTypes.directoryShort,
         w: 5,
         h: 21,
-        tint: "rose",
+        tint: "white",
         data: {
           entries: [
             {
@@ -503,7 +503,7 @@ export function buildCardsFromTemplate(
         y: 0,
         w: 4,
         h: 12,
-        tint: "rose",
+        tint: "white",
         data: {
           html: `<p>${labels.defaults.constraints}</p>`,
         },
@@ -543,7 +543,7 @@ export function buildCardsFromTemplate(
       y: 0,
       w: 7,
       h: 24,
-      tint: "rose",
+      tint: "white",
       data: media.data,
       createdAt: now,
       updatedAt: now,

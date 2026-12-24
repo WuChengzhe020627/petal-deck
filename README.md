@@ -10,6 +10,12 @@ Choose **Card** to add a rich note, matrix, media vault, directory, flowchart, t
 
 In **Edit**, hover over a card or focus it with the keyboard to reveal its tools. Choose **Delete card** and confirm, or use **Cancel** or **Escape** to keep the card. The upper and lower page edges fade while more content is available in that direction.
 
+New cards start on white. Use the palette to change a card's background. Existing cards and duplicates keep their colors. When resizing with the bottom or lower-right handle, hold the pointer near the canvas edge to scroll, or turn the wheel while dragging. **Escape** restores the original size and scroll position.
+
+- **Bookmark** and **Metric Tile** can hold several items. Choose **Add link** or **Add metric** in Edit. Blank items show every field. On a partially filled item, the pencil shows or hides only the empty fields.
+- **Timeline** lets you insert an event with the **+** between two events. The new date field receives focus. **Add event** still appends to the end.
+- **Comparison Matrix** supports a different single-choice list in each column. Open a column's menu and choose **Option**. Converting a City column keeps existing city names as choices. Use **Add option** to add more, or **Edit options** from a cell to rename a choice across the column. Removing a choice in use asks for confirmation before clearing the affected cells.
+
 Flowcharts preserve manual zoom and pan while editing or resizing. Choose **Fit to view** to center the diagram and resume automatic fitting on card resize.
 
 Press **Cmd/Ctrl+F** to search locally. **Enter** and **Shift+Enter** cycle through page matches. Use the arrow keys and **Enter** to jump to another item in the workspace. **Escape** clears the search. Search temporarily reveals matching collapsed entries, citations, hidden titles and document excerpts.

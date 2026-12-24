@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence } from "framer-motion";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus, Trash2 } from "lucide-react";
-import { STATUS_VALUES, tableStatus } from "@/lib/tableStatus";
+import { AnimatePresence, useReducedMotion } from "framer-motion";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import { columnOptions, STATUS_VALUES } from "@/lib/tableStatus";
 import { useI18n } from "@/i18n";
-import type { TableCardData, TableColumnDef, TableColumnKind, TableRowItem } from "@/types/workspace";
+import type { TableCardData, TableColumnDef, TableRowItem } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { InlineField } from "./CardFields";
-import { EditPopover, EditTools, useEditSurface } from "./EditTools";
+import { EditTools, useEditSurface } from "./EditTools";
+import { OptionLabel, TableOptions } from "./TableOptions";
 
 interface TableCardProps {
   data: TableCardData;
@@ -15,16 +16,7 @@ interface TableCardProps {
   onChange: (next: TableCardData) => void;
 }
 
-const STATUS_DOT_MAP: Record<string, { dot: string; text: string }> = {
-  Active: { dot: "#29755D", text: "var(--ink-primary)" },
-  Ready: { dot: "#B87528", text: "var(--ink-primary)" },
-  Complete: { dot: "#29755D", text: "var(--ink-primary)" },
-  "In Review": { dot: "#8552A1", text: "var(--ink-primary)" },
-  Planned: { dot: "#8F8289", text: "var(--ink-body)" },
-  Paused: { dot: "#B59CA5", text: "var(--ink-secondary)" },
-};
-
-const KIND_ORDER: TableColumnKind[] = ["text", "status", "mono"];
+type Menu = { id: number; column: string; row?: string; anchor: HTMLButtonElement };
 
 function parseDelimitedText(raw: string): string[][] {
   const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd();
@@ -68,49 +60,52 @@ function parseDelimitedText(raw: string): string[][] {
 export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const { t } = useI18n();
   const surface = useEditSurface(editMode);
-  const [activeColumn, setActiveColumn] = useState<string | null>(null);
-  const columnTools = useRef<HTMLDivElement>(null);
-  const [statusPopover, setStatusPopover] = useState<{
-    rowId: string;
-    colId: string;
-    value: string;
-    left: number;
-    top?: number;
-    bottom?: number;
-  } | null>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<Menu>();
+  const menuId = useRef(0);
+  const table = useRef<HTMLTableElement>(null);
+  const reduced = useReducedMotion();
+  const previous = useRef<Map<string, number> | null>(null);
+  const column = menu && data.columns.find(c => c.id === menu.column);
+  const close = () => setMenu(undefined);
+  function toggle(anchor: HTMLButtonElement, column: string, row?: string) {
+    if (menu?.anchor === anchor) close();
+    else setMenu({ id: ++menuId.current, column, row, anchor });
+  }
 
-  useEffect(() => {
-    if (!editMode) {
-      setStatusPopover(null);
-      setActiveColumn(null);
+  useLayoutEffect(() => {
+    if (menu && (!editMode || !menu.anchor.isConnected)) close();
+  }, [editMode, menu, data]);
+
+  // Measure the final track positions once, then animate just the visible
+  // cells. All rows (including input fields) retain their IDs and values.
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = null;
+    const grid = table.current;
+    if (!grid || !before || reduced) return;
+    const offsets = Array.from(grid.rows[0].cells, cell => {
+      const old = before.get(cell.dataset.column ?? "");
+      return old === undefined ? 0 : old - cell.getBoundingClientRect().left;
+    });
+    const viewport = surface.current!.getBoundingClientRect();
+    const visible = [grid.rows[0]];
+    for (const row of grid.tBodies[0].rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom < viewport.top) continue;
+      if (rect.top > viewport.bottom) break;
+      visible.push(row);
     }
-  }, [editMode]);
-
-  useEffect(() => {
-    if (!statusPopover && !activeColumn) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (!popoverRef.current?.contains(e.target as Node)) setStatusPopover(null);
-      if (!columnTools.current?.contains(e.target as Node)) setActiveColumn(null);
-    };
-    const dismiss = () => {
-      setStatusPopover(null);
-      setActiveColumn(null);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismiss();
-    };
-    window.addEventListener("resize", dismiss);
-    window.addEventListener("scroll", dismiss, true);
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("resize", dismiss);
-      window.removeEventListener("scroll", dismiss, true);
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [statusPopover, activeColumn]);
+    for (const row of visible) {
+      offsets.forEach((dx, index) => {
+        if (!dx) return;
+        row.cells[index].animate([
+          { transform: `translateX(${dx}px)`, opacity: 1 },
+          { opacity: 0.5, offset: 0.4 },
+          { transform: "translateX(0)", opacity: 1 },
+        ], { id: "matrix-move", duration: 230, easing: "cubic-bezier(.28,.1,.25,1)" });
+      });
+    }
+  }, [data.columns, reduced, surface]);
 
   const updateColumn = (colId: string, patch: Partial<TableColumnDef>) => {
     onChange({
@@ -122,20 +117,24 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const moveColumn = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= data.columns.length) return;
+    const grid = table.current;
+    if (!reduced && grid) {
+      previous.current = new Map(Array.from(grid.rows[0].cells, cell =>
+        [cell.dataset.column ?? "", cell.getBoundingClientRect().left]));
+      for (const animation of grid.getAnimations({ subtree: true })) {
+        if (animation.id === "matrix-move") animation.cancel();
+      }
+    }
     const nextCols = [...data.columns];
     const [moved] = nextCols.splice(index, 1);
     nextCols.splice(target, 0, moved);
     onChange({ ...data, columns: nextCols });
   };
 
-  const cycleColumnKind = (col: TableColumnDef) => {
-    const nextIdx = (KIND_ORDER.indexOf(col.kind) + 1) % KIND_ORDER.length;
-    updateColumn(col.id, { kind: KIND_ORDER[nextIdx] });
-  };
-
   const removeColumn = (colId: string) => {
     if (data.columns.length <= 1) return;
     onChange({
+      ...data,
       columns: data.columns.filter((c) => c.id !== colId),
       rows: data.rows.map((r) => {
         const nextCells = { ...r.cells };
@@ -152,6 +151,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
       kind: "text",
     };
     onChange({
+      ...data,
       columns: [...data.columns, newCol],
       rows: data.rows.map((r) => ({
         ...r,
@@ -163,7 +163,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const addRow = () => {
     const cells: Record<string, string> = {};
     for (const col of data.columns) {
-      cells[col.id] = col.kind === "status" ? "Planned" : "";
+      cells[col.id] = col.kind === "status" && !col.options ? "Planned" : "";
     }
     const newRow: TableRowItem = {
       id: `row-${crypto.randomUUID().slice(0, 6)}`,
@@ -183,14 +183,14 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
     });
   };
 
-  const handlePaste = (e: React.ClipboardEvent, startRowIdx: number, startColIdx: number) => {
+  const handlePaste = (e: React.ClipboardEvent, startRowIdx: number, startColIdx: number, optionCell = false) => {
     if (!editMode) return;
     const text = e.clipboardData.getData("text/plain");
     if (!text) return;
     const isTabular = text.includes("\t") || text.includes("\n");
-    if (!isTabular) return;
+    if (!isTabular && !optionCell) return;
 
-    const matrix = parseDelimitedText(text);
+    const matrix = isTabular ? parseDelimitedText(text) : [[text.trim()]];
     if (matrix.length === 0) return;
 
     e.preventDefault();
@@ -222,19 +222,28 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
       });
     });
 
-    onChange({ columns: nextCols, rows: nextRows });
+    // A paste can introduce new choices. Keep them selectable instead of
+    // substituting a fallback or silently losing the incoming values.
+    for (let i = startColIdx; i < maxColsNeeded; i++) {
+      const col = nextCols[i];
+      if (col.kind !== "status") continue;
+      const options = columnOptions(col, nextRows);
+      if (options.length > (col.options ?? STATUS_VALUES).length) nextCols[i] = { ...col, options };
+    }
+    onChange({ ...data, columns: nextCols, rows: nextRows });
   };
 
   return (
     <div className="h-full flex flex-col @container">
       {/* Open Borderless Editorial Table (Horizontal Hairlines Only) */}
       <div ref={surface} className="flex-1 petal-scroll">
-        <table className="w-full border-collapse text-left">
+        <table ref={table} className="w-full border-collapse text-left">
           <thead className="sticky top-0 z-10 bg-(--card-surface) shadow-[0_1px_var(--card-border)] transition-colors duration-200">
             <tr>
-              {data.columns.map((col, colIdx) => (
+              {data.columns.map((col) => (
                 <th
                   key={col.id}
+                  data-column={col.id}
                   className="group/th relative py-2 pr-4 @max-[440px]:pr-2 first:pl-0 text-[12px] font-[550] text-(--ink-secondary)"
                 >
                   <div className="petal-name-line min-w-[58px] max-w-[240px] whitespace-nowrap text-[12px] font-medium">
@@ -257,75 +266,15 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                     )}
                   </div>
                   {editMode && (
-                    <div ref={activeColumn === col.id ? columnTools : undefined}>
-                      <button
-                        type="button"
-                        aria-expanded={activeColumn === col.id}
-                        aria-label={`${t("tableCard.columnNamePlaceholder")} · ${col.label}`}
-                        onClick={() => setActiveColumn(activeColumn === col.id ? null : col.id)}
-                        className="absolute right-0 top-1/2 -translate-y-1/2 grid size-4 place-items-center rounded-full text-(--ink-muted) hover:bg-(--accent-soft) hover:text-(--ink-primary) aria-expanded:text-(--accent) transition-colors"
-                      >
-                        <ChevronDown className="size-3" strokeWidth={1.8} />
-                      </button>
-                      <AnimatePresence>
-                        {activeColumn === col.id && (
-                          <EditPopover
-                            className={`petal-fixed-ink absolute ${colIdx ? "right-0" : "left-0"} top-[calc(100%-4px)] flex items-center gap-0.5 bg-white/95 backdrop-blur-sm border border-(--card-border) rounded-full px-1 py-0.5 shadow-sm`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => cycleColumnKind(col)}
-                              className="px-1.5 py-0.5 rounded-full text-[9.5px] uppercase font-mono-petal text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--ink-primary)"
-                            >
-                              {col.kind === "text"
-                                ? t("tableCard.typeText")
-                                : col.kind === "status"
-                                  ? t("tableCard.typeStatus")
-                                  : t("tableCard.typeMono")}
-                            </button>
-                            {colIdx > 0 && (
-                              <PetalTooltip label={t("tableCard.moveLeft")}>
-                                <button
-                                  type="button"
-                                  aria-label={t("tableCard.moveLeft")}
-                                  onClick={() => moveColumn(colIdx, -1)}
-                                  className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary)"
-                                >
-                                  <ArrowLeft className="w-2.5 h-2.5" strokeWidth={1.8} />
-                                </button>
-                              </PetalTooltip>
-                            )}
-                            {colIdx < data.columns.length - 1 && (
-                              <PetalTooltip label={t("tableCard.moveRight")}>
-                                <button
-                                  type="button"
-                                  aria-label={t("tableCard.moveRight")}
-                                  onClick={() => moveColumn(colIdx, 1)}
-                                  className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary)"
-                                >
-                                  <ArrowRight className="w-2.5 h-2.5" strokeWidth={1.8} />
-                                </button>
-                              </PetalTooltip>
-                            )}
-                            {data.columns.length > 1 && (
-                              <PetalTooltip label={t("tableCard.deleteColumn")}>
-                                <button
-                                  type="button"
-                                  aria-label={t("tableCard.deleteColumn")}
-                                  onClick={() => {
-                                    setActiveColumn(null);
-                                    removeColumn(col.id);
-                                  }}
-                                  className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--danger)"
-                                >
-                                  <Trash2 className="w-2.5 h-2.5" strokeWidth={1.8} />
-                                </button>
-                              </PetalTooltip>
-                            )}
-                          </EditPopover>
-                        )}
-                      </AnimatePresence>
-                    </div>
+                    <button
+                      type="button"
+                      aria-expanded={menu?.column === col.id && !menu.row}
+                      aria-label={`${t("tableCard.columnNamePlaceholder")} · ${col.label}`}
+                      onClick={event => toggle(event.currentTarget, col.id)}
+                      className="absolute right-0 top-1/2 -translate-y-1/2 grid size-4 place-items-center rounded-full text-(--ink-muted) hover:bg-(--accent-soft) hover:text-(--ink-primary) aria-expanded:text-(--accent) transition-colors"
+                    >
+                      <ChevronDown className="size-3" strokeWidth={1.5} />
+                    </button>
                   )}
                 </th>
               ))}
@@ -339,54 +288,27 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                 {data.columns.map((col, colIdx) => {
                   const val = row.cells[col.id] ?? "";
                   if (col.kind === "status") {
-                    const normalizedStatus = tableStatus(val);
-                    const dotTheme = STATUS_DOT_MAP[normalizedStatus] ?? {
-                      dot: "#8F8289",
-                      text: "var(--ink-body)",
-                    };
-
+                    const label = val.trim() ? <OptionLabel column={col} value={val} /> : (
+                      <span aria-hidden className="w-2.5 h-px bg-(--ink-muted)" />
+                    );
+                    const classes = "relative pr-3.5 inline-flex items-center gap-2 text-[13px] text-(--ink-body) min-h-5 min-w-[55px] max-w-[190px]";
                     return (
-                      <td key={col.id} className="py-2.5 pr-4 @max-[440px]:pr-2 whitespace-nowrap">
+                      <td key={col.id} className="py-2.5 pr-4 @max-[440px]:pr-2">
                         {editMode ? (
                           <button
                             data-find-text
                             type="button"
-                            onClick={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              setStatusPopover({
-                                rowId: row.id,
-                                colId: col.id,
-                                value: normalizedStatus,
-                                left: Math.max(8, Math.min(window.innerWidth - 152, rect.left)),
-                                ...(rect.top > window.innerHeight / 2
-                                  ? { bottom: window.innerHeight - rect.top + 6 }
-                                  : { top: rect.bottom + 6 }),
-                              });
-                            }}
-                            className="relative pr-3.5 rounded-full hover:bg-(--accent-soft) text-[13px] inline-flex items-center gap-2 transition-colors"
-                            style={{ color: dotTheme.text }}
+                            aria-label={val.trim() ? undefined : t("tableCard.choose")}
+                            aria-expanded={menu?.column === col.id && menu.row === row.id}
+                            onPaste={event => handlePaste(event, rowIdx, colIdx, true)}
+                            onClick={event => toggle(event.currentTarget, col.id, row.id)}
+                            className={`${classes} text-left hover:bg-(--accent-soft) rounded-[7px] transition-colors`}
                           >
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: dotTheme.dot }}
-                            />
-                            <span>{t(`tableCard.statusOptions.${normalizedStatus}`)}</span>
-                            <ChevronDown
-                              className="absolute right-0 w-3 h-3 text-(--ink-muted)"
-                              strokeWidth={1.8}
-                            />
+                            {label}
+                            <ChevronDown className="absolute right-0 w-3 h-3 text-(--ink-muted)" strokeWidth={1.5} />
                           </button>
                         ) : (
-                          <span
-                            className="pr-3.5 text-[13px] inline-flex items-center gap-2"
-                            style={{ color: dotTheme.text }}
-                          >
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: dotTheme.dot }}
-                            />
-                            <span>{t(`tableCard.statusOptions.${normalizedStatus}`)}</span>
-                          </span>
+                          <span className={classes}>{label}</span>
                         )}
                       </td>
                     );
@@ -437,59 +359,27 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
         </table>
       </div>
 
-      {/* Custom Sakura Rounded Status Popover */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {editMode && statusPopover && (
-              <EditPopover
-                ref={popoverRef}
-                style={{
-                  position: "fixed",
-                  left: statusPopover.left,
-                  top: statusPopover.top,
-                  bottom: statusPopover.bottom,
-                  zIndex: 9998,
-                  transformOrigin: statusPopover.bottom ? "bottom left" : "top left",
-                }}
-                className="w-36 rounded-[14px] petal-popover p-1.5 space-y-0.5"
-              >
-                {STATUS_VALUES.map((status) => {
-                  const selected = statusPopover.value === status;
-                  const dotTheme = STATUS_DOT_MAP[status] ?? {
-                    dot: "#8F8289",
-                    text: "var(--ink-body)",
-                  };
-                  return (
-                    <button
-                      key={status}
-                      type="button"
-                      onClick={() => {
-                        updateCell(statusPopover.rowId, statusPopover.colId, status);
-                        setStatusPopover(null);
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-[12px] transition-colors ${
-                        selected
-                          ? "bg-(--accent-soft) font-medium text-(--ink-primary)"
-                          : "hover:bg-(--card-tint-rose) text-(--ink-body)"
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: dotTheme.dot }}
-                        />
-                        <span>{t(`tableCard.statusOptions.${status}`)}</span>
-                      </span>
-                      {selected && <Check className="w-3.5 h-3.5 text-(--accent)" strokeWidth={2} />}
-                    </button>
-                  );
-                })}
-              </EditPopover>
-            )}
-          </AnimatePresence>,
-          document.body,
-        )}
+      {createPortal(
+        <AnimatePresence>
+          {editMode && menu && column && (
+            <TableOptions
+              key={menu.id}
+              anchor={menu.anchor}
+              column={column}
+              rowId={menu.row}
+              data={data}
+              onMove={delta => moveColumn(data.columns.indexOf(column), delta)}
+              onDelete={() => {
+                close();
+                removeColumn(column.id);
+              }}
+              onChange={onChange}
+              onClose={close}
+            />
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
 
       {/* Action Footer (Edit Mode Only) */}
       <EditTools open={editMode}>

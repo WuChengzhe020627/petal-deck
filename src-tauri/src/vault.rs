@@ -571,8 +571,17 @@ pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
     }
     match kind {
         "note" => data["html"].is_string(),
-        "metric" => strings(data, &["value", "label", "caption", "citation"]),
-        "bookmark" => strings(data, &["title", "note", "url"]),
+        "metric" | "bookmark" => {
+            let fields: &[&str] = if kind == "metric" {
+                &["value", "label", "caption", "citation"]
+            } else {
+                &["title", "note", "url"]
+            };
+            strings(data, fields)
+                && data
+                    .get("additional")
+                    .is_none_or(|list| items(list, |entry| strings(entry, fields)))
+        }
         "timeline" => items(&data["events"], |v| {
             strings(v, &["date", "title", "detail"])
         }),
@@ -589,6 +598,15 @@ pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
             items(&data["columns"], |v| {
                 v["label"].is_string()
                     && matches!(v["kind"].as_str(), Some("text" | "mono" | "status"))
+                    && v.get("options").is_none_or(|options| {
+                        let mut seen = HashSet::new();
+                        options.as_array().is_some_and(|values| {
+                            values.iter().all(|item| {
+                                item.as_str()
+                                    .is_some_and(|s| !s.trim().is_empty() && seen.insert(s))
+                            })
+                        })
+                    })
             }) && items(&data["rows"], |v| {
                 v["cells"]
                     .as_object()
@@ -776,7 +794,7 @@ mod tests {
             let conn = target.conn.lock().unwrap();
             assert_eq!(
                 conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-                crate::db::DIRECTORY_LABEL_INDEX_VERSION
+                crate::db::CARD_FIELDS_INDEX_VERSION
             );
             assert!(conn.query_row(
                 "SELECT model='' AND embedding_blob IS NULL FROM chunks",
@@ -886,7 +904,7 @@ mod tests {
         seed(&db)?;
         let cards = json!({
             "note": {"html":"<p>local <em>search</em></p>"},
-            "table": {"columns":[{"id":"x","label":"Owner","kind":"text"}],"rows":[{"id":"r","cells":{"x":"Alex"}}]},
+            "table": {"columns":[{"id":"x","label":"Owner","kind":"status","options":["Alex","Lee"]}],"rows":[{"id":"r","cells":{"x":"Alex"}}]},
             "directory": {"entries":[{"id":"d","primary":"Reviewers","tag":"Team"}]},
             "flowchart": {
                 "nodes":[{"id":"n","x":0,"y":0.5,"label":"Draft","tint":"#34375F"},
@@ -895,8 +913,10 @@ mod tests {
             },
             "timeline": {"events":[{"id":"t","date":"Q1","title":"Launch","detail":"Notes"}]},
             "accordion": {"entries":[{"id":"a","category":"Plan","title":"Budget","detail":"Limits","source":""}]},
-            "metric": {"value":"42","label":"Views","caption":"Today","citation":"Report"},
-            "bookmark": {"title":"Reference","url":"https://example.org","note":"Docs"}
+            "metric": {"value":"42","label":"Views","caption":"Today","citation":"Report",
+                "additional":[{"id":"kpi","value":"106","label":"Followers","caption":"","citation":""}]},
+            "bookmark": {"title":"Reference","url":"https://example.org","note":"Docs",
+                "additional":[{"id":"doc","title":"Guide","url":"https://example.org/setup","note":"Checklist"}]}
         });
         for (kind, data) in cards.as_object().unwrap() {
             db.conn.lock().unwrap().execute(
@@ -915,6 +935,15 @@ mod tests {
         }
         assert_eq!(db.search_cards("Discuss")?, ["flowchart"]);
         assert_eq!(db.search_cards("local search")?, ["note"]);
+        assert_eq!(db.search_cards("Followers")?, ["metric"]);
+        assert_eq!(db.search_cards("Checklist")?, ["bookmark"]);
+        assert_eq!(db.search_cards("Alex")?, ["table"]);
+        let mut invalid = cards["bookmark"].clone();
+        invalid["additional"] = json!([invalid["additional"][0], invalid["additional"][0]]);
+        assert!(!valid_card("bookmark", &invalid));
+        let mut invalid = cards["table"].clone();
+        invalid["columns"][0]["options"] = json!(["Alex", "Alex"]);
+        assert!(!valid_card("table", &invalid));
         Ok(())
     }
 

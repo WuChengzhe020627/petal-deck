@@ -1,8 +1,54 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { CardAction, EmptyCard } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
+
+export function AnimatedEntry({ count, className, children }: {
+  count: number;
+  className: string;
+  children: ReactNode;
+}) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  return (
+    <motion.li
+      inert={!present}
+      data-find-ignore={present ? undefined : ""}
+      className={className}
+      initial={reduced ? false : { opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, height: 0, paddingBlock: 0, overflow: "hidden" }}
+      layout={reduced ? false : "position"}
+      layoutDependency={count}
+      transition={{ duration: reduced ? 0 : 0.2, ease: "easeOut" }}
+    >
+      {children}
+    </motion.li>
+  );
+}
+
+export function AddEntry({ editMode, label, onAdd }: {
+  editMode: boolean;
+  label: string;
+  onAdd: () => void;
+}) {
+  return (
+    <EditTools open={editMode}>
+      <div className="pt-2">
+        <button
+          type="button"
+          className="h-6 px-2 rounded-[8px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
+          onClick={onAdd}
+        >
+          <Plus className="size-3.5 text-(--accent)" strokeWidth={1.5} />
+          {label}
+        </button>
+      </div>
+    </EditTools>
+  );
+}
 
 // Reordering edits the underlying array, never a filtered view of the entries.
 export function EntryList<T extends { id: string }>({
@@ -26,7 +72,8 @@ export function EntryList<T extends { id: string }>({
   renderFields: (entry: T, patch: (changes: Partial<T>) => void) => ReactNode;
   children: (
     render: (entry: T, index: number, summary: ReactNode) => ReactNode,
-    editingId?: string,
+    editingId: string | undefined,
+    insert: (index: number) => void,
   ) => ReactNode;
 }) {
   const { t } = useI18n();
@@ -40,14 +87,21 @@ export function EntryList<T extends { id: string }>({
       setEditing(undefined);
       return;
     }
-    if (!added.current) return;
-    const first = surface.current?.querySelector<HTMLInputElement>(
-      `[data-entry="${CSS.escape(added.current)}"] input`,
-    );
+    if (!added.current || !surface.current) return;
+    const row = surface.current.querySelector<HTMLElement>(`[data-entry="${CSS.escape(added.current)}"]`);
+    const first = row?.querySelector("input");
     first?.focus({ preventScroll: true });
-    first?.scrollIntoView({ block: "nearest" });
+    const target = row && row.offsetHeight <= surface.current.clientHeight ? row : first;
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
     added.current = null;
   }, [items, editMode, surface]);
+
+  function insert(index: number) {
+    const entry = makeEntry();
+    added.current = entry.id;
+    setEditing(entry.id);
+    onChange([...items.slice(0, index), entry, ...items.slice(index)]);
+  }
 
   function move(index: number, delta: number) {
     const next = items.slice();
@@ -109,25 +163,9 @@ export function EntryList<T extends { id: string }>({
   return (
     <div className="h-full flex flex-col">
       <div ref={surface} className="flex-1 petal-scroll pr-0.5 select-text [overflow-wrap:anywhere]">
-        {!items.length ? <EmptyCard>{emptyLabel}</EmptyCard> : children(render, editingId)}
+        {!items.length ? <EmptyCard>{emptyLabel}</EmptyCard> : children(render, editingId, insert)}
       </div>
-      <EditTools open={editMode}>
-        <div className="pt-2">
-          <button
-            type="button"
-            className="h-6 px-2 rounded-[8px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
-            onClick={() => {
-              const entry = makeEntry();
-              added.current = entry.id;
-              setEditing(entry.id);
-              onChange([...items, entry]);
-            }}
-          >
-            <Plus className="size-3.5 text-(--accent)" strokeWidth={1.5} />
-            {addLabel}
-          </button>
-        </div>
-      </EditTools>
+      <AddEntry editMode={editMode} label={addLabel} onAdd={() => insert(items.length)} />
     </div>
   );
 }

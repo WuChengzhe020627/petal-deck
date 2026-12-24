@@ -133,17 +133,20 @@ Data rules:
 - On pointer devices show card tools on hover, keyboard focus and open actions. Offer explicit Delete and Cancel actions and support Escape. Fade the card away before shrinking the grid. Avoid moving the surviving cards.
 - Use one custom color picker for Space accents and card tints. Keep named presets and accept an opaque color via the palette, RGB triplet or hex input. Preview changes, restore the previous color on cancel and save valid custom values as `#RRGGBB` in the existing fields. Adapt card text contrast to the background.
 - **Page Templates**: When creating a new page, offer clean starter layouts (`Blank`, `Architecture Board`, `Comparison Sheet`, `Research Wall`).
+- Start newly created cards on white across templates, manual creation and Lumen proposals. Duplicates inherit their original tint. During bottom and corner resizes, scroll at the viewport edges and accept wheel input. Stop at collisions and restore the scroll position on cancellation.
 
 ### 4.2 The 9 Built-in Card Types
 1. **`note` (Rich Text)**: TipTap editor with Markdown shortcuts, headings, bullet/todo lists, blockquotes, subtle rose callout box, inline code.
-2. **`table` (Dynamic Matrix)**: Add/remove columns and rows freely, reorder columns, inline cell editing, optional colored status pills, paste TSV/CSV from Excel directly to populate rows.
+2. **`table` (Dynamic Matrix)**: Animate column reordering with stable cell identities. Support text, monospace and single-choice columns, inline editing and spreadsheet paste. Store per-column choices in optional `options` on `kind: "status"`. Missing options retain localized presets. Preserve custom labels verbatim and confirm before clearing a choice in use.
 3. **`flowchart` (Interactive Diagram)**: React Flow canvas inside card. Double-click to add node, drag handles to connect (bidirectional/directional arrows), editable edge labels, dashed/solid line toggle, node color picker, fit-to-view button.
-4. **`timeline` (Chronology)**: Vertical clean timeline with date/stage label, title, collapsible detail body, add/reorder/delete events inline.
+4. **`timeline` (Chronology)**: Vertical clean timeline with date/stage label, title, collapsible detail body and inline event editing. Append or insert between events and focus the new date.
 5. **`media` (Media & File Vault)**: Drag-and-drop images, PDFs, Excel, Word, Markdown directly onto the card. Images render in a clean rounded grid with click-to-open Lightbox viewer; documents render as sleek file rows with native QuickLook/Preview or open-with-system-app + automatic text extraction into FTS5/RAG.
 6. **`accordion` (Structured Handbook)**: Collapsible grouped entries with numeric badges, inline monospace metric highlights, category filter pills, and optional external source link per item.
 7. **`directory` (Key-Value / Contacts Grid)**: Clean structured items (e.g., Role / Primary / Backup or Label / Value) with one-click copy icon on hover.
-8. **`metric` (KPI / Latency Tile)**: Large crisp tabular-numeral readout, short label, subtle sub-caption, optional hover citation tooltip.
-9. **`bookmark` (Web Link Card)**: URL + title + short note + favicon/icon, opens in default browser on click.
+8. **`metric` (KPI / Latency Tile)**: One or more tabular-numeral readouts with short labels, captions and optional citations.
+9. **`bookmark` (Web Link Card)**: One or more links with a title, address, note and icon. Open each link separately in the default browser.
+
+For metrics and bookmarks keep the original first item's fields at the root and store further items with stable IDs in an optional `additional` array. Index each item and show its fields in Staging Preview. In Edit, only partially filled items need a toggle to show or hide empty fields.
 
 ---
 

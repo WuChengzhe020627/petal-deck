@@ -45,11 +45,26 @@ function rows(card: CardRecord, t: Translator, showData: boolean) {
       const data = card.data as MetricCardData;
       for (const key of ["label", "value", "caption", "citation"] as const)
         field(t(`metricCard.${key}`), data[key]);
+      data.additional?.forEach((entry, i) =>
+        row("additional:" + entry.id, t("staging.entry", { n: i + 2 }), [
+          [t("metricCard.label"), entry.label],
+          [t("metricCard.value"), entry.value],
+          [t("metricCard.caption"), entry.caption],
+          [t("metricCard.citation"), entry.citation],
+        ]),
+      );
       break;
     }
     case "bookmark": {
       const data = card.data as BookmarkCardData;
       for (const key of ["title", "url", "note"] as const) field(t(`bookmarkCard.${key}`), data[key]);
+      data.additional?.forEach((entry, i) =>
+        row("additional:" + entry.id, t("staging.entry", { n: i + 2 }), [
+          [t("bookmarkCard.title"), entry.title],
+          [t("bookmarkCard.url"), entry.url],
+          [t("bookmarkCard.note"), entry.note],
+        ]),
+      );
       break;
     }
     case "timeline":
@@ -92,6 +107,7 @@ function rows(card: CardRecord, t: Translator, showData: boolean) {
         row("column:" + column.id, t("staging.column", { n: i + 1 }), [
           [t("metricCard.label"), column.label],
           [t("staging.kind"), kinds[column.kind]],
+          [t("tableCard.typeStatus"), column.options && JSON.stringify(column.options)],
         ]),
       );
       // Columns cannot be removed or reordered by a proposal.

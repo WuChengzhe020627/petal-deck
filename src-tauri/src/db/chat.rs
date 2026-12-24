@@ -354,12 +354,10 @@ fn proposal(value: &Value) -> Option<Proposal> {
         } else {
             None
         };
+        let base = retained.as_ref().or(prior).unwrap_or(&Value::Null);
         if change.note_edits.is_some() && c.card_type != "note"
-            || !keeps_structure(
-                &c.card_type,
-                retained.as_ref().or(prior).unwrap_or(&Value::Null),
-                &c.data,
-            )
+            || !keeps_structure(&c.card_type, base, &c.data)
+            || (c.card_type == "table" && !valid_selections(base, &c.data))
         {
             return None;
         }
@@ -392,6 +390,49 @@ fn proposal(value: &Value) -> Option<Proposal> {
         }
     }
     Some(plan)
+}
+
+// Manual imports can contain historical free text. Only validate cells that
+// the proposal actually changes, including conversions to choice columns.
+fn valid_selections(base: &Value, data: &Value) -> bool {
+    let mut choices = HashMap::new();
+    for (i, col) in data["columns"].as_array().unwrap().iter().enumerate() {
+        if col["kind"] == "status" {
+            let allowed: HashSet<&str> = match col["options"].as_array() {
+                Some(options) => options.iter().filter_map(Value::as_str).collect(),
+                None => [
+                    "Active",
+                    "Ready",
+                    "Complete",
+                    "In Review",
+                    "Planned",
+                    "Paused",
+                ]
+                .into_iter()
+                .collect(),
+            };
+            choices.insert(
+                col["id"].as_str().unwrap(),
+                (base["columns"][i]["kind"] == "status", allowed),
+            );
+        }
+    }
+    data["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .all(|(i, row)| {
+            row["cells"].as_object().unwrap().iter().all(|(id, value)| {
+                choices
+                    .get(id.as_str())
+                    .is_none_or(|(unchanged_kind, allowed)| {
+                        (*unchanged_kind && base["rows"][i]["cells"][id] == *value)
+                            || value == ""
+                            || value.as_str().is_some_and(|s| allowed.contains(s))
+                    })
+            })
+        })
 }
 
 // Only the reviewed IDs may disappear. A node removal must explicitly
@@ -448,14 +489,16 @@ fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
     }
     let allowed: &[&str] = match kind {
         "note" => &["html"],
-        "metric" => &["value", "label", "caption", "citation"],
-        "bookmark" => &["title", "url", "note"],
+        "metric" => &["value", "label", "caption", "citation", "additional"],
+        "bookmark" => &["title", "url", "note", "additional"],
+        "metric-item" => &["id", "value", "label", "caption", "citation"],
+        "bookmark-item" => &["id", "title", "url", "note"],
         "media" => &["items"],
         "table" => &["columns", "rows"],
         "timeline" => &["events"],
         "flowchart" => &["nodes", "edges"],
         "directory" | "accordion" => &["entries"],
-        "columns" => &["id", "label", "kind"],
+        "columns" => &["id", "label", "kind", "options"],
         "rows" => &["id", "cells"],
         "events" => &["id", "date", "title", "detail"],
         "nodes" => &["id", "x", "y", "label", "tint"],
@@ -481,6 +524,9 @@ fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
         if !allowed.contains(&key.as_str()) {
             return false;
         }
+        if key == "options" && kind == "columns" {
+            return before.is_null() && after["kind"] == "status";
+        }
         if key == "cells" {
             return old
                 .and_then(Value::as_object)
@@ -494,6 +540,8 @@ fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let row_kind = match kind {
+            "metric" => "metric-item",
+            "bookmark" => "bookmark-item",
             "directory" => "contact",
             "accordion" => "entry",
             _ => key,
@@ -1032,6 +1080,38 @@ mod tests {
             json!({"find":"abc","replace":"def","deleteParagraph":"abc"})
         )
         .is_err());
+    }
+
+    #[test]
+    fn staged_entries_keep_ids_and_respect_column_choices() {
+        let can_apply = |before: &Value, after: &Value| {
+            proposal(&stage(json!([{"before":before,"after":after}]))).is_some()
+        };
+        let mut links = note("a", 0);
+        links["type"] = json!("bookmark");
+        links["data"] = json!({"title":"First","url":"https://example.org","note":""});
+        let mut added = links.clone();
+        added["data"]["additional"] =
+            json!([{"id":"l","title":"Next","url":"https://example.org/2","note":""}]);
+        assert!(can_apply(&links, &added));
+        let mut renamed = added.clone();
+        renamed["data"]["additional"][0]["title"] = json!("Last");
+        assert!(can_apply(&added, &renamed));
+        renamed["data"]["additional"][0]["id"] = json!("other");
+        assert!(!can_apply(&added, &renamed));
+        let mut table = note("b", 0);
+        table["type"] = json!("table");
+        table["data"] = json!({
+            "columns":[{"id":"c","label":"City","kind":"status","options":["Oslo","Tokyo"]}],
+            "rows":[{"id":"r","cells":{"c":"Oslo"}}]
+        });
+        let mut patch = table.clone();
+        patch["data"]["rows"][0]["cells"]["c"] = json!("Tokyo");
+        assert!(can_apply(&table, &patch));
+        patch["data"]["rows"][0]["cells"]["c"] = json!("Ready");
+        assert!(!can_apply(&table, &patch));
+        patch["data"]["columns"][0]["options"] = json!(["Ready"]);
+        assert!(!can_apply(&table, &patch));
     }
 
     #[test]

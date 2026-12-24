@@ -70,6 +70,8 @@ export interface TableColumnDef {
   id: string;
   label: string;
   kind: TableColumnKind;
+  /** Omit for the localized status presets. Custom labels are user content. */
+  options?: string[];
 }
 
 export interface TableRowItem {
@@ -157,18 +159,25 @@ export interface AccordionCardData {
   entries: HandbookEntry[];
 }
 
-export interface MetricCardData {
+export interface MetricFields {
   value: string;
   label: string;
   caption: string;
   citation: string;
 }
 
-export interface BookmarkCardData {
+export interface BookmarkFields {
   url: string;
   title: string;
   note: string;
 }
+
+// Keep the first item in the original fields so single-item cards, old
+// previews and backups round-trip without rewriting stored identifiers.
+export type BookmarkEntry = BookmarkFields & { id: string };
+export type MetricEntry = MetricFields & { id: string };
+export type BookmarkCardData = BookmarkFields & { additional?: BookmarkEntry[] };
+export type MetricCardData = MetricFields & { additional?: MetricEntry[] };
 
 export type CardDataPayload =
   | NoteCardData

@@ -72,8 +72,8 @@ export function cardFields(card: CardRecord, locale = "en") {
         for (const column of columns) {
           const value = row.cells[column.id] ?? "";
           if (column.kind === "status") {
-            const status = tableStatus(value);
-            fields.push(field(localized ? zhCN.tableCard.statusOptions[status] : status));
+            const status = tableStatus(value, column);
+            fields.push(field(localized && status ? zhCN.tableCard.statusOptions[status] : value));
           } else fields.push(field(value));
         }
       }
@@ -103,13 +103,15 @@ export function cardFields(card: CardRecord, locale = "en") {
         fields.push(field(e.category), field(e.title), field(e.detail), field(e.source));
       break;
     case "metric": {
-      const m = card.data as MetricCardData;
-      fields.push(field(m.value), field(m.label), field(m.caption), field(m.citation));
+      const data = card.data as MetricCardData;
+      for (const m of [data, ...(data.additional ?? [])])
+        fields.push(field(m.value), field(m.label), field(m.caption), field(m.citation));
       break;
     }
     case "bookmark": {
-      const link = card.data as BookmarkCardData;
-      fields.push(field(link.title), field(link.url), field(link.note));
+      const data = card.data as BookmarkCardData;
+      for (const link of [data, ...(data.additional ?? [])])
+        fields.push(field(link.title), field(link.url), field(link.note));
       break;
     }
     case "media":
