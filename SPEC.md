@@ -128,6 +128,7 @@ Data rules:
 - **Edit Mode** (`Edit` / `Done` in the topbar) reveals handles, tint, title, duplicate, delete and inline editing controls. Debounce content saves to SQLite. Keep free placement and intentional gaps. Align the rose dots to the actual 12 column starts and the 20 px row pitch (4 px row plus 16 px gap). Minimum heights are 12 rows or 15 for flowcharts.
 - Keep the pointer-down layout immutable. Derive each preview from this snapshot. Snap the drop outline to the facing edge until the leading edge crosses 60% of the neighbor. Allow sliding along the edge and a 150 ms ease-out for displaced cards. Escape, lost capture and window blur cancel. Commit changed rectangles together on release. East, south and southeast resizing stop at neighbors.
 - Resize continuously between grid lines. On release, save whole cells and ease both dimensions into place over 130 ms. Cancel immediately and skip the easing for reduced motion.
+- During vertical drags, extend the canvas to keep the bottom edge in view when the card fits. Keep the grip reachable on taller cards. Accept edge scrolling and wheel input. Ease away excess height on drop. Starting a second drag mid-contraction must preserve the visible height and the new pointer origin.
 - SQLite `user_version` 3 and browser `gridScale` 3 mark the finer grid. Multiply only the outer card `y` and `h` by three when migrating legacy rows, including during restore. Preserve internal diagram coordinates and all existing pixel heights.
 - Anchor the rich note slash menu to the caret in a viewport-clamped portal. Dismiss on scroll, blur or Done. Apply external HTML changes as editor transactions outside the local undo history.
 - Animate handles and toolbars in both directions, including narrow cards and hidden titles. Keep reading geometry, text wrapping and line spacing stable on Edit, focus and Done. Overlay editing controls without displacing content. Controls become inert immediately on Done. Honor reduced motion and allow the transition to reverse mid-flight.
@@ -149,7 +150,9 @@ Data rules:
 
 For metrics and bookmarks keep the original item's fields at the root and store further items with stable IDs in an optional `additional` array. Optional `primaryIndex` gives the root item's position, defaulting to zero. Keep display, local search, retrieval and Staging Preview in the same order. In Edit, only partially filled items need a toggle to show or hide empty fields. Keep untouched added items out of storage.
 
-For bookmarks, metrics and timeline events, drag a handle or use its arrow keys to reorder. Scroll the list at its edges. Preview changes until drop, preserve stored IDs and extension fields, and cancel on Escape, pointer cancellation or blur.
+For bookmarks, metrics, timeline events and matrix rows, drag a handle or use its arrow keys to reorder. Scroll the list at its edges. Preview changes until drop, preserve stored IDs and extension fields, and cancel on Escape, pointer cancellation or blur.
+
+In Edit, offer insertion between links, metrics, timeline events, directory entries and handbook sections. Matrices support insertion above or below a row, to either side of a column and above a choice. Focus and reveal the new editor inside its own scroller. Anchor media insertion to an existing item ID within the same display group. Validate the anchor when writing the attachment and preserve selection order.
 
 ---
 

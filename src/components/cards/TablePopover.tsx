@@ -55,7 +55,8 @@ export function TablePopover({ anchor, placement, children, onClose, position }:
     trigger.current = anchor;
     let rect = anchor.getBoundingClientRect();
     const view = scroller.getBoundingClientRect();
-    const dx = Math.min(0, rect.left - view.left) + Math.max(0, rect.right - view.right);
+    const tools = anchor.closest("tr")?.lastElementChild?.getBoundingClientRect().width ?? 0;
+    const dx = Math.min(0, rect.left - view.left) + Math.max(0, rect.right - view.left - scroller.clientWidth + tools);
     if (Math.abs(dx) >= 1 && placement === "column") {
       scroller.scrollLeft += dx;
       rect = anchor.getBoundingClientRect();
@@ -178,6 +179,35 @@ export function TablePopover({ anchor, placement, children, onClose, position }:
   );
 }
 
+// Following the expanding row keeps a low confirmation or validation error
+// readable without scrolling the card or disturbing the user's input focus.
+function followMenuEdge(node: HTMLElement) {
+  const menu = node.closest<HTMLElement>(".petal-matrix-menu");
+  const row = node.closest<HTMLElement>("[data-tools-row]");
+  if (!row || !menu) return;
+  const reveal = () => {
+    if (row.inert || (node instanceof HTMLButtonElement && node !== document.activeElement)) return;
+    const edge = Math.min(node.getBoundingClientRect().bottom + 5, row.getBoundingClientRect().bottom);
+    const overflow = edge - menu.getBoundingClientRect().top - parseFloat(menu.style.maxHeight) + 3;
+    if (overflow > 0) menu.scrollTop += Math.ceil(overflow);
+  };
+  reveal();
+  const observer = new ResizeObserver(reveal);
+  observer.observe(row);
+  return () => observer.disconnect();
+}
+
+export function DuplicateOption() {
+  const { t } = useI18n();
+  const warning = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => followMenuEdge(warning.current!), []);
+  return (
+    <div ref={warning} role="alert" className="px-2 py-1 text-[11px] text-(--danger)">
+      {t("tableCard.duplicateOption")}
+    </div>
+  );
+}
+
 export function ConfirmRemoval({ message, onCancel, onConfirm, choice }: {
   message: string;
   onCancel: () => void;
@@ -188,23 +218,8 @@ export function ConfirmRemoval({ message, onCancel, onConfirm, choice }: {
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = cancel.current!;
-    const menu = button.closest<HTMLElement>(".petal-matrix-menu");
-    if (!menu) return;
     button.focus({ preventScroll: true });
-    // An expanding tools row initially has no scrollable height. Follow
-    // its visible edge until both actions fit, without scrolling the card.
-    const row = button.closest<HTMLElement>("[data-tools-row]");
-    if (!row) return;
-    const reveal = () => {
-      if (row.inert || document.activeElement !== button) return;
-      const edge = Math.min(button.getBoundingClientRect().bottom + 5, row.getBoundingClientRect().bottom);
-      const overflow = edge - menu.getBoundingClientRect().top - parseFloat(menu.style.maxHeight);
-      if (overflow > 0) menu.scrollTop += Math.ceil(overflow);
-    };
-    reveal();
-    const observer = new ResizeObserver(reveal);
-    observer.observe(row);
-    return () => observer.disconnect();
+    return followMenuEdge(button);
   }, []);
   return (
     <div role="alertdialog" aria-label={message} className="px-2 pt-1.5 pb-1.5 text-[11.5px] [overflow-wrap:anywhere]"

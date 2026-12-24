@@ -901,6 +901,7 @@ mod tests {
             page_id: "p".into(),
             card_id: "m".into(),
             original_name: "Memo.txt".into(),
+            before_item_id: None,
             bytes: b"Research notes".to_vec(),
         })?;
         db.conn.lock().unwrap().execute(

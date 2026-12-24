@@ -121,7 +121,7 @@ export async function testMedia(page) {
   await field.fill("/Users/test/pasted.txt");
   await field.press("Enter");
   await card.getByText("pasted.txt").waitFor();
-  const deliver = (kind, name) => card.locator('[tabindex="0"]').first().evaluate((target, [type, name]) => {
+  const deliver = (kind, name, at = card.locator('[tabindex="0"]').first()) => at.evaluate((target, [type, name]) => {
     const dt = new DataTransfer();
     dt.items.add(new File(["sample"], name, { type: "text/plain" }));
     const event = new Event(type, { bubbles: true, cancelable: true });
@@ -133,6 +133,25 @@ export async function testMedia(page) {
   await deliver("drop", "blocked.pdf.exe");
   await card.getByText("Couldn’t add a file").waitFor();
   assert.equal(await page.evaluate(() => window.uploads.length), 5);
+  const anchor = card.locator('[data-media-id="upload-1"]');
+  await choose(page, button(anchor, "Insert files before this item"), ["first.txt", "second.txt"].map(name => ({
+    name, mimeType: "text/plain", buffer: Buffer.from(name),
+  })));
+  await card.getByText("second.txt").waitFor();
+  const inserted = await page.evaluate(() => window.uploads.slice(5));
+  assert.deepEqual(inserted.map(write => [write.meta.beforeItemId, write.binary]),
+    [["upload-1", true], ["upload-1", true]]);
+  assert.deepEqual(await card.locator("[data-media-id]").evaluateAll(elements =>
+    elements.slice(0, 4).map(el => el.dataset.mediaId)), ["upload-0", "upload-5", "upload-6", "upload-1"]);
+  const target = anchor.locator("[data-find-text]");
+  await deliver("drop", "dropped.txt", target);
+  await card.getByText("dropped.txt").waitFor();
+  await deliver("paste", "pasted-before.md", target);
+  await card.getByText("pasted-before.md").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.uploads.slice(7).map(write => write.meta.beforeItemId)),
+    ["upload-1", "upload-1"]);
+  assert.deepEqual(await card.locator("[data-media-id]").evaluateAll(elements =>
+    elements.slice(2, 6).map(el => el.dataset.mediaId)), ["upload-6", "upload-7", "upload-8", "upload-1"]);
   await button(page, "Done").click();
   assert.ok(await card.locator('input[type="file"]').isDisabled());
 }
@@ -146,9 +165,15 @@ export async function testBrowserMedia(page) {
     buffer: Buffer.from("First 読書\n\tNOTE, second 読書 note"),
   }]);
   await card.getByText("example.TS").waitFor();
+  const insert = button(card, "Insert files before this item");
+  await choose(page, insert, ["α.md", "β.md"].map(name => ({ name, mimeType: "text/markdown", buffer: Buffer.from(name) })));
+  await card.getByText("β.md").waitFor();
+  const order = () => card.locator("[data-media-id] [data-find-text]").allTextContents();
+  assert.deepEqual(await order(), ["α.md", "β.md", "example.TS"]);
   await button(page, "Done").click();
   await page.reload();
   await card.getByText("example.TS").waitFor();
+  assert.deepEqual(await order(), ["α.md", "β.md", "example.TS"]);
   await page.getByRole("combobox").first().fill("読書 note");
   await page.locator('[data-file-matches="2"]').waitFor();
   assert.equal(await page.locator(".petal-file-hit").count(), 2);

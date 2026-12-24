@@ -231,6 +231,7 @@ export const zhCN = {
     connection: "从 {source} 到 {target}",
   },
   listCard: {
+    insert: "在此插入条目",
     reorder: "调整条目顺序",
     reorderHint: "拖动或按上下方向键排序",
     editEntry: "编辑条目",
@@ -264,6 +265,7 @@ export const zhCN = {
     untitled: "未命名条目",
   },
   metricCard: {
+    insert: "在此插入指标",
     add: "添加指标",
     remove: "移除指标",
     value: "数值",
@@ -272,6 +274,7 @@ export const zhCN = {
     citation: "来源",
   },
   bookmarkCard: {
+    insert: "在此插入链接",
     add: "添加链接",
     remove: "移除链接",
     title: "链接标题",
@@ -302,6 +305,13 @@ export const zhCN = {
   tableCard: {
     addRow: "行",
     addColumn: "列",
+    insertLeft: "在左侧插入列",
+    insertRight: "在右侧插入列",
+    insertRow: "插入行",
+    above: "在上方插入行",
+    below: "在下方插入行",
+    reorder: "调整行顺序",
+    insertOption: "在上方插入选项",
     columnNamePlaceholder: "列名",
     cellPlaceholder: "内容",
     pasteHint: "从 Excel 粘贴 TSV 或 CSV 数据",
@@ -340,6 +350,7 @@ export const zhCN = {
   mediaCard: {
     dropZone: "将图片或文件拖到这里",
     browse: "添加文件",
+    insert: "在此项前插入文件",
     images: "图片",
     documents: "文档",
     openFile: "打开",

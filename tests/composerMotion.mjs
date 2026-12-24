@@ -24,6 +24,14 @@ async function sample(panel, action) {
     } else {
       button(action).click();
     }
+    // Check the actual CSS height transition in addition to sampling paints.
+    // The white segment and the logo must be anchored even at mid-travel.
+    await Promise.resolve();
+    const sizing = area.parentElement.getAnimations().find(a => a.transitionProperty === "height");
+    if (sizing) {
+      sizing.currentTime = sizing.effect.getTiming().duration * .4;
+      frames.push(measure());
+    }
     const start = performance.now();
     do {
       await new Promise(requestAnimationFrame);

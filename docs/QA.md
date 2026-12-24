@@ -17,6 +17,8 @@ Install project dependencies with `npm ci` and browser binaries with `npx playwr
 | Edit, focus, Done, repeat before the motion finishes | Stable baselines, line breaks, caret and scroll position. No stale hit targets or extra outlines. |
 | Add a row, open and cancel a confirmation, rename and press Escape | Visible intermediate sizes in both directions. The selected label stays in place. The underline retracts and the initiating button regains focus. |
 | Drag a short row past a tall one and back. Repeat with the keyboard. | Only the intended list scrolls. No crossed rows, duplicate saves or jumps on release. Escape and blur restore the preview. |
+| Drag the bottom card down and back up. Try a clipped card, a tall card and a new drag during contraction. | Keep the bottom edge or the grip visible. Catch any single-frame scroll jumps on release. An immediate re-grab must leave the saved position intact. |
+| Insert a row, column, choice or list item between two neighbors. Repeat in a narrow card or filtered handbook. | Unchanged records keep their order and IDs. Check the focused editor and hit-test the center of each nearby control before automation can scroll the viewport. |
 | Switch a column type, then move or delete a column | Type changes retain widths. Surviving cells move continuously on structural edits. Removed content immediately leaves search and keyboard navigation. |
 | Filter slowly, paste, erase quickly and filter to one previously hidden result | Matching rows stay mounted. The selected row stays readable. No duplicate IDs or stale click handlers. Empty results and recovery work. |
 | Switch Lumen models, toggle web search, attach and remove a file, resize a long draft | Stable setup text, logo and scope. Only the changing surfaces move. Typing and stopping remain responsive. |
@@ -36,7 +38,7 @@ Exercise mouse, keyboard and touch-capable layouts when applicable. Test at 100%
 
 Register relevant tests in [ui.test.mjs](../tests/ui.test.mjs) with a `[motion]` prefix. Use real pointer and keyboard input. Sample positions and opacity with `requestAnimationFrame` around the triggering action. When the renderer skips a short intermediate frame, inspect the running effect and its keyframes. Assert the final state and focus separately. A fixed delay or final screenshot alone cannot verify motion.
 
-Use [entryOrdering.mjs](../tests/entryOrdering.mjs) for drag, rollback and persistence, [matrixContinuity.mjs](../tests/matrixContinuity.mjs) for stable anchors and short menus, and [panelContinuity.mjs](../tests/panelContinuity.mjs) for filtering and typing. Reproduce a defect before fixing it where feasible and retain a small regression case.
+Use [entryOrdering.mjs](../tests/entryOrdering.mjs) for drag, rollback and persistence, [insertion.mjs](../tests/insertion.mjs) for relative insertion and row order, and [resizeScroll.mjs](../tests/resizeScroll.mjs) for the canvas edges. [matrixContinuity.mjs](../tests/matrixContinuity.mjs) covers stable anchors and short menus. [panelContinuity.mjs](../tests/panelContinuity.mjs) covers model focus, filtering and typing. Reproduce a defect before fixing it where feasible and retain a small regression case.
 
 When independent reviewers are available and authorized, give one reviewer the motion pass and another the functional pass. Ask for reproduction steps, the failing frame or data assertion and the affected engine. The implementer owns fixes and reruns. Without reviewers, run both passes locally.
 

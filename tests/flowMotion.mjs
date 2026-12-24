@@ -40,18 +40,57 @@ export async function testFlowMotion(page) {
   assert.deepEqual(await page.evaluate(() => window.resizeErrors), []);
 
   if (!(await button("Remove node").isVisible())) await node.click();
-  await button("Remove node").evaluate((el) => {
-    el.click();
+  // Capture both surfaces in the same frame. A remote assertion per
+  // property can take longer than the complete 170 ms fade.
+  await flow.evaluate(el => {
+    window.flowExit = null;
+    const observer = new MutationObserver(() => {
+      const node = el.querySelector(".react-flow__node.petal-flow-exit");
+      const edges = el.querySelectorAll(".react-flow__edge.petal-flow-exit");
+      if (!node || !edges.length) return;
+      window.flowExit = {
+        hidden: node.getAttribute("aria-hidden"),
+        pointer: getComputedStyle(node).pointerEvents,
+        fade: getComputedStyle(node).animationName,
+        edges: edges.length,
+        edgeFade: getComputedStyle(edges[0]).animationName,
+      };
+      observer.disconnect();
+    });
+    observer.observe(el, { subtree: true, attributes: true, childList: true });
   });
-  const exit = flow.locator(".react-flow__node.petal-flow-exit");
-  await exit.waitFor({ state: "attached" });
-  assert.equal(await exit.getAttribute("aria-hidden"), "true");
-  assert.equal(await exit.evaluate((el) => getComputedStyle(el).pointerEvents), "none");
-  assert.equal(await flow.locator(".react-flow__edge.petal-flow-exit").count(), 1);
+  await button("Remove node").click();
+  await page.waitForFunction(() => window.flowExit);
+  assert.deepEqual(await page.evaluate(() => window.flowExit), {
+    hidden: "true", pointer: "none", fade: "petal-flow-fade", edges: 1, edgeFade: "petal-flow-fade",
+  });
   await node.waitFor({ state: "detached" });
   await page.waitForFunction(() => {
     const { data } = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards.find(c => c.id === "flowchart");
     return data.nodes.length === 1 && data.nodes[0].id === "b" && data.edges.length === 0;
   });
   assert.equal(await flow.locator(".react-flow__edge").count(), 0);
+
+  // Check the inner step so the entrance cannot replace React Flow's
+  // positioning transform or replay the animation on an existing node.
+  await flow.evaluate(el => {
+    window.enteringSteps = [];
+    el.addEventListener("animationstart", event => {
+      if (event.animationName === "petal-step-enter") {
+        window.enteringSteps.push(event.target.parentElement.dataset.id);
+      }
+    });
+  });
+  await button("Add node").click();
+  const entering = flow.locator(".react-flow__node.petal-flow-enter");
+  await entering.waitFor();
+  const id = await entering.getAttribute("data-id");
+  assert.ok(id && id !== "b");
+  await page.waitForFunction(() => window.enteringSteps.length);
+  assert.deepEqual(await page.evaluate(() => window.enteringSteps), [id]);
+  await page.waitForFunction(id => {
+    const { data } = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards.find(c => c.id === "flowchart");
+    return data.nodes.length === 2 && data.nodes[1].id === id && data.edges.length === 0;
+  }, id);
+  assert.deepEqual(await page.evaluate(() => window.resizeErrors), []);
 }

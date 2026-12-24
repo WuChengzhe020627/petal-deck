@@ -3,12 +3,15 @@ import { motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { surfaceTransition } from "@/lib/motion";
+import { PetalTooltip } from "../ui/PetalTooltip";
 import { CardAction, EmptyCard } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
 import { EntryGrip, nudgeEntry } from "./EntryGrip";
 
-export function AnimatedEntry({ count, className, children }: {
+export function AnimatedEntry({ count, className, children, entryId, mediaId }: {
   count: number;
+  entryId?: string;
+  mediaId?: string;
   className: string;
   children: ReactNode;
 }) {
@@ -17,6 +20,8 @@ export function AnimatedEntry({ count, className, children }: {
   return (
     <motion.li
       inert={!present}
+      data-entry={present ? entryId : undefined}
+      data-media-id={present ? mediaId : undefined}
       data-find-ignore={present ? undefined : ""}
       className={className}
       initial={reduced ? false : { opacity: 0, y: 9 }}
@@ -31,6 +36,36 @@ export function AnimatedEntry({ count, className, children }: {
       {children}
     </motion.li>
   );
+}
+
+// The insertion target sits on the divider, so Edit never changes the
+// available width, line height or address of an existing entry.
+export function InsertHere({ label, onInsert }: { label: string; onInsert: () => void }) {
+  return (
+    <div className="petal-insert-point absolute z-10 -top-[10px] left-1/2 -translate-x-1/2 flex petal-reveal">
+      <PetalTooltip label={label}>
+        <button
+          type="button"
+          aria-label={label}
+          onClick={onInsert}
+          className="grid size-[19px] place-items-center rounded-full border border-(--accent)/25 bg-(--card-surface) text-(--accent) hover:bg-(--accent-soft) hover:border-(--accent)"
+        >
+          <Plus className="size-3" strokeWidth={1.6} />
+        </button>
+      </PetalTooltip>
+    </div>
+  );
+}
+
+export function focusEntry(surface: HTMLElement, row?: HTMLElement | null) {
+  const first = row?.querySelector<HTMLElement>("input, textarea");
+  first?.focus({ preventScroll: true });
+  const target = row && row.offsetHeight <= surface.clientHeight ? row : first;
+  if (!target) return;
+  const box = surface.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
+  const top = Math.min(0, rect.top - box.top - 10) + Math.max(0, rect.bottom - box.top - surface.clientHeight + 10);
+  if (top) surface.scrollBy({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
 }
 
 export function AddEntry({ editMode, label, onAdd }: {
@@ -96,10 +131,7 @@ export function EntryList<T extends { id: string }>({
     }
     if (!added.current || !surface.current) return;
     const row = surface.current.querySelector<HTMLElement>(`[data-entry="${CSS.escape(added.current)}"]`);
-    const first = row?.querySelector("input");
-    first?.focus({ preventScroll: true });
-    const target = row && row.offsetHeight <= surface.current.clientHeight ? row : first;
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    focusEntry(surface.current, row);
     added.current = null;
   }, [items, editMode, surface]);
 

@@ -22,7 +22,7 @@ interface Gesture {
   oy: number;
   clientX: number;
   clientY: number;
-  resize?: ReturnType<typeof resizeScroll>;
+  scroll?: ReturnType<typeof gridScroll>;
   preview?: Preview;
 }
 
@@ -36,10 +36,9 @@ interface Preview {
   extent?: number;
 }
 
-// While a south handle is held, the grip must stay under the cursor even
-// when the pointer stops at the window edge. The wheel takes over until the
-// pointer moves again. Neither path can scroll past a blocking card.
-function resizeScroll(view: HTMLElement, gridTop: number, advance: (dy: number) => boolean) {
+// Wheel and edge scrolling intentionally advance the gesture. Scrolling just
+// to reveal the card's foot must never feed back into the next pointer delta.
+function gridScroll(view: HTMLElement, gridTop: number, advance: (dy: number) => boolean) {
   const origin = view.scrollTop;
   const inset = parseFloat(getComputedStyle(view).paddingBottom);
   const base = view.getBoundingClientRect().top + view.clientHeight - gridTop - origin - inset;
@@ -82,7 +81,7 @@ function resizeScroll(view: HTMLElement, gridTop: number, advance: (dy: number) 
   }
   window.addEventListener("wheel", wheel, { capture: true, passive: false });
   return {
-    view, origin, base, track,
+    view, origin, base, inset, track, follow: 0,
     dispose() {
       stop();
       window.removeEventListener("wheel", wheel, true);
@@ -121,7 +120,7 @@ interface CellProps {
   index: number;
   editing: boolean;
   preview?: Preview;
-  snapping: boolean;
+  snapping?: "drag" | "resize";
   children: ReactNode;
 }
 
@@ -141,7 +140,7 @@ const GridCell = memo(function GridCell({ item, index, editing, preview, snappin
   return (
     <motion.div
       data-grid-index={present ? index : undefined}
-      data-resize-snap={snapping || undefined}
+      data-grid-snap={snapping}
       inert={!present}
       aria-hidden={!present}
       className={`react-grid-item ${preview ? dragging ? "react-draggable-dragging" : "resizing" : ""}`}
@@ -175,7 +174,8 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
   const contraction = useRef<Animation | null>(null);
   const active = useRef<Gesture | null>(null);
   const [preview, show] = useState<Preview | null>(null);
-  const [releasedResize, setReleasedResize] = useState<string | null>(null);
+  const [released, setReleased] = useState<{ id: string; kind: "drag" | "resize" }>();
+  const [heldHeight, setHeldHeight] = useState(0);
 
   function start(event: PointerEvent<HTMLDivElement>) {
     const root = event.currentTarget;
@@ -187,15 +187,18 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     event.preventDefault();
     const index = Number(item.dataset.gridIndex);
     const rect = root.getBoundingClientRect();
+    // Re-grabbing during contraction must not change the coordinate system
+    // between pointerdown and pointerup, even for a click with no movement.
+    const shrinking = contraction.current;
+    if (shrinking && shrinking.playState !== "finished" && shrinking.playState !== "idle")
+      setHeldHeight(rect.height);
     root.setPointerCapture(event.pointerId);
-    setReleasedResize(null);
+    setReleased(undefined);
     const action = (handle.dataset.resize ?? "drag") as Action;
     const view = root.closest<HTMLElement>(".petal-canvas");
     active.current = {
       action,
-      resize: view && (action === "s" || action === "se")
-        ? resizeScroll(view, rect.top, update)
-        : undefined,
+      scroll: view && action !== "e" ? gridScroll(view, rect.top, update) : undefined,
       pointer: event.pointerId, start: layout[index], snapshot: layout, index,
       ox: event.clientX - rect.left, oy: event.clientY - rect.top,
       clientX: event.clientX, clientY: event.clientY,
@@ -205,13 +208,13 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
   function update(scrollBy = 0) {
     const state = active.current;
     if (!state || !grid.current) return false;
-    const { start, snapshot, index, action, clientX, clientY, resize } = state;
+    const { start, snapshot, index, action, clientX, clientY, scroll } = state;
     const rect = grid.current.getBoundingClientRect();
-    const previous = resize?.view.scrollTop ?? 0;
+    const previous = scroll?.view.scrollTop ?? 0;
     if (scrollBy < 0 && !previous) return false;
     scrollBy = Math.max(-previous, scrollBy);
     const dx = clientX - rect.left - state.ox;
-    const dy = clientY - rect.top - state.oy + scrollBy;
+    const dy = clientY - rect.top - state.oy + scrollBy - (scroll?.follow ?? 0);
     if (!state.preview && !scrollBy && Math.hypot(dx, dy) < 3) return false;
 
     const step = (rect.width + gap) / columns;
@@ -224,7 +227,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     // A large wheel step may reach a neighbour or the minimum card size.
     // Scroll just the usable part so that the handle stays at the pointer.
     const blocked = dy - (slot.h - start.h) * rowStep;
-    if (blocked * scrollBy > 0) {
+    if (action !== "drag" && blocked * scrollBy > 0) {
       if (Math.abs(blocked) >= Math.abs(scrollBy)) return false;
       scrollBy -= blocked;
     }
@@ -236,24 +239,47 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
       other.x < slot.x + slot.w && other.x + other.w > slot.x &&
       (y < slot.y ? other.y + other.h === slot.y : other.y === slot.y + slot.h),
     );
+    const top = resisted(y, slot.y, rowStep, wallY);
+    const intended = previous + scrollBy - (scroll?.follow ?? 0);
+    let offset = Math.max(0, intended);
+    if (scroll) {
+      // Reserve the page padding under a moving card. For a card taller
+      // than the viewport, follow the grip instead of hiding it above us.
+      const height = slot.h * rowStep - gap;
+      const grip = state.oy - start.y * rowStep;
+      const tail = action === "drag" && height > scroll.view.clientHeight ? grip + gap : height;
+      // Spend the page gutters before giving up on showing a nearly full-height card.
+      const excess = action === "drag" ? Math.max(0, tail - scroll.base) : 0;
+      const headroom = Math.min(excess, scroll.inset);
+      const foot = (action === "drag" ? top : slot.y * rowStep) + tail - (excess - headroom);
+      // If a card begins partially clipped, bring the hidden part into view
+      // over the first two rows of vertical travel. Leave sideways moves alone.
+      const initialFoot = action === "drag" ? foot - top + start.y * rowStep : (start.y + start.h) * rowStep - gap;
+      const hidden = Math.max(0, initialFoot - scroll.origin - scroll.base);
+      const remaining = Math.max(0, 1 - Math.abs(dy) / (2 * rowStep));
+      const upper = action === "drag" ? top + headroom : foot - gap;
+      offset = Math.max(0, Math.min(Math.floor(upper),
+        Math.max(offset, Math.ceil(foot - scroll.base - hidden * remaining ** 2))));
+    }
     const next = {
       items, index, action,
-      extent: resize ? Math.ceil(resize.base + previous + scrollBy) : undefined,
+      extent: scroll ? Math.ceil(scroll.base + offset) : undefined,
       left: resisted(x, slot.x, step, wallX),
-      top: resisted(y, slot.y, rowStep, wallY),
+      top,
       // Unblocked resizes can fall on a half-pixel boundary. Round the original
       // columns plus the pointer delta together to avoid a 1 px WebKit wobble
       // from serializing a fractional number of columns as a percentage.
       span: Number.isInteger(slot.w) ? undefined : `calc(${boundary(start.w)} + ${dx}px)`,
     };
     state.preview = next;
-    if (action === "drag") show(next);
+    if (action === "drag" && offset === previous) show(next);
     else {
       // Settle the new bounds before descendant ResizeObservers (including
       // React Flow) run, and before scrollTop could be clamped to the old end.
       flushSync(() => show(next));
-      if (resize && scrollBy) resize.view.scrollTop = previous + scrollBy;
+      if (scroll && offset !== previous) scroll.view.scrollTop = offset;
     }
+    if (scroll) scroll.follow = scroll.view.scrollTop - intended;
     return true;
   }
 
@@ -263,15 +289,16 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     const movement = event.clientY - state.clientY;
     state.clientX = event.clientX;
     state.clientY = event.clientY;
-    if (update() && movement) state.resize?.track(event.clientY, movement);
+    if (update() && movement) state.scroll?.track(event.clientY, movement);
   }
 
   function end(restore: boolean) {
     const state = active.current;
     if (!state) return;
     active.current = null;
-    state.resize?.dispose();
-    if (restore && state.resize) state.resize.view.scrollTop = state.resize.origin;
+    setHeldHeight(0);
+    state.scroll?.dispose();
+    if (restore && state.scroll) state.scroll.view.scrollTop = state.scroll.origin;
     if (grid.current?.hasPointerCapture(state.pointer)) grid.current.releasePointerCapture(state.pointer);
     show(null);
   }
@@ -286,9 +313,9 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     move(event);
     end(false);
     if (!state.preview) return;
+    setReleased({ id: state.start.i, kind: state.action === "drag" ? "drag" : "resize" });
     if (state.action !== "drag") {
       // Only ease a release. Cancelling must restore the snapshot immediately.
-      setReleasedResize(state.start.i);
       const { i: id, x, y, w, h } = state.preview.items[state.index];
       const width = Math.round(w);
       const height = Math.round(h);
@@ -312,20 +339,16 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
 
   useLayoutEffect(() => {
     if (!editing) return;
-    const viewport = grid.current?.closest(".petal-canvas");
     const escape = (event: KeyboardEvent) => {
       if (!active.current || event.key !== "Escape" || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
       cancel();
     };
-    const scroll = () => { if (!active.current?.resize) update(); };
-    viewport?.addEventListener("scroll", scroll);
     window.addEventListener("keydown", escape, true);
     window.addEventListener("blur", cancel);
     return () => {
-      active.current?.resize?.dispose();
-      viewport?.removeEventListener("scroll", scroll);
+      active.current?.scroll?.dispose();
       window.removeEventListener("keydown", escape, true);
       window.removeEventListener("blur", cancel);
     };
@@ -333,24 +356,27 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
 
   const items = preview?.items ?? layout;
   const dragging = preview?.action === "drag";
-  const height = Math.max(preview?.extent ?? 0, Math.max(bottom(items), bottom(layout)) * rowStep - gap);
-  const previous = useRef({ height, count: layout.length });
+  const height = Math.max(heldHeight, preview?.extent ?? 0, Math.max(bottom(items), bottom(layout)) * rowStep - gap);
+  const previous = useRef({ height, count: layout.length, released, heldHeight });
   useLayoutEffect(() => {
     const node = grid.current;
     const old = previous.current;
-    previous.current = { height, count: layout.length };
+    previous.current = { height, count: layout.length, released, heldHeight };
     if (!node) return;
     // Hold the scroll extent while the old card is fading. As the grid then
     // shrinks, the browser follows its bottom edge without moving other rows.
     const from = contraction.current?.playState === "running" ? node.offsetHeight : old.height;
     contraction.current?.cancel();
-    if (!reduced && layout.length < old.count && from > height) {
+    const removal = layout.length < old.count;
+    const drop = (released && released !== old.released) || (old.heldHeight && !heldHeight);
+    if (!reduced && (removal || drop) && from > height) {
+      const duration = removal ? 290 : Math.min(430, 130 + Math.sqrt(from - height) * 11);
       contraction.current = node.animate(
         [{ height: from + "px" }, { height: height + "px" }],
-        { delay: removalMs, duration: 290, easing: "cubic-bezier(.3,0,.2,1)", fill: "backwards" },
+        { delay: removal ? removalMs : 0, duration, easing: "cubic-bezier(.3,0,.2,1)", fill: "backwards" },
       );
     }
-  }, [height, layout.length, reduced]);
+  }, [height, layout.length, reduced, released, heldHeight]);
 
   return (
     <div
@@ -372,7 +398,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
             index={index}
             editing={editing}
             preview={preview?.index === index ? preview : undefined}
-            snapping={releasedResize === item.i}
+            snapping={released?.id === item.i ? released.kind : undefined}
           >
             {children[index]}
           </GridCell>

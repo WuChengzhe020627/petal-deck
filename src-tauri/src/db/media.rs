@@ -216,6 +216,7 @@ impl DbState {
         space_id: String,
         page_id: String,
         card_id: String,
+        before_item_id: Option<String>,
     ) -> Result<AssetRecord, String> {
         let path = Path::new(path.trim().trim_matches('"'));
         let source = external_file(path, &self.data_dir)?;
@@ -224,7 +225,14 @@ impl DbState {
             .and_then(|n| n.to_str())
             .ok_or("Invalid file name")?;
         let file = fs::File::open(&source).map_err(|e| e.to_string())?;
-        self.save_asset(space_id, page_id, card_id, name.to_owned(), file)
+        self.save_asset(
+            space_id,
+            page_id,
+            card_id,
+            name.to_owned(),
+            before_item_id,
+            file,
+        )
     }
 
     pub fn store_asset(&self, input: StoreAssetInput) -> Result<AssetRecord, String> {
@@ -233,6 +241,7 @@ impl DbState {
             input.page_id,
             input.card_id,
             input.original_name,
+            input.before_item_id,
             Cursor::new(input.bytes),
         )
     }
@@ -243,6 +252,7 @@ impl DbState {
         page_id: String,
         card_id: String,
         original_name: String,
+        before_item_id: Option<String>,
         mut reader: impl Read,
     ) -> Result<AssetRecord, String> {
         if original_name.contains(['/', '\\', ':']) || original_name.chars().any(char::is_control) {
@@ -288,7 +298,20 @@ impl DbState {
             size_bytes: size as i64,
             created_at,
         };
-        data.get_mut("items").and_then(Value::as_array_mut).ok_or("Invalid media card")?.push(json!({
+        let items = data
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .ok_or("Invalid media card")?;
+        // Validate the anchor in the same transaction as the file reference.
+        // A deleted entry must not silently turn an insertion into an append.
+        let index = match before_item_id {
+            Some(anchor) => items
+                .iter()
+                .position(|item| item["id"].as_str() == Some(&anchor))
+                .ok_or("Media insertion target no longer exists")?,
+            None => items.len(),
+        };
+        items.insert(index, json!({
             "id": record.id, "assetId": record.id, "name": record.original_name,
             "mimeType": record.mime_type, "sizeBytes": record.size_bytes, "createdAt": created_at,
         }));

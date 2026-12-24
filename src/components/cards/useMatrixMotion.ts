@@ -58,6 +58,8 @@ function fadeRemoved(table: HTMLTableElement, cells: Map<HTMLTableCellElement, D
 
 export function useMatrixMotion(data: TableCardData) {
   const table = useRef<HTMLTableElement>(null);
+  const focusCell = useRef<({ column: number } | { row: number }) & { adjacent?: boolean }>(undefined);
+  const addRowButton = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion();
   const previous = useRef<Map<HTMLTableCellElement, DOMRect>>(undefined);
 
@@ -83,7 +85,39 @@ export function useMatrixMotion(data: TableCardData) {
     const before = previous.current;
     previous.current = undefined;
     const grid = table.current;
-    if (!grid || !before || reduced) return;
+    const target = focusCell.current;
+    if (!grid) {
+      focusCell.current = undefined;
+      return;
+    }
+    if (target) {
+      const view = grid.parentElement!;
+      const box = view.getBoundingClientRect();
+      const column = "column" in target;
+      const cells = column ? grid.tHead?.rows[0]?.cells : grid.tBodies[0]?.rows[target.row]?.cells;
+      const controls = cells?.[cells.length - 1];
+      const right = box.left + view.clientWidth - (controls?.offsetWidth ?? 0);
+      // Keep the visible columns in place on a horizontally scrolled matrix.
+      // After removing an item, return to a non-destructive action.
+      const cell = column ? cells?.[target.column] : target.adjacent ? controls :
+        Array.from(cells ?? []).find(el => el !== controls && el.getBoundingClientRect().left >= box.left - 1);
+      const field = cell?.querySelector<HTMLElement>(target.adjacent ? "button[aria-expanded]" : "input, textarea, button");
+      field?.focus({ preventScroll: true });
+      focusCell.current = undefined;
+      if (!column && !cells) addRowButton.current?.focus({ preventScroll: true });
+      if (field instanceof HTMLInputElement) field.select();
+      // Keep the new editor below the sticky header. Only move the table's
+      // own scroller, even when this card is low on the page.
+      if (cell) {
+        const rect = (cell === controls && field ? field : cell).getBoundingClientRect();
+        const top = box.top + (column ? 0 : grid.tHead?.offsetHeight ?? 0);
+        const dx = cell === controls ? 0 : rect.width > right - box.left || rect.left < box.left
+          ? rect.left - box.left : Math.max(0, rect.right - right);
+        const dy = column ? 0 : Math.min(0, rect.top - top) + Math.max(0, rect.bottom - box.top - view.clientHeight);
+        if (dx || dy) view.scrollBy({ left: dx, top: dy, behavior: reduced ? "instant" : "smooth" });
+      }
+    }
+    if (!before || reduced) return;
     const after = positions(grid);
     for (const [cell, rect] of after) {
       const old = before.get(cell);
@@ -102,5 +136,5 @@ export function useMatrixMotion(data: TableCardData) {
     }
   }, [data, reduced]);
 
-  return { table, capture };
+  return { table, capture, focusCell, addRowButton };
 }

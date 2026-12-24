@@ -4,6 +4,9 @@ import { createServer } from "vite";
 
 test("English and Simplified Chinese have the same keys and placeholders", async () => {
   const vite = await createServer({
+    // Node runs the locale and staging suites in parallel. Vite publishes
+    // prebundles by renaming a directory, which needs an exclusive destination.
+    cacheDir: "node_modules/.vite-localization-test",
     server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true },
   });

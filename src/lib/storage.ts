@@ -289,12 +289,13 @@ export async function storeMediaFile(params: {
   spaceId: string;
   pageId: string;
   cardId: string;
+  beforeItemId?: string;
   file: File | string;
 }): Promise<MediaItem> {
   const { spaceId, pageId, cardId, file } = params;
   const mimeType = typeof file === "string" ? "" : fileType(file.name);
   if (isTauriRuntime()) {
-    const owner = { spaceId, pageId, cardId };
+    const owner = { spaceId, pageId, cardId, beforeItemId: params.beforeItemId };
     const record = typeof file === "string"
       ? await invoke<AssetRecord>("store_asset_path", { path: file, ...owner })
       : await invoke<AssetRecord>("store_asset", await file.arrayBuffer(), {

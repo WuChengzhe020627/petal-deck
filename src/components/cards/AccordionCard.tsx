@@ -1,10 +1,10 @@
 import { useId, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useI18n } from "@/i18n";
 import { selectionSpring } from "@/lib/motion";
 import type { AccordionCardData } from "@/types/workspace";
 import { CardField, matchesFind, type CardProps } from "./CardFields";
-import { Disclosure, EntryList } from "./EntryList";
+import { AnimatedEntry, Disclosure, EntryList, InsertHere } from "./EntryList";
 import { WebAddress, WebLink } from "./WebLink";
 
 // Preserve the exact source text, including whitespace around units. Inline
@@ -84,7 +84,7 @@ export function AccordionCard({ data, editMode, onChange, findQuery }: CardProps
         </>
       )}
     >
-      {(render, editingId) => (
+      {(render, editingId, insert) => (
         <>
           {!findQuery && categories.length > 0 && (
             <div className="petal-scroll flex gap-1 pb-2" data-find-ignore>
@@ -108,64 +108,67 @@ export function AccordionCard({ data, editMode, onChange, findQuery }: CardProps
               ))}
             </div>
           )}
-          <ol className="divide-y divide-(--card-border)">
-            {data.entries.map((entry, index) => {
-              if (active && active !== entry.category.trim() && editingId !== entry.id) return null;
-              return (
-                <li key={entry.id} className="flex items-start gap-2.5 py-2.5 last:pb-0">
-                  <span
-                    data-find-ignore
-                    className="font-mono-petal text-[11px] text-(--accent-hover) bg-(--accent-soft) rounded-full h-[21px] min-w-[24px] px-1.5 grid place-items-center shrink-0"
-                  >
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  {render(
-                    entry,
-                    index,
-                    <Disclosure
-                      reveal={
-                        matchesFind(entry.detail, findQuery) || matchesFind(entry.source, findQuery)
-                      }
-                      heading={
-                        <>
-                          <span className={`block ${titleStyle}`}>
-                            {entry.title || <span data-find-ignore>{t("accordionCard.untitled")}</span>}
-                          </span>
-                          {!active && entry.category && (
-                            <span className={`block ${categoryStyle}`}>{entry.category}</span>
-                          )}
-                        </>
-                      }
+          <ol className="petal-sort-list divide-y divide-(--card-border) [&>li:first-child>.petal-insert-point]:hidden">
+            <AnimatePresence initial={false}>
+              {data.entries.map((entry, index) => {
+                if (active && active !== entry.category.trim() && editingId !== entry.id) return null;
+                return (
+                  <AnimatedEntry key={entry.id} count={data.entries.length} className="relative flex items-start gap-2.5 py-2.5 last:pb-0">
+                    {editMode && <InsertHere label={t("listCard.insert")} onInsert={() => insert(index)} />}
+                    <span
+                      data-find-ignore
+                      className="font-mono-petal text-[11px] text-(--accent-hover) bg-(--accent-soft) rounded-full h-[21px] min-w-[24px] px-1.5 grid place-items-center shrink-0"
                     >
-                      {(entry.detail || entry.source) && (
-                        <div className="pt-1.5 space-y-1.5">
-                          {entry.detail && (
-                            <div className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-(--ink-body)">
-                              <WithMetrics text={entry.detail} />
-                            </div>
-                          )}
-                          {entry.source && (
-                            <WebLink
-                              address={entry.source}
-                              label={t("accordionCard.openSource")}
-                              className="text-[11.5px] text-(--accent-hover)"
-                            >
-                              <span
-                                className={
-                                  matchesFind(entry.source, findQuery) ? "min-w-0" : "min-w-0 truncate"
-                                }
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    {render(
+                      entry,
+                      index,
+                      <Disclosure
+                        reveal={
+                          matchesFind(entry.detail, findQuery) || matchesFind(entry.source, findQuery)
+                        }
+                        heading={
+                          <>
+                            <span className={`block ${titleStyle}`}>
+                              {entry.title || <span data-find-ignore>{t("accordionCard.untitled")}</span>}
+                            </span>
+                            {!active && entry.category && (
+                              <span className={`block ${categoryStyle}`}>{entry.category}</span>
+                            )}
+                          </>
+                        }
+                      >
+                        {(entry.detail || entry.source) && (
+                          <div className="pt-1.5 space-y-1.5">
+                            {entry.detail && (
+                              <div className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-(--ink-body)">
+                                <WithMetrics text={entry.detail} />
+                              </div>
+                            )}
+                            {entry.source && (
+                              <WebLink
+                                address={entry.source}
+                                label={t("accordionCard.openSource")}
+                                className="text-[11.5px] text-(--accent-hover)"
                               >
-                                {entry.source}
-                              </span>
-                            </WebLink>
-                          )}
-                        </div>
-                      )}
-                    </Disclosure>,
-                  )}
-                </li>
-              );
-            })}
+                                <span
+                                  className={
+                                    matchesFind(entry.source, findQuery) ? "min-w-0" : "min-w-0 truncate"
+                                  }
+                                >
+                                  {entry.source}
+                                </span>
+                              </WebLink>
+                            )}
+                          </div>
+                        )}
+                      </Disclosure>,
+                    )}
+                  </AnimatedEntry>
+                );
+              })}
+            </AnimatePresence>
           </ol>
         </>
       )}

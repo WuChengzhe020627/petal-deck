@@ -5,6 +5,7 @@ import { createServer } from "vite";
 // Load the same TS and grid implementation used by the app, including its
 // aliases and seed assets. No listener, webview, localStorage or vault.
 const vite = await createServer({
+  cacheDir: "node_modules/.vite-staging-test",
   server: { middlewareMode: true, watch: null, hmr: false, ws: false },
   optimizeDeps: { noDiscovery: true },
 });
@@ -168,6 +169,10 @@ test("Status colors, translated presets and user labels remain independent acros
   assert.equal(showsDots(city), false);
   assert.equal(tableStatus("Ready", city), undefined);
   assert.equal(showsDots({ ...city, showDots: true }), true);
+  const bilingual = { ...status, ...withOptions(status, [...original, "进行中"]) };
+  assert.equal(tableStatus("Active", bilingual), undefined);
+  assert.equal(tableStatus("进行中", bilingual), undefined);
+  assert.equal(tableStatus("Ready", bilingual), "Ready");
 });
 
 test("A swap reserves stationary neighbors and cannot overwrite an edit, deletion or new obstacle", () => {

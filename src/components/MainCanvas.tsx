@@ -45,7 +45,7 @@ interface MainCanvasProps {
   fileMatches?: Map<string, AssetSnippet>;
   onFind: (count: { current: number; total: number }) => void;
   uploads: Record<string, "busy" | "failed">;
-  onUpload: (cardId: string, files: (File | string)[]) => void;
+  onUpload: (cardId: string, files: (File | string)[], beforeItemId?: string) => void;
   onRenamePage: (pageId: string, title: string) => void;
   onAddCard: (type: CardType) => void;
   onUpdateCard: (cardId: string, patch: Partial<CardRecord>) => void;
@@ -244,7 +244,7 @@ function CanvasPage({
                     findQuery={findQuery}
                     fileMatches={fileMatches}
                     upload={uploads[card.id]}
-                    onUpload={(files) => onUpload(card.id, files)}
+                    onUpload={(files, before) => onUpload(card.id, files, before)}
                     data={card.data as MediaCardData}
                     editMode={editMode}
                     onChange={(data) => onUpdateCard(card.id, { data })}

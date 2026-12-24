@@ -166,6 +166,22 @@ async function checkPicker(page, mode, query, first, second) {
     "A filtered result from outside the visible rows should arrive close to its destination");
   await input.press("Escape");
   await input.waitFor({ state: "hidden" });
+  const ring = () => page.locator("#" + mode + "-trigger").evaluate(trigger => {
+    const wrapper = getComputedStyle(trigger.parentElement);
+    return trigger === document.activeElement && getComputedStyle(trigger).outlineStyle === "none" &&
+      parseFloat(wrapper.borderRadius) > 0 && wrapper.boxShadow !== "none";
+  });
+  assert.ok(await ring(), "Only the rounded picker should draw the keyboard focus ring");
+  if (mode === "embedding") {
+    for (const method of ["pointer", "keyboard"]) {
+      await page.locator("#embedding-trigger").click();
+      await input.fill("text-embedding-3-small");
+      if (method === "pointer") await page.locator("#embedding-options-0").click();
+      else await input.press("Enter");
+      await input.waitFor({ state: "hidden" });
+      assert.ok(await ring(), method + " model selection returned a square focus outline");
+    }
+  }
 }
 
 export async function testPanelContinuity(page) {

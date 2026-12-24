@@ -22,6 +22,7 @@ export function BookmarkCard(props: CardProps<BookmarkCardData>) {
       {...props}
       blank={blank}
       addLabel={t("bookmarkCard.add")}
+      insertLabel={t("bookmarkCard.insert")}
       removeLabel={t("bookmarkCard.remove")}
       fallback={<EmptyCard>{t("bookmarkCard.empty")}</EmptyCard>}
     >

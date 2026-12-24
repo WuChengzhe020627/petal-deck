@@ -19,11 +19,12 @@ import { testUpdater } from "./update.mjs";
 import { testEditGeometry } from "./editGeometry.mjs";
 import { testMultiEntries } from "./multiEntries.mjs";
 import { testMatrixOptions } from "./matrixOptions.mjs";
-import { testResizeScroll } from "./resizeScroll.mjs";
+import { testDragScroll, testResizeScroll } from "./resizeScroll.mjs";
 import { testFlowMotion } from "./flowMotion.mjs";
 import { testEntryOrdering } from "./entryOrdering.mjs";
 import { testPanelContinuity } from "./panelContinuity.mjs";
 import { testMatrixContinuity } from "./matrixContinuity.mjs";
+import { testListInsert, testMatrixInsert, testNarrowMatrix } from "./insertion.mjs";
 import { testLanguage, testRewrite } from "./m31.mjs";
 import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
@@ -132,6 +133,9 @@ for (const engine of [chromium, webkit]) {
         assert.deepEqual(errors, []);
       });
       page.setDefaultTimeout(8000);
+      // WebKit starts a new process for each isolated page. Allow a cold
+      // boot without extending the timeout for any interactive control.
+      page.setDefaultNavigationTimeout(30000);
       if (desktop) {
         await page.addInitScript((snap) => {
           window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -179,7 +183,7 @@ for (const engine of [chromium, webkit]) {
         }),
       );
       await page.goto(server.resolvedUrls.local[0]);
-      await page.locator(".petal-prosemirror").first().waitFor();
+      await page.locator(".petal-prosemirror").first().waitFor({ timeout: 30000 });
       return page;
     }
 
@@ -272,6 +276,8 @@ for (const engine of [chromium, webkit]) {
       testMatrixOptions(await open(t, workspace())));
     test("[motion] resizing at the bottom scrolls the canvas and supports wheel input", async (t) =>
       testResizeScroll(await open(t, workspace())));
+    test("[motion] whole-card dragging follows the foot and both grips ease back on release", async (t) =>
+      testDragScroll(await open(t, workspace())));
     test("[motion] flowchart resize stays stable and removal fades without delayed writes", async (t) =>
       testFlowMotion(await open(t, workspace())));
     test("[motion] entry order follows pointer and keyboard without saving drafts", async (t) =>
@@ -280,6 +286,12 @@ for (const engine of [chromium, webkit]) {
       testPanelContinuity(await open(t, workspace())));
     test("[motion] matrix menus, types, selections and confirmed removal remain continuous", async (t) =>
       testMatrixContinuity(await open(t, workspace())));
+    test("[motion] matrix insertion and row reordering preserve complete records", async (t) =>
+      testMatrixInsert(await open(t, workspace())));
+    test("[motion] list insertion anchors drafts and respects hidden guide categories", async (t) =>
+      testListInsert(await open(t, workspace())));
+    test("[motion] narrow matrix controls, drop targets and validation stay visible", async (t) =>
+      testNarrowMatrix(await open(t, workspace())));
     test("language changes preserve drafts, localize search and persist across reload", async (t) =>
       testLanguage(await open(t, workspace())));
     test("Lumen rewrites marked text and confirms exact deletions after reload", async (t) =>

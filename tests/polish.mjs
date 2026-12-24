@@ -6,6 +6,7 @@ export async function testPolish(page) {
   await page.reload();
   const canvas = page.locator(".petal-canvas");
   await canvas.waitFor();
+  await page.locator(".petal-splash").waitFor({ state: "detached" });
   const verifyFade = async (top, bottom) => {
     await page.waitForFunction(([a, b]) => {
       const el = document.querySelector(".petal-canvas");
@@ -22,13 +23,20 @@ export async function testPolish(page) {
   await verifyFade(32, 0);
 
   const row = page.locator("nav .petal-sidebar-row").first();
+  // The panel starts at the row height until its first ResizeObserver
+  // delivery. Wait for the measured contents before testing the reverse.
+  const expanded = () => page.waitForFunction(() => {
+    const panel = document.querySelector("nav .petal-delete-panel");
+    return panel && panel.clientHeight >= panel.firstElementChild.offsetHeight &&
+      getComputedStyle(panel).opacity === "1";
+  });
   const normal = await row.evaluate(el => el.getBoundingClientRect().height);
   const title = await btn("Board", row).locator(".truncate").boundingBox();
   await row.hover();
   await btn("Delete page", row).click();
   const cancel = btn("Cancel", row);
   await cancel.waitFor();
-  await page.waitForTimeout(380);
+  await expanded();
   const question = await row.getByText('Delete "Board"?', { exact: true }).boundingBox();
   assert.ok(Math.abs(title.x - question.x) <= 1, "Confirmation should align with the page name");
   const frames = await cancel.evaluate(async (button) => {
@@ -58,7 +66,7 @@ export async function testPolish(page) {
   await lastRow.hover();
   await btn("Delete page", lastRow).click();
   await btn("Cancel", lastRow).waitFor();
-  await page.waitForTimeout(420);
+  await expanded();
   const drift = await btn("Cancel", lastRow).evaluate(async button => {
     const row = button.closest(".petal-sidebar-row");
     const bottom = row.getBoundingClientRect().bottom;

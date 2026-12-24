@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
-import { ArrowLeft, ArrowRight, Check, Pencil, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Columns2PlusLeft, Columns2PlusRight, Pencil, Plus, Rows2PlusTop, Trash2, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { selectionSpring, surfaceTransition } from "@/lib/motion";
 import { columnOptions, dotColor, showsDots, tableStatus, withOptions } from "@/lib/tableStatus";
@@ -8,7 +8,7 @@ import type { TableCardData, TableColumnDef, TableColumnKind } from "@/types/wor
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { CardAction } from "./CardFields";
 import { EditTools } from "./EditTools";
-import { ConfirmRemoval, TablePopover } from "./TablePopover";
+import { ConfirmRemoval, DuplicateOption, TablePopover } from "./TablePopover";
 
 const kinds = ["text", "status", "mono"] as const;
 const kindLabels = { text: "typeText", status: "typeStatus", mono: "typeMono" } as const;
@@ -45,13 +45,14 @@ interface TableOptionsProps {
   rowId?: string;
   onEditOptions: () => void;
   onMove: (delta: -1 | 1) => void;
+  onInsert: (index: number) => void;
   onDelete: () => void;
   onChange: (data: TableCardData) => void;
   onClose: () => void;
 }
 
 export function TableOptions({
-  anchor, data, column, rowId, onEditOptions, onMove, onDelete, onChange, onClose,
+  anchor, data, column, rowId, onEditOptions, onMove, onInsert, onDelete, onChange, onClose,
 }: TableOptionsProps) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
@@ -96,9 +97,11 @@ export function TableOptions({
   return (
     <TablePopover anchor={anchor} position={position} placement={editing ? "column" : "cell"} onClose={onClose}>
       {editing ? (
-        <div className="petal-fade-in">
-          <div className="flex items-center gap-0.5 mb-1">
-            <span className="flex-1 min-w-0 truncate px-1.5 font-medium text-(--ink-primary)">{label}</span>
+        <div className="petal-fade-in @container/column">
+          <div className="flex flex-wrap items-center gap-0.5 mb-1">
+            <span className="flex-1 min-w-0 @max-[188px]/column:basis-full truncate px-1.5 font-medium text-(--ink-primary)">{label}</span>
+            <CardAction icon={Columns2PlusLeft} label={t("tableCard.insertLeft")} disabled={deleting} onClick={() => onInsert(position)} />
+            <CardAction icon={Columns2PlusRight} label={t("tableCard.insertRight")} disabled={deleting} onClick={() => onInsert(position + 1)} />
             <CardAction icon={ArrowLeft} label={t("tableCard.moveLeft")} disabled={deleting || position === 0} onClick={() => onMove(-1)} />
             <CardAction icon={ArrowRight} label={t("tableCard.moveRight")} disabled={deleting || position === data.columns.length - 1} onClick={() => onMove(1)} />
             <CardAction icon={Trash2} label={t("tableCard.deleteColumn")} aria-expanded={deleting} danger
@@ -221,10 +224,12 @@ function OptionEditor({ data, column, options, onChange }: {
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
+  const [inserting, setInserting] = useState<{ before: string; draft: string }>();
+  const insertField = useRef<HTMLInputElement>(null);
   const [rename, setRename] = useState<{ name: string; draft: string }>();
   const [removing, setRemoving] = useState<string>();
   const list = useRef<HTMLDivElement>(null);
-  const restore = useRef<{ index: number; action: "rename" | "remove" }>(undefined);
+  const restore = useRef<{ index: number; action: "rename" | "remove" | "insert" }>(undefined);
   // A label can change. Keep the row and its underline alive until the
   // editor closes, including when a renamed value becomes available again.
   const added = useRef<string>(undefined);
@@ -237,6 +242,8 @@ function OptionEditor({ data, column, options, onChange }: {
     name !== except && (name.trim() === value || display(name).trim() === value));
   const value = draft.trim();
   const conflict = duplicate(value);
+  const inserted = inserting?.draft.trim() ?? "";
+  const insertConflict = duplicate(inserted);
   const renamed = rename?.draft.trim() ?? "";
   const collision = duplicate(renamed, rename?.name);
   const usage = removing ? data.rows.filter(row => row.cells[column.id] === removing).length : 0;
@@ -254,22 +261,29 @@ function OptionEditor({ data, column, options, onChange }: {
   });
 
   function cancel() {
-    if (rename) restore.current = { index: options.indexOf(rename.name), action: "rename" };
+    if (inserting) restore.current = { index: options.indexOf(inserting.before), action: "insert" };
+    else if (rename) restore.current = { index: options.indexOf(rename.name), action: "rename" };
     else if (removing) restore.current = { index: options.indexOf(removing), action: "remove" };
     else setDraft("");
     setRename(undefined);
     setRemoving(undefined);
+    setInserting(undefined);
   }
 
-  function add() {
-    if (!value || conflict) return;
+  function add(index = options.length, name = value) {
+    if (!name || duplicate(name) || index < 0) return;
     setRename(undefined);
     setRemoving(undefined);
+    setInserting(undefined);
     added.current = crypto.randomUUID();
-    setKeys([...keys, added.current]);
-    onChange(withOptions(column, [...options, value]));
-    setDraft("");
-    input.current?.focus({ preventScroll: true });
+    setKeys([...keys.slice(0, index), added.current, ...keys.slice(index)]);
+    onChange(withOptions(column, [...options.slice(0, index), name, ...options.slice(index)]));
+    if (index === options.length) {
+      setDraft("");
+      input.current?.focus({ preventScroll: true });
+    } else {
+      restore.current = { index, action: "insert" };
+    }
   }
 
   function replace(previous: string, next: string) {
@@ -293,13 +307,14 @@ function OptionEditor({ data, column, options, onChange }: {
   return (
     <div className="pt-1" onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape" && (rename || removing || draft)) {
+      if (event.key === "Escape" && (rename || removing || inserting || draft)) {
         event.preventDefault();
         event.stopPropagation();
         cancel();
       } else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
         event.preventDefault();
         if (event.target === input.current) add();
+        else if (inserting) add(options.indexOf(inserting.before), inserted);
         else save();
       }
     }}>
@@ -325,10 +340,10 @@ function OptionEditor({ data, column, options, onChange }: {
           className="min-w-0 flex-1 text-[12px] outline-none placeholder:text-(--ink-muted)"
           onChange={event => setDraft(event.target.value)}
         />
-        <CardAction icon={Plus} label={t("tableCard.addOption")} disabled={!value || conflict} onClick={add} />
+        <CardAction icon={Plus} label={t("tableCard.addOption")} disabled={!value || conflict} onClick={() => add()} />
       </div>
       <EditTools open={conflict}>
-        <div role="alert" className="pt-1 px-1 text-[11px] text-(--danger)">{t("tableCard.duplicateOption")}</div>
+        <DuplicateOption />
       </EditTools>
       <div ref={list} className="mt-1">
         <AnimatePresence initial={false}>
@@ -337,6 +352,28 @@ function OptionEditor({ data, column, options, onChange }: {
             const confirming = removing === name;
             return (
               <ChoiceRow key={keys[index] ?? name} added={!!added.current && added.current === keys[index]} confirming={confirming}>
+                <EditTools open={inserting?.before === name}>
+                  <div className="flex items-center gap-1 pl-2 min-h-7">
+                    <span className="petal-name-line min-w-0 flex-1">
+                      <input
+                        ref={insertField}
+                        autoFocus
+                        aria-label={t("tableCard.insertOption")}
+                        aria-invalid={insertConflict}
+                        placeholder={t("tableCard.addOption")}
+                        className="block w-full bg-transparent outline-none placeholder:text-(--ink-muted)"
+                        value={inserting?.draft ?? ""}
+                        onChange={event => setInserting({ before: name, draft: event.target.value })}
+                      />
+                    </span>
+                    <CardAction icon={X} label={t("tableCard.cancel")} onClick={cancel} />
+                    <CardAction icon={Check} label={t("tableCard.saveOption")} disabled={!inserted || insertConflict}
+                      onClick={() => add(index, inserted)} />
+                  </div>
+                  <EditTools open={insertConflict}>
+                    <DuplicateOption />
+                  </EditTools>
+                </EditTools>
                 <div className="flex gap-1 items-center min-h-7 pl-2">
                   <span className="flex-1 flex items-center min-w-0">
                     <OptionDot column={column} value={name} />
@@ -362,11 +399,22 @@ function OptionEditor({ data, column, options, onChange }: {
                     </div>
                   ) : (
                     <div inert={confirming} className={`flex transition-opacity ${confirming ? "opacity-0" : "[@media(hover:hover)]:opacity-0 group-hover/option:opacity-100 focus-within:opacity-100"}`}>
+                      <CardAction icon={Rows2PlusTop} data-action="insert" label={t("tableCard.insertOption")} onClick={() => {
+                        if (inserting?.before === name) {
+                          insertField.current?.focus({ preventScroll: true });
+                          return;
+                        }
+                        setRemoving(undefined);
+                        setRename(undefined);
+                        setInserting({ before: name, draft: inserting?.draft ?? "" });
+                      }} />
                       <CardAction icon={Pencil} data-action="rename" label={t("tableCard.renameOption")} onClick={() => {
+                        setInserting(undefined);
                         setRemoving(undefined);
                         setRename({ name, draft: display(name) });
                       }} />
                       <CardAction icon={Trash2} data-action="remove" label={t("tableCard.removeOption")} danger onClick={() => {
+                        setInserting(undefined);
                         setRename(undefined);
                         if (data.rows.some(row => row.cells[column.id] === name)) setRemoving(name);
                         else replace(name, "");
@@ -375,7 +423,7 @@ function OptionEditor({ data, column, options, onChange }: {
                   )}
                 </div>
                 <EditTools open={editing && collision}>
-                  <div role="alert" className="px-2 pb-1 text-[11px] text-(--danger)">{t("tableCard.duplicateOption")}</div>
+                  <DuplicateOption />
                 </EditTools>
                 <EditTools open={confirming}>
                   <ConfirmRemoval choice message={t("tableCard.clearCells", { count: usage })}

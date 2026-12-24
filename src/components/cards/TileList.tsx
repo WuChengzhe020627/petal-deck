@@ -8,7 +8,7 @@ import { orderedTiles, setTileOrder } from "@/lib/tiles";
 import { EntryGrip } from "./EntryGrip";
 import { CardAction, type CardProps } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
-import { AddEntry, AnimatedEntry } from "./EntryList";
+import { AddEntry, AnimatedEntry, focusEntry, InsertHere } from "./EntryList";
 
 function RemoveTile({ label, onRemove }: { label: string; onRemove: () => void }) {
   const { t } = useI18n();
@@ -42,10 +42,11 @@ function RemoveTile({ label, onRemove }: { label: string; onRemove: () => void }
 type Entry<T> = { id: string | null; value: T };
 
 export function TileList<T extends object>({
-  data, editMode, onChange, blank, addLabel, removeLabel, fallback, children,
+  data, editMode, onChange, blank, addLabel, insertLabel, removeLabel, fallback, children,
 }: CardProps<TileData<T>> & {
   blank: T;
   addLabel: string;
+  insertLabel: string;
   removeLabel: string;
   fallback: ReactNode;
   children: (entry: T, full: boolean, patch: (key: keyof T, value: string) => void) => ReactNode;
@@ -53,7 +54,7 @@ export function TileList<T extends object>({
   const { t } = useI18n();
   const surface = useEditSurface(editMode);
   const focusNew = useRef(false);
-  const [draft, setDraft] = useState<Entry<T>>();
+  const [draft, setDraft] = useState<Entry<T> & { before?: string | null }>();
   const [expanded, setExpanded] = useState<string | null>();
   const fields = Object.keys(blank) as (keyof T)[];
   const empty = (row: T) => !fields.some(field => String(row[field] ?? "").trim());
@@ -63,7 +64,10 @@ export function TileList<T extends object>({
   // to the save queue, search index or a pending Lumen proposal's baseline.
   const rows = all.filter(row => !empty(row.value) ||
     (editMode && (row.id === expanded || (!supplied.length && row.id === null))));
-  if (editMode && draft && !rows.some(row => row.id === draft.id)) rows.push(draft);
+  if (editMode && draft && !rows.some(row => row.id === draft.id)) {
+    const position = rows.findIndex(item => item.id === draft.before);
+    rows.splice(position < 0 ? rows.length : position, 0, draft);
+  }
   const multiple = rows.length > 1;
 
   useLayoutEffect(() => {
@@ -74,32 +78,28 @@ export function TileList<T extends object>({
     }
     if (!focusNew.current || !surface.current) return;
     focusNew.current = false;
-    const row = surface.current.querySelector<HTMLElement>("li:not([inert]):last-child");
-    const first = row?.querySelector<HTMLElement>("input, textarea");
-    first?.focus({ preventScroll: true });
-    const target = row && row.offsetHeight <= surface.current.clientHeight ? row : first;
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    focusEntry(surface.current, surface.current.querySelector<HTMLElement>("li:not([inert]):has([data-tile-draft])"));
   }, [editMode, draft, surface]);
 
-  function add() {
+  function add(before?: string | null) {
     const unused = all.find(row => empty(row.value));
     // Reuse an empty record from an older workspace without dropping its ID
     // or extension fields. Whitespace alone never promotes a new draft.
     const next = draft ?? unused ?? { id: crypto.randomUUID(), value: blank };
-    if (!supplied.length || draft || rows.some(row => row.id === next.id)) {
-      surface.current?.querySelector<HTMLElement>("li:not([inert]):last-child :is(input, textarea)")?.focus();
+    if (!supplied.length || (!draft && rows.some(row => row.id === next.id))) {
+      surface.current?.querySelector<HTMLElement>("li:not([inert]) :is(input, textarea)")?.focus();
       return;
     }
     focusNew.current = true;
     setExpanded(undefined);
-    setDraft(next);
+    setDraft({ ...next, before });
   }
 
   function change(row: Entry<T>, field: keyof T, value: string) {
     const { id } = row;
     const next = { ...row.value, [field]: value };
     if (row === draft && empty(next)) {
-      setDraft({ id, value: next });
+      setDraft({ ...draft, value: next });
       return;
     }
     if (empty(row.value) || !value) setExpanded(id);
@@ -110,10 +110,13 @@ export function TileList<T extends object>({
       : { ...data, additional: extra.some(item => item.id === id)
           ? extra.map(item => item.id === id ? { ...item, [field]: value } : item)
           : [...extra, { ...next, id }] };
-    if (row === draft && all.some(item => item.id === id) && all.at(-1)?.id !== id) {
-      // An old blank may have lived in the middle. Keep the user's new
-      // field where it opened when committing the first character.
-      onChange(setTileOrder<T>(updated, [...all.filter(item => item.id !== id).map(item => item.id), id]));
+    if (row === draft) {
+      // A legacy empty record can live anywhere. Place it relative to the
+      // chosen neighbor on the first real edit. null is a valid root ID.
+      const ids = all.filter(item => item.id !== id).map(item => item.id);
+      const position = ids.findIndex(other => other === draft.before);
+      ids.splice(position < 0 ? ids.length : position, 0, id);
+      onChange(setTileOrder<T>(updated, ids));
     } else onChange(updated);
   }
 
@@ -141,7 +144,7 @@ export function TileList<T extends object>({
         {!rows.length ? fallback : (
           <ul className="petal-sort-list min-h-full flex flex-col justify-center divide-y divide-(--card-border)">
             <AnimatePresence initial={false}>
-              {rows.map(row => {
+              {rows.map((row, index) => {
                 const isEmpty = empty(row.value);
                 const partial = !isEmpty && fields.some(field => !row.value[field]);
                 const full = editMode && (isEmpty || (partial && expanded === row.id));
@@ -151,7 +154,10 @@ export function TileList<T extends object>({
                     count={rows.length}
                     className="relative shrink-0 py-3"
                   >
-                    <div className={multiple ? "pr-[72px] @max-[265px]/card:pr-12" : "pr-6"}>
+                    {editMode && index > 0 && !draft && !isEmpty && (
+                      <InsertHere label={insertLabel} onInsert={() => add(row.id)} />
+                    )}
+                    <div data-tile-draft={row === draft ? "" : undefined} className={multiple ? "pr-[72px] @max-[265px]/card:pr-12" : "pr-6"}>
                       {children(row.value, full, (field, value) => change(row, field, value))}
                     </div>
                     <EditTools open={editMode} overlay="top-2.5 items-start">
@@ -177,7 +183,7 @@ export function TileList<T extends object>({
         )}
       </div>
       <div className="shrink-0 h-8">
-        <AddEntry editMode={editMode} onAdd={add} label={addLabel} />
+        <AddEntry editMode={editMode} onAdd={() => add()} label={addLabel} />
       </div>
     </div>
   );

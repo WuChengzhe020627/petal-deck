@@ -229,6 +229,7 @@ export const en = {
     connection: "From {source} to {target}",
   },
   listCard: {
+    insert: "Insert entry here",
     reorder: "Reorder entry",
     reorderHint: "Drag or use the up and down arrows",
     editEntry: "Edit entry",
@@ -262,6 +263,7 @@ export const en = {
     untitled: "Untitled entry",
   },
   metricCard: {
+    insert: "Insert metric here",
     add: "Add metric",
     remove: "Remove metric",
     value: "Value",
@@ -270,6 +272,7 @@ export const en = {
     citation: "Citation",
   },
   bookmarkCard: {
+    insert: "Insert link here",
     add: "Add link",
     remove: "Remove link",
     title: "Link title",
@@ -300,6 +303,13 @@ export const en = {
   tableCard: {
     addRow: "Row",
     addColumn: "Column",
+    insertLeft: "Insert column left",
+    insertRight: "Insert column right",
+    insertRow: "Insert row",
+    above: "Insert row above",
+    below: "Insert row below",
+    reorder: "Reorder row",
+    insertOption: "Insert option above",
     columnNamePlaceholder: "Column",
     cellPlaceholder: "Value",
     pasteHint: "Paste TSV/CSV from Excel",
@@ -338,6 +348,7 @@ export const en = {
   mediaCard: {
     dropZone: "Drop images or files here",
     browse: "Add files",
+    insert: "Insert files before this item",
     images: "Gallery",
     documents: "Documents",
     openFile: "Open",

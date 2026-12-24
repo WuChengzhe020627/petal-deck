@@ -21,6 +21,7 @@ export function MetricCard(props: CardProps<MetricCardData>) {
       {...props}
       blank={blank}
       addLabel={t("metricCard.add")}
+      insertLabel={t("metricCard.insert")}
       removeLabel={t("metricCard.remove")}
       fallback={<div className={`h-full flex items-center ${styles.value}`} data-find-ignore>—</div>}
     >

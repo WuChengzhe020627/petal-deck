@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
-import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Plus, Rows2PlusBottom, Rows2PlusTop, Trash2 } from "lucide-react";
 import { columnOptions, STATUS_VALUES, withOptions } from "@/lib/tableStatus";
 import { useI18n } from "@/i18n";
 import type { TableCardData, TableColumnDef, TableRowItem } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { InlineField } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
+import { EntryGrip } from "./EntryGrip";
 import { OptionLabel, TableOptions } from "./TableOptions";
 import { ConfirmRemoval, TablePopover } from "./TablePopover";
 import { useMatrixMotion } from "./useMatrixMotion";
@@ -18,7 +19,7 @@ interface TableCardProps {
   onChange: (next: TableCardData) => void;
 }
 
-type Menu = { id: number; column?: string; row?: string; anchor: HTMLButtonElement };
+type Menu = { id: number; column?: string; row?: string; insert?: boolean; anchor: HTMLButtonElement };
 
 function parseDelimitedText(raw: string): string[][] {
   const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd();
@@ -64,13 +65,13 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const surface = useEditSurface(editMode);
   const [menu, setMenu] = useState<Menu>();
   const menuId = useRef(0);
-  const { table, capture } = useMatrixMotion(data);
-  const rowToRemove = menu?.row && !menu.column ? data.rows.findIndex(row => row.id === menu.row) : -1;
+  const { table, capture, focusCell, addRowButton } = useMatrixMotion(data);
+  const activeRow = menu?.row && !menu.column ? data.rows.findIndex(row => row.id === menu.row) : -1;
   const column = menu && data.columns.find(c => c.id === menu.column);
   const close = () => setMenu(undefined);
-  function toggle(anchor: HTMLButtonElement, column: string | undefined, row?: string) {
+  function toggle(anchor: HTMLButtonElement, column: string | undefined, row?: string, insert = false) {
     if (menu?.anchor === anchor) close();
-    else setMenu({ id: ++menuId.current, column, row, anchor });
+    else setMenu({ id: ++menuId.current, column, row, anchor, insert });
   }
 
   useLayoutEffect(() => {
@@ -96,7 +97,9 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
 
   const removeColumn = (colId: string) => {
     if (data.columns.length <= 1) return;
-    capture({ column: data.columns.findIndex(col => col.id === colId) });
+    const index = data.columns.findIndex(col => col.id === colId);
+    focusCell.current = { column: Math.min(index, data.columns.length - 2), adjacent: true };
+    capture({ column: index });
     onChange({
       ...data,
       columns: data.columns.filter((c) => c.id !== colId),
@@ -108,16 +111,18 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
     });
   };
 
-  const addColumn = () => {
+  const addColumn = (index = data.columns.length) => {
+    close();
     capture();
+    focusCell.current = { column: index };
     const newCol: TableColumnDef = {
-      id: `col-${crypto.randomUUID().slice(0, 6)}`,
+      id: `col-${crypto.randomUUID()}`,
       label: `${t("tableCard.columnNamePlaceholder")} ${data.columns.length + 1}`,
       kind: "text",
     };
     onChange({
       ...data,
-      columns: [...data.columns, newCol],
+      columns: [...data.columns.slice(0, index), newCol, ...data.columns.slice(index)],
       rows: data.rows.map((r) => ({
         ...r,
         cells: { ...r.cells, [newCol.id]: "" },
@@ -125,24 +130,33 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
     });
   };
 
-  const addRow = () => {
+  const addRow = (index = data.rows.length) => {
+    close();
     capture();
+    focusCell.current = { row: index };
     const cells: Record<string, string> = {};
     for (const col of data.columns) {
       cells[col.id] = col.kind === "status" && !col.options ? "Planned" : "";
     }
     const newRow: TableRowItem = {
-      id: `row-${crypto.randomUUID().slice(0, 6)}`,
+      id: `row-${crypto.randomUUID()}`,
       cells,
     };
-    onChange({ ...data, rows: [...data.rows, newRow] });
+    onChange({ ...data, rows: [...data.rows.slice(0, index), newRow, ...data.rows.slice(index)] });
+  };
+
+  const moveRow = (from: number, to: number) => {
+    const rows = data.rows.slice();
+    rows.splice(to, 0, ...rows.splice(from, 1));
+    onChange({ ...data, rows });
   };
 
   const removeRow = () => {
-    if (rowToRemove < 0) return;
+    if (activeRow < 0 || menu?.insert) return;
     close();
-    capture({ row: rowToRemove + 1 });
-    onChange({ ...data, rows: data.rows.filter((_, i) => i !== rowToRemove) });
+    focusCell.current = { row: Math.min(activeRow, data.rows.length - 2), adjacent: true };
+    capture({ row: activeRow + 1 });
+    onChange({ ...data, rows: data.rows.filter((_, i) => i !== activeRow) });
   };
 
   const updateCell = (rowId: string, colId: string, value: string) => {
@@ -167,7 +181,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
     const nextCols = [...data.columns];
     while (nextCols.length < maxColsNeeded) {
       nextCols.push({
-        id: `col-${crypto.randomUUID().slice(0, 6)}`,
+        id: `col-${crypto.randomUUID()}`,
         label: `${t("tableCard.columnNamePlaceholder")} ${nextCols.length + 1}`,
         kind: "text",
       });
@@ -176,7 +190,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
     const nextRows = data.rows.map((r) => ({ ...r, cells: { ...r.cells } }));
     while (nextRows.length < startRowIdx + matrix.length) {
       nextRows.push({
-        id: `row-${crypto.randomUUID().slice(0, 6)}`,
+        id: `row-${crypto.randomUUID()}`,
         cells: {},
       });
     }
@@ -206,11 +220,24 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   return (
     <div className="h-full flex flex-col @container">
       {/* Open Borderless Editorial Table (Horizontal Hairlines Only) */}
-      <div ref={surface} className="relative flex-1 petal-scroll">
+      <div ref={surface} className={`relative flex-1 petal-scroll @container/matrix ${editMode ? "scroll-pr-11" : ""}`}>
         <table
           ref={table}
           className="w-full table-fixed border-collapse text-left"
-          style={{ minWidth: data.columns.length * 105 + 20 }}
+          style={{ minWidth: `calc(${data.columns.length} * clamp(60px, 100cqw - 44px, 105px) + 44px)` }}
+          onFocus={event => {
+            // WebKit's Tab navigation can leave a header behind the sticky
+            // tools. Structural edits already reveal their field smoothly.
+            if (focusCell.current) return;
+            const view = surface.current;
+            const cell = event.target.closest<HTMLTableCellElement>("th, td");
+            if (!view || !cell?.nextElementSibling || !event.target.matches(":focus-visible")) return;
+            const rect = cell.getBoundingClientRect();
+            const left = view.getBoundingClientRect().left;
+            const right = left + view.clientWidth - (cell.parentElement?.lastElementChild?.clientWidth ?? 0);
+            const dx = rect.left < left ? rect.left - left : Math.max(0, rect.right - right);
+            if (Math.abs(dx) >= 1) view.scrollLeft += dx;
+          }}
         >
           <thead className="sticky top-0 z-10 bg-(--card-surface) shadow-[0_1px_var(--card-border)] transition-colors duration-200">
             <tr>
@@ -252,13 +279,13 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                   )}
                 </th>
               ))}
-              <th aria-hidden className="w-5" />
+              <th aria-hidden className={`sticky right-0 z-10 w-11 transition-colors duration-150 ${editMode ? "bg-(--card-surface)" : "pointer-events-none bg-transparent"}`} />
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-(--card-border)">
+          <tbody className="petal-sort-list divide-y divide-(--card-border)">
             {data.rows.map((row, rowIdx) => (
-              <tr key={row.id} className="group/tr hover:bg-(--accent-soft)/35 transition-colors">
+              <tr key={row.id} data-row={row.id} className="hover:bg-(--accent-soft)/35 transition-colors">
                 {data.columns.map((col, colIdx) => {
                   const val = row.cells[col.id] ?? "";
                   if (col.kind === "status") {
@@ -311,20 +338,29 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                     </td>
                   );
                 })}
-                <td className="relative w-5">
+                <td className={`sticky right-0 z-[1] w-11 transition-colors duration-150 ${editMode ? "petal-row-actions" : "pointer-events-none bg-transparent"}`}>
                   {editMode && (
-                    <div className="absolute top-1/2 -translate-y-1/2 right-0 flex">
-                      <PetalTooltip label={t("tableCard.deleteRow")}>
-                        <button
-                          type="button"
-                          aria-label={t("tableCard.deleteRow")}
-                          aria-expanded={rowToRemove === rowIdx}
-                          onClick={event => toggle(event.currentTarget, undefined, row.id)}
-                          className="opacity-0 group-hover/tr:opacity-100 aria-expanded:opacity-100 focus-visible:opacity-100 w-5 h-5 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--danger) transition-opacity"
-                        >
-                          <Trash2 className="w-3 h-3" strokeWidth={1.6} />
-                        </button>
-                      </PetalTooltip>
+                    <div className="petal-row-tools absolute top-1/2 -translate-y-1/2 right-0 flex items-center">
+                      {data.rows.length > 1 && <EntryGrip label={t("tableCard.reorder")} onMove={moveRow} />}
+                      <div className="flex flex-col">
+                        {[true, false].map(insert => {
+                          const Icon = insert ? Plus : Trash2;
+                          const label = t(insert ? "tableCard.insertRow" : "tableCard.deleteRow");
+                          return (
+                            <PetalTooltip key={label} label={label}>
+                              <button
+                                type="button"
+                                aria-label={label}
+                                aria-expanded={activeRow === rowIdx && menu?.insert === insert}
+                                onClick={event => toggle(event.currentTarget, undefined, row.id, insert)}
+                                className={`size-5 rounded-full grid place-items-center text-(--ink-muted) transition-colors hover:bg-(--accent-soft) ${insert ? "hover:text-(--accent)" : "hover:text-(--danger)"}`}
+                              >
+                                <Icon className="size-3" strokeWidth={1.6} />
+                              </button>
+                            </PetalTooltip>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </td>
@@ -351,6 +387,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                 if (anchor) setMenu({ id: menu.id, column: column.id, anchor });
               }}
               onMove={delta => moveColumn(data.columns.indexOf(column), delta)}
+              onInsert={addColumn}
               onDelete={() => {
                 close();
                 removeColumn(column.id);
@@ -362,16 +399,26 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
               onClose={close}
             />
           )}
-          {editMode && menu && rowToRemove >= 0 && (
+          {editMode && menu && activeRow >= 0 && (
             <TablePopover key={menu.id} anchor={menu.anchor} placement="row" onClose={close}>
-              <ConfirmRemoval
-                message={t("tableCard.confirmRow", { n: rowToRemove + 1 })}
+              {menu.insert ? ([Rows2PlusTop, Rows2PlusBottom].map((Icon, delta) => (
+                <button
+                  key={delta}
+                  type="button"
+                  className="flex items-center gap-2 text-left h-8 w-full px-2 rounded-[8px] hover:bg-(--accent-soft) transition-colors"
+                  onClick={() => addRow(activeRow + delta)}
+                >
+                  <Icon className="size-3.5 text-(--accent)" strokeWidth={1.6} />
+                  {t(delta ? "tableCard.below" : "tableCard.above")}
+                </button>
+              ))) : <ConfirmRemoval
+                message={t("tableCard.confirmRow", { n: activeRow + 1 })}
                 onCancel={() => {
                   menu.anchor.focus({ preventScroll: true });
                   close();
                 }}
                 onConfirm={removeRow}
-              />
+              />}
             </TablePopover>
           )}
         </AnimatePresence>,
@@ -383,8 +430,9 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
         <div className="pt-2 flex items-center justify-between gap-2 @container">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
+              ref={addRowButton}
               type="button"
-              onClick={addRow}
+              onClick={() => addRow()}
               className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
             >
               <Plus className="w-3 h-3 text-(--accent)" strokeWidth={1.9} />
@@ -392,7 +440,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
             </button>
             <button
               type="button"
-              onClick={addColumn}
+              onClick={() => addColumn()}
               className="h-6 px-2 rounded-[6px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
             >
               <Plus className="w-3 h-3 text-(--accent)" strokeWidth={1.9} />

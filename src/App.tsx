@@ -28,6 +28,7 @@ import {
   deleteCard,
   deletePage,
   deleteSpace,
+  fileType,
   hideToTray,
   loadWorkspace,
   quitApp,
@@ -465,10 +466,11 @@ export function App() {
     });
   };
 
-  const handleUpload = (cardId: string, files: (File | string)[]) => {
+  const handleUpload = (cardId: string, files: (File | string)[], before?: string) => {
     if (!files.length || uploads[cardId] === "busy") return;
     setUploads((prev) => ({ ...prev, [cardId]: "busy" }));
-    // Flush any pending removals before appending files to the same card.
+    // Resolve a stable neighbor on each write so a multi-file insertion
+    // preserves picker order, even while the user is on a different page.
     void saves.flush().catch(() => {});
     saves.enqueue(async () => {
       let failed = false;
@@ -476,10 +478,19 @@ export function App() {
         const card = liveCards.current.find((c) => c.id === cardId);
         if (!card) break;
         try {
-          const item = await storeMediaFile({ spaceId: activeSpaceId, pageId: card.pageId, cardId, file });
+          const anchor = (card.data as MediaCardData).items.find(item => item.id === before);
+          if (before !== undefined && !anchor) { failed = true; break; }
+          // The gallery and the document list have independent display order.
+          const beforeItemId = anchor && (typeof file === "string" ||
+            fileType(file.name).startsWith("image/") === anchor.mimeType.startsWith("image/"))
+            ? anchor.id : undefined;
+          const item = await storeMediaFile({ spaceId: activeSpaceId, pageId: card.pageId, cardId, file, beforeItemId });
           const latest = liveCards.current.find((c) => c.id === cardId);
           if (!latest) break;
-          const data = { ...latest.data, items: [...(latest.data as MediaCardData).items, item] };
+          const items = (latest.data as MediaCardData).items.slice();
+          const index = items.findIndex(existing => existing.id === beforeItemId);
+          items.splice(index < 0 ? items.length : index, 0, item);
+          const data = { ...latest.data, items };
           const next = { ...latest, data, updatedAt: item.createdAt };
           if (!isTauriRuntime()) await upsertCard(next);
           setCards((prev) => prev.map((c) => c.id === cardId ? next : c));
@@ -615,8 +626,10 @@ export function App() {
 
   return (
     <I18nProvider locale={config.locale}>
+      {/* Only the inner viewports scroll. A focus reveal during a rail
+          transition must never pan the entire shell or dismiss a menu. */}
       <div
-        className={`relative h-screen w-screen flex flex-col overflow-hidden petal-shell-bg ${
+        className={`relative h-screen w-screen flex flex-col overflow-clip petal-shell-bg ${
           hostPlatform === "windows" && !isMaximized
             ? "border border-[#E7CFD7]"
             : ""

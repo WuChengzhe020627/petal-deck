@@ -241,6 +241,7 @@ pub struct StoreAssetInput {
     pub page_id: String,
     pub card_id: String,
     pub original_name: String,
+    pub before_item_id: Option<String>,
     #[serde(skip)]
     pub bytes: Vec<u8>,
 }

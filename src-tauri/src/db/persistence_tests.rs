@@ -200,6 +200,7 @@ fn upload(bytes: &[u8]) -> StoreAssetInput {
         page_id: "p".into(),
         card_id: "media".into(),
         original_name: "memo.md".into(),
+        before_item_id: None,
         bytes: bytes.to_vec(),
     }
 }
@@ -615,11 +616,59 @@ fn media_reference_lifetime_and_atomic_upload() -> Test {
 }
 
 #[test]
+fn media_insertion_keeps_picker_order_and_rejects_stale_neighbors() -> Test {
+    let root = tempdir()?;
+    let db = fixture(&root.path().join("workspace"));
+    let mut media = card("media", json!({"items":[], "extra":"retained"}));
+    media.h = 16;
+    db.upsert_card(&media)?;
+    let first = db.store_asset(upload(b"First file"))?;
+    let last = db.store_asset(upload(b"Last file"))?;
+    let mut middle = upload(b"Indexable inserted content");
+    middle.before_item_id = Some(last.id.clone());
+    let second = db.store_asset(middle.clone())?;
+    let path = root.path().join("third.txt");
+    fs::write(&path, "From a path")?;
+    let third = db.store_asset_path(
+        &path.to_string_lossy(),
+        "s".into(),
+        "p".into(),
+        "media".into(),
+        Some(last.id.clone()),
+    )?;
+    let check = || -> Test {
+        let workspace = db.load_workspace()?;
+        let data = &workspace.cards[0].data;
+        let ids: Vec<_> = data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [&first.id, &second.id, &third.id, &last.id]);
+        assert_eq!(data["extra"], "retained");
+        assert_eq!(workspace.assets.len(), 4);
+        assert_eq!(db.search_cards("Indexable")?, ["media"]);
+        Ok(())
+    };
+    check()?;
+    middle.before_item_id = Some("removed".into());
+    assert!(db.store_asset(middle).is_err());
+    assert_eq!(fs::read_dir(&db.files_dir)?.count(), 4);
+    check()?;
+    let backup = db.export_vault(false)?;
+    db.import_vault(&backup)?;
+    check()?;
+    Ok(())
+}
+
+#[test]
 fn pasted_paths_copy_local_files_and_only_open_vault_documents() -> Test {
     let root = tempdir()?;
     let db = fixture(&root.path().join("workspace"));
     db.upsert_card(&card("media", json!({"items":[]})))?;
-    let attach = |path: &str| db.store_asset_path(path, "s".into(), "p".into(), "media".into());
+    let attach =
+        |path: &str| db.store_asset_path(path, "s".into(), "p".into(), "media".into(), None);
     let source = root.path().join("Project brief.MARKDOWN");
     fs::write(&source, "Chapter one")?;
     let saved = attach(&format!(" \"{}\" ", source.display()))?;
@@ -677,6 +726,7 @@ fn allowed_files_share_one_policy_for_both_upload_routes_and_opening() -> Test {
             "s".into(),
             "p".into(),
             "media".into(),
+            None,
         )?;
         for item in [dropped, pasted] {
             assert_eq!(item.mime_type, mime, "{ext}");
@@ -739,7 +789,8 @@ fn dangerous_and_unrecognized_types_never_reach_the_vault() -> Test {
                 &source.to_string_lossy(),
                 "s".into(),
                 "p".into(),
-                "media".into()
+                "media".into(),
+                None
             )
             .is_err(),
             "{suffix}"

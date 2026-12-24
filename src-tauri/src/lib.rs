@@ -117,9 +117,10 @@ async fn store_asset_path(
     space_id: String,
     page_id: String,
     card_id: String,
+    before_item_id: Option<String>,
 ) -> Result<AssetRecord, String> {
     run_db(app, move |db| {
-        db.store_asset_path(&path, space_id, page_id, card_id)
+        db.store_asset_path(&path, space_id, page_id, card_id, before_item_id)
     })
     .await
 }
@@ -496,7 +497,14 @@ mod tests {
         let body = InvokeBody::Raw(vec![0, 255, 128, 13, 10]);
         let input = upload_input(encoded.as_bytes(), &body).unwrap();
         assert_eq!(input.original_name, "研究笔记.pdf");
+        assert!(input.before_item_id.is_none());
         assert_eq!(input.bytes, [0, 255, 128, 13, 10]);
+        let anchored = BASE64.encode(
+            r#"{"spaceId":"s","pageId":"p","cardId":"c","originalName":"新.pdf","beforeItemId":"file-3"}"#,
+        );
+        let inserted = upload_input(anchored.as_bytes(), &body).unwrap();
+        assert_eq!(inserted.before_item_id.as_deref(), Some("file-3"));
+        assert_eq!(inserted.bytes, input.bytes);
         assert!(upload_input(b"!", &body).is_err());
         assert!(
             upload_input(encoded.as_bytes(), &InvokeBody::Json(serde_json::json!({}))).is_err()

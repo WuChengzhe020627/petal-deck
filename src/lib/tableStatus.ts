@@ -1,4 +1,5 @@
 import type { TableColumnDef, TableRowItem, TableStatusValue } from "@/types/workspace";
+import { zhCN } from "@/i18n/zh-CN";
 
 export const STATUS_VALUES: TableStatusValue[] = [
   "Active",
@@ -18,7 +19,12 @@ const presetTone: Record<TableStatusValue, number> = {
 // Only built-in labels are localized. A custom value named "Ready" is user text.
 export function tableStatus(value: string, column?: TableColumnDef) {
   const labels = column?.options ? column.presetLabels ?? [] : STATUS_VALUES;
-  return labels.find(status => status === value && STATUS_VALUES.includes(status));
+  const preset = labels.find(status => status === value && STATUS_VALUES.includes(status));
+  // A custom choice can match a preset's translation in another locale.
+  // Keep both visible values distinct, including in page and global search.
+  if (preset && column?.options && optionIndex(column).has(zhCN.tableCard.statusOptions[preset]))
+    return undefined;
+  return preset;
 }
 
 export function showsDots(column: TableColumnDef) {

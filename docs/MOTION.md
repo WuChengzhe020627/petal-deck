@@ -9,7 +9,8 @@ Motion should make it clear what changed and where to continue working. An uncha
 | Switch Edit and Done | Leave the reading layout in place. Fade overlay controls in and out over 160 ms. Reserve their width in both modes. | `EditTools`, `useEditSurface`, `TileList` |
 | Rename a label | Keep the name and editor on the same baseline. Reveal a 1 px underline from the left in 200 ms. Retract it toward the left on save, cancel and Escape. | `.petal-name-line` in `src/index.css`, `InlineRename` |
 | Show a field or ask for confirmation | Keep the selected name mounted. Expand only the space beneath it over 190–230 ms and fade in the new controls. Reverse on cancel. | `EditTools`, `ContentHeight`, `ConfirmRemoval` |
-| Add an item | Let the item rise 9 px from below over 280 ms, with a shorter fade. Focus the first field and reveal it in its own scroller. | `AnimatedEntry` in `EntryList.tsx` |
+| Add an item | Let the item rise 9 px from below over 280 ms, with a shorter fade. Keep existing siblings keyed and let them move aside. Focus the first field and reveal it in its own scroller. | `AnimatedEntry`, `InsertHere`, `focusEntry` in `EntryList.tsx` |
+| Add or remove a diagram step | Introduce the inner step from 6 px below over 220 ms. Fade a removed step and its connections together over 170 ms. Leave the outer transform to React Flow. | `FlowchartCard.css` |
 | Reorder items | The held row tracks the pointer directly. Neighbors yield over 190 ms. On release or keyboard movement, settle from the painted positions over 220 ms. | `EntryGrip`, `nudgeEntry` |
 | Change a choice or filter a list | Fade a changed value for 170 ms. Keep unchanged rows. Move a surviving result by at most one visible row over 210 ms. Limit arrivals from outside the list to 5 px. | `.petal-fade-in`, `FilterOption`, `revealOption` |
 | Change a matrix | Column types keep the same widths. After a structural edit, measure visible cells before and after the change. Translate surviving cells for 245 ms. Removed text fades for 130 ms. | `TablePopover`, `useMatrixMotion` |
@@ -17,6 +18,7 @@ Motion should make it clear what changed and where to continue working. An uncha
 | Open a menu | Attach to the trigger with a small offset and scale. Keep column actions inside the card where space permits. Release focus and pointer targets as the 110 ms exit starts. | `popoverMotion`, `EditPopover` |
 | Switch a page or Space | Fade the previous page over 105 ms. Introduce the destination from 11 px below over 320 ms, slowing into place. | `MainCanvas` |
 | Change a panel or the canvas | Synchronize rails and grid over 260 ms. Track a resize directly, settling to the grid over 130 ms. Fade a removed card for 180 ms before contracting the grid over 290 ms. | `railTransition`, `BentoGrid` |
+| Drag at a canvas edge | Follow the card's bottom when it fits. Keep the grip visible on taller cards. After release, ease away spare height over 130–430 ms according to distance. A new grip freezes the current height. | `gridScroll` in `BentoGrid` |
 
 Use the constants in [motion.ts](../src/lib/motion.ts) for the shared springs and surface easing. Keep timing in one place for each pattern. Add a pattern here when a new interaction has different constraints.
 

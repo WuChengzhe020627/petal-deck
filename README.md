@@ -10,13 +10,17 @@ Choose **Card** to add a rich note, matrix, media vault, directory, flowchart, t
 
 In **Edit**, hover over a card or focus it with the keyboard to reveal its tools. Choose **Delete card** and confirm, or use **Cancel** or **Escape** to keep the card. The upper and lower page edges fade while more content is available in that direction.
 
-New cards start on white. Use the palette to change a card's background. Existing cards and duplicates keep their colors. When resizing with the bottom or lower-right handle, hold the pointer near the canvas edge to scroll, or turn the wheel while dragging. **Escape** restores the original size and scroll position.
+New cards start on white. Use the palette to change a card's background. Existing cards and duplicates keep their colors.
+
+Drag the grip beside a card title to move the card. The canvas follows the lower edge of a card that fits in the window. For a taller card the grip stays in view. When moving a card or resizing from the bottom or lower-right corner, hold near the canvas edge or turn the wheel to scroll. **Escape** restores the layout and scroll position.
 
 - **Bookmark** and **Metric Tile** can hold several items. Choose **Add link** or **Add metric** in Edit. The pencil reveals empty fields on a partially filled item. Choosing Done leaves an untouched new item out of the card.
-- **Timeline** lets you insert an event with the **+** between two events. The new date field receives focus. **Add event** still appends to the end.
-- To reorder links, metrics or timeline events, drag the dotted grip next to an item. Hold near a list edge to scroll. Press **Escape** to cancel. You can also focus the grip and press **Up** or **Down**.
+- Use the **+** between entries to insert a link, metric, timeline event, directory entry or handbook section. The new entry opens for editing. The button at the bottom still appends to the end.
+- In **Media & File Vault**, use the **+** on an image or file, or drop files on it, to insert before that item. Images and documents appear in separate groups. Files of the other kind go to the end of their group.
+- To reorder links, metrics, timeline events or matrix rows, drag the dotted grip next to an item. Hold near a list edge to scroll. Press **Escape** to cancel. You can also focus the grip and press **Up** or **Down**.
 - **Comparison Matrix** supports **Text**, **Code** and **Option**. Code uses fixed-width characters for paths and IDs. Option lets you pick one value per cell. Converting a City column keeps existing city names as choices. **Color dots** can be set separately for each list.
-- In the column menu, use **Add option** for a new value. Choose the pencil beside an existing choice to rename it in place across the column. Press Enter to save or Escape to cancel. Removing a choice in use asks before clearing the affected cells. Removing a row or column also requires confirmation.
+- Use the **+** at the right of a matrix row to insert above or below it. The column menu offers insertion on either side. **Row** and **Column** at the bottom append to the end.
+- In the column menu, use **Add option** to append a choice, or the **+** beside a choice to insert above it. Choose the pencil to rename a choice in place across the column. Press Enter to save or Escape to cancel. Removing a choice in use asks before clearing the affected cells. Removing a row or column also requires confirmation.
 
 Flowcharts preserve manual zoom and pan while editing or resizing. Choose **Fit to view** to center the diagram and resume automatic fitting on card resize.
 

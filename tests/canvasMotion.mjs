@@ -89,8 +89,22 @@ export async function testCanvasMotion(page) {
     const samples = [sample()];
     trigger.click();
     const start = performance.now();
+    let checkedFade = false;
     do {
       await new Promise(requestAnimationFrame);
+      // Inspect the real fade before the delayed grid contraction starts,
+      // even if the next paint would skip the entire opacity transition.
+      if (!checkedFade && cell.inert) {
+        const fade = cell.getAnimations().find(a =>
+          a.effect.getKeyframes().some(frame => Number(frame.opacity) === 0));
+        if (fade) {
+          checkedFade = true;
+          const time = fade.currentTime;
+          fade.currentTime = fade.effect.getTiming().duration * .4;
+          samples.push(sample());
+          fade.currentTime = time;
+        }
+      }
       samples.push(sample());
       if (!cell.isConnected && viewport.scrollTop === 0 && !grid.getAnimations().length) break;
     } while (performance.now() - start < 1800);

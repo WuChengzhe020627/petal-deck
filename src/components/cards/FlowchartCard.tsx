@@ -66,6 +66,7 @@ export function FlowchartCard({
   const beforeFind = useRef<Viewport | null>(null);
   const label = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
+  const [newStep, setNewStep] = useState<string>();
   const [preview, setPreview] = useState<CardTint | null>(null);
   const [sizes, setSizes] = useState(new Map<string, Dimensions>());
   const [drag, setDrag] = useState<{ id: string; position: XYPosition } | null>(null);
@@ -87,6 +88,7 @@ export function FlowchartCard({
   useEffect(() => {
     if (!editMode) {
       setSelected(null);
+      setNewStep(undefined);
       setDrag(null);
     }
   }, [editMode]);
@@ -99,14 +101,14 @@ export function FlowchartCard({
         id: item.id,
         type: "step",
         position: drag?.id === item.id ? drag.position : { x: item.x, y: item.y },
-        className: editMode ? undefined : "nopan",
+        className: editMode ? (item.id === newStep ? "petal-flow-enter" : undefined) : "nopan",
         style: editMode ? undefined : { pointerEvents: "auto" },
         measured: sizes.get(item.id),
         selected: item.id === node?.id,
         data: { label: item.label, tint: item.id === node?.id && preview ? preview : item.tint },
         ariaLabel: item.label || t("flowchartCard.node"),
       })),
-    [data.nodes, drag, editMode, node, sizes, preview, t],
+    [data.nodes, drag, editMode, node, sizes, preview, newStep, t],
   );
 
   const edges = useMemo<DiagramEdge[]>(() => {
@@ -288,6 +290,7 @@ export function FlowchartCard({
       x,
       y,
     };
+    setNewStep(next.id);
     onChange({ ...data, nodes: [...data.nodes, next] });
     startLabel({ kind: "node", id: next.id });
     if (!point) {

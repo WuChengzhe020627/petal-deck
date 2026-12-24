@@ -9,9 +9,15 @@ import { PetalTooltip } from "../ui/PetalTooltip";
 type Move = (from: number, to: number) => void;
 
 function rowsFor(handle: HTMLElement) {
-  const current = handle.closest("li")!;
-  const rows = Array.from(current.parentElement!.querySelectorAll<HTMLLIElement>(":scope > li:not([inert]):has([data-entry-grip])"));
+  const current = handle.closest<HTMLElement>("li, tr")!;
+  const rows = Array.from(current.parentElement!.querySelectorAll<HTMLElement>(":scope > :is(li, tr):not([inert]):has([data-entry-grip])"));
   return { current, rows, from: rows.indexOf(current) };
+}
+
+function visibleRows(view: HTMLElement, control: HTMLElement) {
+  const box = view.getBoundingClientRect();
+  const header = control.closest("table")?.tHead?.offsetHeight ?? 0;
+  return { top: box.top + header, bottom: box.top + view.clientHeight, height: view.clientHeight - header };
 }
 
 // Read the painted position before changing DOM order. The residual distance
@@ -31,7 +37,7 @@ function settle(rows: HTMLElement[], reduced: boolean, change: () => void, focus
     focus.focus({ preventScroll: true });
     const view = focus.closest<HTMLElement>(".petal-scroll");
     if (view) {
-      const box = view.getBoundingClientRect();
+      const box = visibleRows(view, focus);
       const grip = focus.getBoundingClientRect();
       view.scrollTop += Math.min(0, grip.top - box.top - 3) + Math.max(0, grip.bottom - box.bottom + 3);
     }
@@ -56,7 +62,7 @@ export function nudgeEntry(control: HTMLElement, reduced: boolean, change: () =>
 
 // Only the dedicated grip captures a pointer. Text selection, entry editing
 // and moving the containing card use independent gestures.
-export function EntryGrip({ onMove }: { onMove: Move }) {
+export function EntryGrip({ onMove, label }: { onMove: Move; label?: string }) {
   const { t } = useI18n();
   const reduced = !!useReducedMotion();
   const cancel = useRef<() => void>(undefined);
@@ -81,7 +87,7 @@ export function EntryGrip({ onMove }: { onMove: Move }) {
       }
     }
     const rects = rows.map(row => row.getBoundingClientRect());
-    const bounds = view.getBoundingClientRect();
+    const bounds = visibleRows(view, handle);
     const origin = view.scrollTop;
     const startY = event.clientY;
     let y = startY;
@@ -166,7 +172,8 @@ export function EntryGrip({ onMove }: { onMove: Move }) {
         return;
       }
       if (!save) view!.scrollTop = origin;
-      settle(rows, reduced, () => { if (save && from !== to) commit.current(from, to); });
+      const moved = save && from !== to;
+      settle(rows, reduced, () => { if (moved) commit.current(from, to); }, moved ? handle : undefined);
     }
     function up(e: PointerEvent) {
       if (e.pointerId !== pointer) return;
@@ -194,7 +201,7 @@ export function EntryGrip({ onMove }: { onMove: Move }) {
       <button
         type="button"
         data-entry-grip=""
-        aria-label={t("listCard.reorder")}
+        aria-label={label ?? t("listCard.reorder")}
         aria-keyshortcuts="ArrowUp ArrowDown"
         onPointerDown={start}
         onKeyDown={event => {

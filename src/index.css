@@ -195,6 +195,16 @@ input, textarea, [contenteditable] {
   outline: none;
 }
 
+/* The rounded picker owns its focus ring. A second square outline on the
+   full-width trigger would be clipped by the drawer's rounded corners. */
+.petal-field[data-model-picker] > button[aria-expanded]:focus-visible {
+  outline: none;
+}
+
+.petal-field[data-model-picker]:has(> button[aria-expanded]:focus-visible) {
+  border-color: var(--accent);
+}
+
 .petal-popover {
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--card-border);
@@ -259,11 +269,56 @@ input, textarea, [contenteditable] {
   overflow-anchor: none;
 }
 
-.petal-sort-list > li[data-moving] {
+.petal-drop-before::before {
+  content: "";
+  position: absolute;
+  inset: 0 3px auto;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 999px;
+  pointer-events: none;
+  animation: petalFadeIn 150ms ease-out;
+}
+
+.petal-insert-point button {
+  transition: opacity 150ms ease-out, scale 170ms ease-out, background-color 150ms, border-color 150ms;
+}
+@media (hover: hover) {
+  li:not(:hover, :focus-within) > .petal-insert-point button {
+    opacity: .48;
+    scale: .86;
+  }
+}
+
+.petal-sort-list > :is(li, tr)[data-moving] {
+  position: relative;
   z-index: 3;
   background: var(--card-surface);
   border-radius: 11px;
   box-shadow: 0 1px 3px #54213414, 0 8px 22px -8px #54213433;
+}
+
+.petal-sort-list > tr[data-moving] > td {
+  background: var(--card-surface);
+}
+
+/* Keep the sticky controls opaque over scrolled cells, with the same
+   hover tint as the rest of the row. */
+.petal-row-actions {
+  background-color: var(--card-surface);
+}
+tr:not([data-moving]):hover > .petal-row-actions {
+  background-color: color-mix(in srgb, var(--accent-soft) 35%, var(--card-surface));
+}
+
+.petal-row-tools {
+  transition: opacity 150ms ease-out;
+}
+
+@media (hover: hover) {
+  tr:not(:hover, :focus-within, [data-moving]) .petal-row-tools:not(:has([aria-expanded="true"])) {
+    opacity: 0;
+  }
 }
 
 button.petal-entry-grip:enabled { cursor: grab; }
@@ -548,9 +603,13 @@ article[data-titled="false"] .petal-card-head {
 }
 
 /* The active handle follows the pointer directly. Ease the last fraction on release. */
-.arrange-active [data-resize-snap] {
+.arrange-active [data-grid-snap="resize"] {
   transition: --grid-span 130ms cubic-bezier(.2, .75, .25, 1),
               --grid-height 130ms cubic-bezier(.2, .75, .25, 1);
+}
+
+.arrange-active [data-grid-snap="drag"] {
+  transition: top 130ms cubic-bezier(.2, .75, .25, 1), left 130ms cubic-bezier(.2, .75, .25, 1);
 }
 
 .bento-drag-handle,
