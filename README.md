@@ -4,6 +4,14 @@ PetalDeck is a local-first desktop knowledge workspace built with Tauri, React a
 
 In **Settings → Language**, choose **English** or **简体中文**. The interface changes immediately and remembers the choice. Existing pages, cards and conversations keep their original text.
 
+## Organizing pages
+
+Use **New Folder** beside **Pages** to start a folder. Choose **Folder actions → New Folder** or **New Page** inside it. Each level lists folders first and pages second. A Space supports up to 64 nested levels.
+
+Drag a page onto a folder to put it there, above or below a sibling to reorder it, or onto **Pages** to return it to the top level. The actions menu also offers **Move up**, **Move down** and **Move to**. Deleting a folder moves its contents up one level after confirmation. Deleting a page or Space still deletes its contents.
+
+Search results and Lumen citations show the current path. Selecting one reveals the page even inside a collapsed branch. Folders organize a Space locally. **Current Page** still addresses one page, and **Global** searches across Spaces.
+
 ## Working with cards
 
 Choose **Card** to add a rich note, matrix, media vault, directory, flowchart, timeline, accordion handbook, metric or bookmark. Use **Edit** to arrange and change cards. **Done** returns to reading. In a flowchart, double-click open space to add a node, drag between handles to connect nodes, and select a node or connection to edit it.
@@ -14,11 +22,16 @@ New cards start on white. Use the palette to change a card's background. Existin
 
 Drag the grip beside a card title to move the card. The canvas follows the lower edge of a card that fits in the window. For a taller card the grip stays in view. When moving a card or resizing from the bottom or lower-right corner, hold near the canvas edge or turn the wheel to scroll. **Escape** restores the layout and scroll position.
 
+- **Rich Note** accepts pasted Markdown. Copy plain Markdown with headings, emphasis, lists, pipe tables or LaTeX and paste into an editable note. Many rendered tables and formulas also transfer when the clipboard includes HTML and TeX. For reliable results use the original Markdown. Press **Ctrl/Cmd + Shift + V** to preserve literal markup, or undo a formatted paste in one step. Type `/table`, `/inline` or `/math` to insert a table, inline equation or block equation.
+- Click inside a Note table and choose **Table tools**. Merge down or right, or drag across a rectangular group and merge the selection. Headers stay separate from body cells. Split to restore the original blocks. If you change the number of blocks after merging, splitting keeps all current content in the first cell. Drag a column boundary to resize it. Use the menu to reset widths, insert a row or column on either side, or confirm removal.
+- Select a **Flowchart** node, drag its lower-right grip or focus the grip and use the arrow keys. Hold Shift for a one-pixel step. Escape cancels a drag. Home or a double-click on the grip restores the default size. A long label can still grow vertically.
+- Open a **Media** image and zoom with the wheel, a double-click or **+** and **−**. Drag to pan and press **0** to fit. Switching images resets the view. The file is unchanged.
 - **Bookmark** and **Metric Tile** can hold several items. Choose **Add link** or **Add metric** in Edit. The pencil reveals empty fields on a partially filled item. Choosing Done leaves an untouched new item out of the card.
 - Use the **+** between entries to insert a link, metric, timeline event, directory entry or handbook section. The new entry opens for editing. The button at the bottom still appends to the end.
 - In **Media & File Vault**, use the **+** on an image or file, or drop files on it, to insert before that item. Images and documents appear in separate groups. Files of the other kind go to the end of their group.
 - To reorder links, metrics, timeline events or matrix rows, drag the dotted grip next to an item. Hold near a list edge to scroll. Press **Escape** to cancel. You can also focus the grip and press **Up** or **Down**.
 - **Comparison Matrix** supports **Text**, **Code** and **Option**. Code uses fixed-width characters for paths and IDs. Option lets you pick one value per cell. Converting a City column keeps existing city names as choices. **Color dots** can be set separately for each list.
+- Hover over a matrix cell in Edit and choose **Merge or split cells** to combine adjacent rows in just that column. Matching labels display once. Different values remain visible and individually editable. Splitting retains each row's stored value. Drag a header divider to resize the column and double-click it to restore automatic width.
 - Use the **+** at the right of a matrix row to insert above or below it. The column menu offers insertion on either side. **Row** and **Column** at the bottom append to the end.
 - In the column menu, use **Add option** to append a choice, or the **+** beside a choice to insert above it. Choose the pencil to rename a choice in place across the column. Press Enter to save or Escape to cancel. Removing a choice in use asks before clearing the affected cells. Removing a row or column also requires confirmation.
 
@@ -51,11 +64,11 @@ Ask Lumen to use headings, bold, italics, strikethrough, lists, quotes, inline o
 
 While Lumen writes, a formula can wait for the closing delimiter and a table can wait for its header separator or next complete row. **Staging Preview** uses the note editor's schema to show the proposed content. In **Edit**, type in a table cell or click a formula to edit the original LaTeX with a live preview. Enter saves, Shift+Enter adds a line and Escape cancels. KaTeX runs locally. Unsupported expressions remain readable as source.
 
-Lumen converts Markdown into rich text when it proposes a note. Existing notes keep their stored formatting. Pasting a whole Markdown document into the manual editor does not run the Lumen converter. Raw HTML and external images in answers stay inert. Use verified citation buttons to navigate sources. Numbers in code and equations do not create citations.
+Lumen converts Markdown into rich text when it proposes a note. Existing notes keep their stored formatting. Pasting Markdown in Edit uses the same local parser and does not require an AI request. Raw HTML and external images in answers stay inert. Use verified citation buttons to navigate sources. Numbers in code and equations do not create citations.
 
 ### Review changes before applying
 
-Ask Lumen to extract a timeline, compare options in a matrix or reorganize cards. **Staging Preview** lists the target page and up to 24 proposed changes on the page active when you sent the request. Review the before and after values and layout. Only **Apply to Canvas** writes cards. **Discard** closes a proposal permanently. If a card changed or disappeared, discard and ask again.
+For a web-based board, create a blank page, enable the globe and ask for a few cards with a layout. Web results provide excerpts and may omit content from a requested URL. Create Spaces, folders and pages manually. Ask Lumen to extract a timeline, compare options in a matrix or reorganize cards. **Staging Preview** lists the target page and up to 24 proposed changes on the page active when you sent the request. Review the before and after values and layout. Only **Apply to Canvas** writes cards. **Discard** closes a proposal permanently. If a card changed or disappeared, discard and ask again.
 
 - To update a note, quote the exact phrase and give its replacement. Lumen can append Markdown blocks, replace unique text within one formatting span or remove a complete top-level paragraph. Replacements accept single-line inline formatting. Split edits that cross formatting boundaries. Edit existing formula source manually.
 - Lumen can remove individual table rows, directory or handbook entries, timeline events and flowchart nodes or connections. Removing a node also removes its connections. Review all listed deletions and check the acknowledgment before applying. Reopening the app requires a fresh acknowledgment.

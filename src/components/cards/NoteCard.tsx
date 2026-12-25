@@ -4,6 +4,7 @@ import { AnimatePresence, useReducedMotion } from "framer-motion";
 import { surfaceEasing } from "@/lib/motion";
 import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
+import { createTable } from "@tiptap/extension-table";
 import { NodeSelection } from "@tiptap/pm/state";
 import { Placeholder } from "@tiptap/extensions";
 import {
@@ -16,14 +17,20 @@ import {
   List,
   MessageSquareQuote,
   Quote,
+  Sigma,
   Sparkles,
+  SquareFunction,
+  Table2,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import type { NoteCardData } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { EditPopover } from "./EditTools";
 import { FormulaEditor, type FormulaTarget } from "./FormulaEditor";
+import { insertNoteNode } from "./noteInsert";
 import { isFormula, noteExtensions, parseNote, previewNote } from "./tiptapRich";
+import { notePasteEvents } from "./notePaste";
+import { NoteTableTools } from "./NoteTableTools";
 
 // Render the schema once per proposal. Mounting an editor here would also
 // install keyboard shortcuts, task toggles, and a document observer.
@@ -89,10 +96,13 @@ interface SlashCommandOption {
     | "noteCard.slashTask"
     | "noteCard.slashCallout"
     | "noteCard.slashQuote"
-    | "noteCard.slashCode";
+    | "noteCard.slashCode"
+    | "noteCard.slashTable"
+    | "noteCard.slashBlockMath"
+    | "noteCard.slashInlineMath";
   keywords: string[];
   icon: typeof Heading2;
-  run: (editor: Editor) => void;
+  run: (editor: Editor, openFormula: (target: FormulaTarget) => void, reduced: boolean) => void;
 }
 
 const SLASH_COMMANDS: SlashCommandOption[] = [
@@ -145,6 +155,34 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     icon: Code,
     run: (ed) => ed.chain().focus().toggleCodeBlock().run(),
   },
+  {
+    id: "table",
+    labelKey: "noteCard.slashTable",
+    keywords: ["table", "grid", "表格"],
+    icon: Table2,
+    run: (ed, _openFormula, reduced) => {
+      insertNoteNode(ed, ed.state.selection.from, createTable(ed.schema, 3, 3, true), reduced);
+      ed.view.focus();
+    },
+  },
+  {
+    id: "blockMath",
+    labelKey: "noteCard.slashBlockMath",
+    keywords: ["math", "latex", "equation", "display", "block", "formula", "独立公式", "块级公式"],
+    icon: Sigma,
+    run: (ed, openFormula) => openFormula({
+      pos: ed.state.selection.from, node: ed.schema.nodes.blockMath.create(), baseline: ed.state.doc,
+    }),
+  },
+  {
+    id: "inlineMath",
+    labelKey: "noteCard.slashInlineMath",
+    keywords: ["inline", "math", "latex", "equation", "formula", "行内公式"],
+    icon: SquareFunction,
+    run: (ed, openFormula) => openFormula({
+      pos: ed.state.selection.from, node: ed.schema.nodes.inlineMath.create(), baseline: ed.state.doc,
+    }),
+  },
 ];
 
 // Map the selection and undo steps through the changed range. Replacing the
@@ -168,10 +206,18 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const labels = useRef(t);
   const [focused, setFocused] = useState(false);
   const [formula, setFormula] = useState<FormulaTarget | null>(null);
+  // A second equation can open during the first one's exit. Give it a fresh
+  // dialog so neither the old draft nor the leaving pointer state survives.
+  const formulaKey = useRef(0);
+  const openFormula = (target: FormulaTarget) => {
+    formulaKey.current++;
+    setFormula(target);
+  };
   const [initialContent] = useState(() => parseNote(data.html).toJSON());
   const reduced = useReducedMotion();
   const [slashState, setSlashState] = useState<{
     query: string;
+    inTable: boolean;
     from: number;
     to: number;
   } | null>(null);
@@ -182,9 +228,9 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const filteredSlash = useMemo(() => {
     if (!slashState) return [];
     const q = slashState.query.toLowerCase();
-    if (!q) return SLASH_COMMANDS;
     return SLASH_COMMANDS.filter(
-      (cmd) => t(cmd.labelKey).toLowerCase().includes(q) || cmd.keywords.some((k) => k.includes(q)),
+      (cmd) => !(slashState.inTable && cmd.id === "table") &&
+        (!q || t(cmd.labelKey).toLowerCase().includes(q) || cmd.keywords.some((k) => k.includes(q))),
     );
   }, [slashState, t]);
 
@@ -200,26 +246,28 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     ...noteExtensions(() => labels.current("noteCard.task")),
     Placeholder.configure({ placeholder: () => labels.current("noteCard.placeholder") }),
   ], []);
+  const pasteEvents = useMemo(notePasteEvents, []);
   const editor = useEditor({
     editable: editMode,
     immediatelyRender: false,
     extensions,
     content: initialContent,
     editorProps: {
+      handleDOMEvents: pasteEvents,
       attributes: {
         class: "petal-prosemirror min-h-full",
       },
       handleClickOn: (view, _pos, node, pos) => {
         if (!view.editable || !isFormula(node)) return false;
         view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
-        setFormula({ pos, node });
+        openFormula({ pos, node });
         return true;
       },
       handleKeyDown: (view, event) => {
         if (!editorRef.current?.isEditable || event.isComposing || event.keyCode === 229) return false;
         const selection = view.state.selection;
         if (event.key === "Enter" && selection instanceof NodeSelection && isFormula(selection.node)) {
-          setFormula({ pos: selection.from, node: selection.node });
+          openFormula({ pos: selection.from, node: selection.node });
           return true;
         }
         if (!slashStateRef.current || filteredSlashRef.current.length === 0) {
@@ -323,7 +371,10 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       if (!selection?.isCollapsed) return;
       let node = selection.anchorNode;
       while (node && node.parentNode !== root) node = node.parentNode;
-      if (!(node instanceof HTMLElement)) return;
+      // Table edits already animate the displaced cells. Translating the
+      // following paragraph during resize delivery can toggle the scrollbar
+      // and resize the table again in the same WebKit frame.
+      if (!(node instanceof HTMLElement) || node.classList.contains("petal-note-table")) return;
       const end = viewport.getBoundingClientRect().bottom;
       // Limit travel to the gap between lines so the caret and active
       // paragraph cannot be obscured during a long paste.
@@ -449,19 +500,19 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   function detectSlashTrigger(ed: Editor) {
     if (!ed.isEditable || !ed.isFocused) return;
     const { selection } = ed.state;
-    if (!selection.empty) {
+    if (!selection.empty || ed.isActive("codeBlock") || ed.isActive("code")) {
       setSlashState(null);
       return;
     }
     const $from = selection.$from;
     const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
-    const match = /(?:^|\s)\/([a-z0-9-]*)$/i.exec(textBefore);
+    const match = /(?:^|\s)\/([\p{L}0-9-]*)$/u.exec(textBefore);
     if (match) {
       const query = match[1] ?? "";
       const slashStartOffset = textBefore.lastIndexOf("/");
       const from = $from.start() + slashStartOffset;
       const to = $from.pos;
-      setSlashState({ query, from, to });
+      setSlashState({ query, from, to, inTable: ed.isActive("table") });
       setSlashIndex(0);
     } else {
       setSlashState(null);
@@ -470,9 +521,12 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
 
   function executeSlashCommand(cmd: SlashCommandOption, targetEditor = editorRef.current) {
     if (!targetEditor?.isEditable || !slashStateRef.current) return;
-    const { from, to } = slashStateRef.current;
-    targetEditor.chain().focus().deleteRange({ from, to }).run();
-    cmd.run(targetEditor);
+    const { from, to, query } = slashStateRef.current;
+    const { state } = targetEditor;
+    if (!state.selection.empty || state.selection.from !== to || state.doc.textBetween(from, to) !== "/" + query) return;
+    // A deferred chain().focus() can take focus back from the formula dialog.
+    targetEditor.view.dispatch(state.tr.delete(from, to));
+    cmd.run(targetEditor, openFormula, !!reduced);
     setSlashState(null);
   }
 
@@ -490,6 +544,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               onBlur={(event) => {
                 if (
                   !event.currentTarget.contains(event.relatedTarget) &&
+                  !event.relatedTarget?.closest?.("[data-note-table-tools]") &&
                   event.relatedTarget !== editor.view.dom
                 )
                   setFocused(false);
@@ -510,6 +565,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                   </button>
                 </PetalTooltip>
               ))}
+              <NoteTableTools editor={editor} />
             </div>
           </EditPopover>
         )}
@@ -523,7 +579,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       {createPortal(
         <AnimatePresence>
           {formula && editMode && (
-            <FormulaEditor target={formula} editor={editor} onClose={() => setFormula(null)} />
+            <FormulaEditor key={formulaKey.current} target={formula} editor={editor} onClose={() => setFormula(null)} />
           )}
         </AnimatePresence>,
         document.body,

@@ -1,3 +1,4 @@
+import { firstPageId, neighborPage, validFolders } from "@/lib/folders";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
@@ -32,7 +33,7 @@ import {
   hideToTray,
   loadWorkspace,
   quitApp,
-  reorderPages,
+  organizePages,
   saveConfig,
   storeMediaFile,
   seedWorkspace,
@@ -43,6 +44,7 @@ import {
 } from "@/lib/storage";
 import type {
   AppConfig,
+  FolderRecord,
   CardLayoutPatch,
   CardRecord,
   CardType,
@@ -143,8 +145,6 @@ export function App() {
       }
 
       const firstSpaceId = loadedSpaces[0]?.id ?? "";
-      const firstPageId =
-        loadedPages.find((p) => p.spaceId === firstSpaceId)?.id ?? "";
 
       // Leave native quit available until the workspace and both handlers
       // are ready. A failed load must never persist the default config.
@@ -166,7 +166,7 @@ export function App() {
       setConfig({ ...snap.config, aiPanelCollapsed: true });
       setDataDir(snap.dataDir);
       setActiveSpaceId(firstSpaceId);
-      setActivePageId(firstPageId);
+      setActivePageId(firstPageId(loadedPages, firstSpaceId));
       setReady(true);
     }
 
@@ -288,7 +288,7 @@ export function App() {
     setSpaces(snap.spaces);
     setPages(snap.pages);
     setActiveSpaceId(first?.id ?? "");
-    setActivePageId(snap.pages.find((p) => p.spaceId === first?.id)?.id ?? "");
+    setActivePageId(firstPageId(snap.pages, first?.id));
     setUploads({});
     setEditMode(false);
     changeSearch("");
@@ -297,10 +297,7 @@ export function App() {
   // Space handlers
   const handleSelectSpace = (spaceId: string) => {
     setActiveSpaceId(spaceId);
-    const firstPage = pages
-      .filter((p) => p.spaceId === spaceId)
-      .sort((a, b) => a.orderIndex - b.orderIndex)[0];
-    setActivePageId(firstPage?.id ?? "");
+    setActivePageId(firstPageId(pages, spaceId));
     changeSearch("");
   };
 
@@ -362,23 +359,24 @@ export function App() {
     if (activeSpaceId === spaceId) {
       const nextSpace = remainingSpaces[0];
       setActiveSpaceId(nextSpace?.id ?? "");
-      const nextPage = remainingPages.find((p) => p.spaceId === nextSpace?.id);
-      setActivePageId(nextPage?.id ?? "");
+      setActivePageId(firstPageId(remainingPages, nextSpace?.id));
     }
 
     saves.enqueue(() => deleteSpace(spaceId));
   };
 
   // Page handlers
-  const handleCreatePage = (title: string, templateId: PageTemplateId) => {
-    if (!activeSpaceId) return;
+  const handleCreatePage = (title: string, templateId: PageTemplateId, folderId?: string) => {
+    const space = spaces.find((item) => item.id === activeSpaceId);
+    if (!space || (folderId && !space.folders?.some((folder) => folder.id === folderId))) return;
     const now = Date.now();
     const page: PageRecord = {
       id: crypto.randomUUID(),
       spaceId: activeSpaceId,
       title,
       icon: "file-text",
-      orderIndex: spacePages.length,
+      folderId,
+      orderIndex: (spacePages.at(-1)?.orderIndex ?? -1) + 1,
       createdAt: now,
       updatedAt: now,
     };
@@ -411,25 +409,24 @@ export function App() {
     setCards((prev) => prev.filter((c) => c.pageId !== pageId));
 
     if (activePageId === pageId) {
-      const index = spacePages.findIndex((page) => page.id === pageId);
-      const fallback = spacePages[index + 1] ?? spacePages[index - 1];
+      const fallback = neighborPage(spacePages, pageId);
       setActivePageId(fallback?.id ?? "");
     }
 
     saves.enqueue(() => deletePage(pageId));
   };
 
-  const handleReorderPages = (orderedIds: string[]) => {
-    const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
-    setPages((prev) =>
-      prev.map((p) =>
-        p.spaceId === activeSpaceId && orderMap.has(p.id)
-          ? { ...p, orderIndex: orderMap.get(p.id) ?? p.orderIndex }
-          : p,
-      ),
-    );
+  const handleOrganize = (folders: FolderRecord[], proposed: PageRecord[]) => {
+    const placements = new Map(proposed.map(({ id, folderId }, orderIndex) => [id, { orderIndex, folderId }]));
+    if (proposed.length !== spacePages.length || placements.size !== proposed.length ||
+      !spacePages.every(({ id }) => placements.has(id)) || !validFolders(folders, proposed)) return;
+
+    setSpaces((prev) => prev.map((space) => space.id === activeSpaceId ? { ...space, folders } : space));
+    setPages((prev) => prev.map((page) => page.spaceId === activeSpaceId
+      ? { ...page, ...placements.get(page.id) } : page));
+    // Flush a pending rename ahead of the atomic tree and order change.
     void saves.flush().catch(() => {});
-    saves.enqueue(() => reorderPages(activeSpaceId, orderedIds));
+    saves.enqueue(() => organizePages(activeSpaceId, folders, proposed));
   };
 
   // Card handlers
@@ -698,6 +695,7 @@ export function App() {
           {ready && (
             <>
               <Sidebar
+                searchJump={searchJump}
                 collapsed={config.sidebarCollapsed}
                 width={config.sidebarWidth}
                 spaces={spaces}
@@ -721,10 +719,10 @@ export function App() {
                   setActivePageId(pageId);
                   changeSearch("");
                 }}
-                onCreatePage={(title, tpl) => void handleCreatePage(title, tpl)}
+                onCreatePage={handleCreatePage}
                 onRenamePage={handleRenamePage}
                 onDeletePage={(id) => void handleDeletePage(id)}
-                onReorderPages={(ids) => void handleReorderPages(ids)}
+                onOrganize={handleOrganize}
                 onOpenSettings={() => setSettingsOpen(true)}
               />
 

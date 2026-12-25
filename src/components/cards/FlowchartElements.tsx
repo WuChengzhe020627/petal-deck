@@ -1,5 +1,7 @@
+import { useState } from "react";
 import {
   BaseEdge,
+  type Dimensions,
   EdgeLabelRenderer,
   getBezierPath,
   Handle,
@@ -8,26 +10,32 @@ import {
   type EdgeProps,
   type Node,
   type NodeProps,
-  type XYPosition,
 } from "@xyflow/react";
 import { useI18n } from "@/i18n";
 import { cardInk, cardSurface } from "@/lib/color";
 import type { CardTint } from "@/types/workspace";
+import { NodeSizeGrip } from "./FlowchartSize";
 
-export type DiagramNode = Node<{ label: string; tint: CardTint; leaving?: boolean }, "step">;
+export type DiagramNode = Node<{
+  label: string;
+  tint: CardTint;
+  size: Dimensions;
+  resize?: (next: Dimensions) => void;
+  leaving?: boolean;
+}, "step">;
 export type DiagramEdge = Edge<{ select?: () => void; leaving?: boolean }, "connection">;
-
-export const NODE_WIDTH = 128;
-export const NODE_HEIGHT = 42;
 
 function Step({ data, selected, isConnectable }: NodeProps<DiagramNode>) {
   const { t } = useI18n();
+  const [preview, setPreview] = useState<Dimensions>();
+  const size = preview ?? data.size;
   return (
     <div
-      className={`petal-fixed-ink grid place-items-center rounded-[12px] border px-3 py-2 text-center text-[13px] font-medium text-(--ink-primary) shadow-sm transition-colors [overflow-wrap:anywhere] ${
+      className={`petal-flow-step petal-fixed-ink grid place-items-center rounded-[12px] border px-3 py-[7px] text-center text-[13px] font-medium text-(--ink-primary) shadow-sm [overflow-wrap:anywhere] ${
         selected ? "border-(--accent) ring-2 ring-(--accent)/15" : "border-[#E1CBD3]"
       }`}
-      style={{ width: NODE_WIDTH, minHeight: NODE_HEIGHT, backgroundColor: cardSurface(data.tint) }}
+      style={{ width: size.width, minHeight: size.height, backgroundColor: cardSurface(data.tint) }}
+      data-resizing={preview ? "" : undefined}
       data-ink={cardInk(data.tint)}
       data-find-ignore={data.leaving ? "" : undefined}
     >
@@ -51,6 +59,9 @@ function Step({ data, selected, isConnectable }: NodeProps<DiagramNode>) {
           className={isConnectable ? "" : "opacity-0"}
         />
       ))}
+      {selected && data.resize && (
+        <NodeSizeGrip size={data.size} preview={setPreview} commit={data.resize} />
+      )}
     </div>
   );
 }
@@ -87,10 +98,15 @@ function Connection(props: EdgeProps<DiagramEdge>) {
 
 // Choose the facing ports as nodes move, so reversing an edge or swapping
 // two nodes does not send arrows through the middle of the labels.
-export function facingPorts(from: XYPosition, to: XYPosition) {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  if (Math.abs(dy) > Math.max(0, Math.abs(dx) - NODE_WIDTH + NODE_HEIGHT)) {
+export function facingPorts(from: DiagramNode, to: DiagramNode) {
+  const a = { ...from.data.size, ...from.measured };
+  const b = { ...to.data.size, ...to.measured };
+  const dx = to.position.x - from.position.x + (b.width - a.width) / 2;
+  const dy = to.position.y - from.position.y + (b.height - a.height) / 2;
+  // Compare the gaps between the facing sides, not the top-left coordinates.
+  const gapX = Math.abs(dx) - (a.width + b.width) / 2;
+  const gapY = Math.abs(dy) - (a.height + b.height) / 2;
+  if (dy && gapY > gapX) {
     return {
       sourceHandle: dy > 0 ? Position.Bottom : Position.Top,
       targetHandle: dy > 0 ? Position.Top : Position.Bottom,

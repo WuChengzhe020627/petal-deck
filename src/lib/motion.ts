@@ -25,7 +25,8 @@ export const railTransition = {
 export function popoverMotion(reduced: boolean | null, offset = -3) {
   return {
     initial: reduced ? false : { opacity: 0, scale: 0.975, y: offset },
-    animate: { opacity: 1, scale: 1, y: 0 },
+    // AnimatePresence may reuse a still-exiting popover on a rapid reopen.
+    animate: { opacity: 1, scale: 1, y: 0, pointerEvents: "auto" },
     transition: reduced
       ? { duration: 0 }
       : { ...selectionSpring, opacity: { duration: 0.13 } },

@@ -2,6 +2,7 @@ import { getSchema, Node, type Extensions } from "@tiptap/core";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { DOMParser, DOMSerializer, type Node as DocumentNode } from "@tiptap/pm/model";
+import { columnResizing, updateColumnsOnResize } from "@tiptap/pm/tables";
 import { StarterKit } from "@tiptap/starter-kit";
 import { renderMath } from "@/lib/renderMath";
 import { CalloutExtension } from "./tiptapCallout";
@@ -38,41 +39,81 @@ export function isFormula(node: DocumentNode) {
   return node.type.name === "inlineMath" || node.type.name === "blockMath";
 }
 
-function wrapTable(table: HTMLTableElement, columns: number) {
+function wrapTable(table: HTMLTableElement, node: DocumentNode) {
   const dom = document.createElement("div");
   dom.className = "petal-note-table petal-scroll";
-  dom.style.setProperty("--petal-columns", String(columns));
   table.replaceWith(dom);
   dom.append(table);
-  return dom;
+  const columns = document.createElement("colgroup");
+  table.prepend(columns);
+  updateColumnsOnResize(node, columns, table, 88);
+  return { dom, columns };
 }
 
 const NoteTable = Table.extend({
   renderHTML: () => ["table", ["tbody", 0]],
+  addProseMirrorPlugins() {
+    // The same editor starts read-only and is reused when Edit is toggled.
+    // The plugin checks view.editable at pointer time.
+    return [
+      columnResizing({ View: null, cellMinWidth: 80, defaultCellMinWidth: 88 }),
+      ...this.parent?.() ?? [],
+    ];
+  },
   addNodeView() {
     return ({ node }) => {
       const table = document.createElement("table");
-      const dom = wrapTable(table, node.firstChild?.childCount ?? 1);
+      const { dom, columns } = wrapTable(table, node);
       return {
         dom,
         contentDOM: table.createTBody(),
         update(next) {
           if (next.type !== node.type) return false;
-          dom.style.setProperty("--petal-columns", String(next.firstChild?.childCount ?? 1));
+          updateColumnsOnResize(next, columns, table, 88);
           return true;
         },
-        ignoreMutation: (change) => change.type === "attributes" && change.target === dom,
+        ignoreMutation: (change) => change.type !== "selection" &&
+          (change.target === dom || change.target === table || columns.contains(change.target)),
       };
     };
   },
 });
 
-// Markdown tables are rectangular. Ignore untrusted pasted spans and width
-// hints before ProseMirror allocates a cell map or renders inline attributes.
+// A span can otherwise allocate a huge cell map while opening a pasted table.
+// Save only geometry and paragraph counts. The visible document is the only
+// source of text for splitting, including after later edits.
+function span(cell: HTMLElement, name: "colspan" | "rowspan") {
+  const n = Number(cell.getAttribute(name));
+  if (!Number.isInteger(n) || n < 2 || n > (name === "colspan" ? 32 : 512)) return 1;
+  if (name === "rowspan") {
+    const row = cell.closest("tr");
+    if (!row || row.rowIndex + n > (row.closest("table")?.rows.length ?? 0)) return 1;
+  }
+  return n;
+}
+
 const cellAttributes = () => ({
-  colspan: { default: 1, parseHTML: () => 1 },
-  rowspan: { default: 1, parseHTML: () => 1 },
-  colwidth: { default: null, parseHTML: () => null },
+  colspan: { default: 1, parseHTML: (el: HTMLElement) => span(el, "colspan") },
+  rowspan: { default: 1, parseHTML: (el: HTMLElement) => span(el, "rowspan") },
+  colwidth: {
+    default: null,
+    parseHTML: (el: HTMLElement) => {
+      const widths = el.getAttribute("colwidth")?.split(",").map(Number);
+      return widths?.length === span(el, "colspan") && widths.every(n =>
+        Number.isFinite(n) && (n === 0 || (n >= 80 && n <= 16384))) ? widths : null;
+    },
+  },
+  parts: {
+    default: null,
+    parseHTML: (el: HTMLElement) => {
+      const counts = el.dataset.petalParts?.split(",").map(Number);
+      const size = span(el, "colspan") * span(el, "rowspan");
+      return size > 1 && counts?.length === size && counts.every(n => Number.isSafeInteger(n) && n >= 0)
+        ? counts : null;
+    },
+    renderHTML: (attrs: { parts?: number[] }) =>
+      attrs.parts ? { "data-petal-parts": attrs.parts.join(",") } : {},
+  },
 });
 
 export function noteExtensions(taskLabel: () => string): Extensions {
@@ -111,7 +152,8 @@ export function parseNote(html: string, targetSchema = schema) {
 }
 
 export function previewNote(html: string) {
-  const fragment = serializer.serializeFragment(parseNote(html).content);
+  const doc = parseNote(html);
+  const fragment = serializer.serializeFragment(doc.content);
   for (const link of fragment.querySelectorAll("a")) link.replaceWith(...link.childNodes);
   for (const checkbox of fragment.querySelectorAll("input")) checkbox.disabled = true;
   // The editor inserts its own trailing break for caret placement. Keep even
@@ -121,9 +163,11 @@ export function previewNote(html: string) {
       block.append(document.createElement("br"));
     }
   }
-  for (const table of fragment.querySelectorAll("table")) {
-    wrapTable(table, table.rows[0]?.cells.length ?? 1);
-  }
+  const tables = fragment.querySelectorAll("table");
+  let index = 0;
+  doc.descendants((node) => {
+    if (node.type.name === "table") wrapTable(tables[index++], node);
+  });
   for (const math of fragment.querySelectorAll<HTMLElement>("[data-petal-math]")) {
     renderMath(math, math.textContent ?? "", math.dataset.petalMath === "block");
   }

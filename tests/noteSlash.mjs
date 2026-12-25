@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { button } from "./lumen.mjs";
+
+export async function testNoteSlash(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    const snap = JSON.parse(localStorage.getItem("petaldeck.workspace.v1"));
+    const note = snap.cards.find(c => c.id === "note");
+    snap.cards = [{ ...note, w: 9, h: 26, data: { html: "<p>Opening</p>" } }];
+    localStorage.setItem("petaldeck.workspace.v1", JSON.stringify(snap));
+  });
+  await page.reload();
+  const note = page.locator('[data-card-id="note"] .petal-prosemirror');
+  const formula = page.getByRole("textbox", { name: "LaTeX formula" });
+  const table = note.locator("table");
+  const dialog = page.getByRole("dialog", { name: "LaTeX formula" });
+  const press = key => page.keyboard.press(key);
+  const type = text => page.keyboard.type(text);
+  const command = async (name, label) => {
+    await type("/" + name);
+    await button(page, label).waitFor();
+    await press("Enter");
+  };
+  const focus = () => note.evaluate(el => document.activeElement === el);
+  await note.locator("p").waitFor();
+  await button(page, "Edit").click();
+  await note.locator("p").click();
+  await press("End");
+  await press("Enter");
+  await note.evaluate(el => {
+    const observer = new MutationObserver(() => {
+      const wrapper = el.querySelector(".petal-note-table");
+      if (!wrapper) return;
+      observer.disconnect();
+      const animation = wrapper.getAnimations().find(a => a.id === "note-insert");
+      window.tableFrames = animation?.effect.getKeyframes().map(frame => Number(frame.opacity));
+    });
+    observer.observe(el, { childList: true, subtree: true });
+  });
+  await command("table", "Table");
+  await table.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.tableFrames), [0, 1]);
+  assert.equal(await table.locator("th").count(), 3);
+  assert.equal(await table.locator("td").count(), 6);
+  assert.ok(await focus());
+  await press("ControlOrMeta+z");
+  await table.waitFor({ state: "detached" });
+  assert.equal(await note.innerText().then(text => text.trim()), "Opening");
+  await press("ControlOrMeta+Shift+z");
+  await table.waitFor();
+  await type("Item");
+  await press("Tab");
+  await type("Amount");
+  assert.deepEqual(await table.locator("th").allTextContents(), ["Item", "Amount", ""]);
+
+  // A standalone block at the end should not trap the caret.
+  await note.locator(":scope > p").last().click();
+  await type("Area ");
+  await command("inline", "Inline Formula");
+  await formula.fill("discarded");
+  await press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await focus());
+  assert.equal(await note.locator("[data-petal-math]").count(), 0);
+  await type("/inline");
+  await button(page, "Inline Formula").click();
+  await formula.fill("x^2");
+  await dialog.locator(".katex").waitFor();
+  await press("Enter");
+  await note.locator('[data-petal-math="inline"] .katex').waitFor();
+  await type(" units");
+  assert.ok(await note.locator(":scope > p").last().evaluate(p =>
+    p.firstChild.textContent.trim() === "Area" && p.textContent.endsWith(" units")));
+  await press("Enter");
+  await command("math", "Block Formula");
+  await formula.fill("\\frac{1}{2}");
+  await button(dialog, "Save").click();
+  await note.locator('[data-petal-math="block"] .katex').waitFor();
+  await type("Finish");
+  assert.equal(await note.locator(":scope > p").last().textContent(), "Finish");
+
+  // An external revision invalidates the insertion point while a draft is open.
+  await type(" ");
+  await command("latex", "Block Formula");
+  await formula.fill("stale");
+  await note.evaluate(el => el.editor.commands.insertContent("revision"));
+  await press("Enter");
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await formula.inputValue(), "stale");
+  await press("Escape");
+  await button(page, "Done").click();
+  await page.waitForFunction(() => {
+    const html = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards[0].data.html;
+    return html.includes("revision") && html.includes("x^2") && html.includes("\\frac{1}{2}");
+  });
+  await page.reload();
+  await table.waitFor();
+  assert.equal(await note.locator(".katex").count(), 2);
+  assert.equal(await table.locator("th").first().textContent(), "Item");
+  assert.doesNotMatch(await note.textContent(), /discarded|stale|\/(?:inline|math|table|latex)/);
+}

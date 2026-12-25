@@ -24,6 +24,50 @@
   box-shadow: 0 0 0 4px #c2436b22;
 }
 
+.petal-flow-step {
+  transition: background-color 150ms, border-color 150ms, box-shadow 150ms,
+              width 160ms cubic-bezier(.22,.72,.28,1), min-height 160ms cubic-bezier(.22,.72,.28,1);
+}
+
+.petal-flow-step[data-resizing] {
+  transition-property: background-color, border-color, box-shadow;
+}
+
+.petal-flow-grip {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  display: flex;
+  animation: petalFadeIn 150ms ease-out;
+}
+
+.petal-flow-grip button:enabled {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 8px;
+  touch-action: none;
+  cursor: nwse-resize;
+  background-color: #fff;
+  box-shadow: var(--shadow-active-pill);
+  transition: background-color 150ms, box-shadow 150ms;
+}
+
+.petal-flow-grip button::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  border-bottom-right-radius: 3px;
+}
+
+.petal-flow-grip button:is(:hover, :active) {
+  background-color: var(--accent-soft);
+  box-shadow: 0 0 0 3px #c2436b22;
+}
+
 .petal-diagram :is(.petal-flow-exit, [data-leaving="true"]),
 .petal-diagram .petal-flow-exit * {
   pointer-events: none !important;

@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-
 import { ArrowLeft, ArrowRight, Check, Columns2PlusLeft, Columns2PlusRight, Pencil, Plus, Rows2PlusTop, Trash2, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { selectionSpring, surfaceTransition } from "@/lib/motion";
+import { patchColumn } from "@/lib/matrixCells";
 import { columnOptions, dotColor, showsDots, tableStatus, withOptions } from "@/lib/tableStatus";
 import type { TableCardData, TableColumnDef, TableColumnKind } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
@@ -42,7 +43,7 @@ interface TableOptionsProps {
   anchor: HTMLButtonElement;
   data: TableCardData;
   column: TableColumnDef;
-  rowId?: string;
+  rowIds?: string[];
   onEditOptions: () => void;
   onMove: (delta: -1 | 1) => void;
   onInsert: (index: number) => void;
@@ -52,14 +53,14 @@ interface TableOptionsProps {
 }
 
 export function TableOptions({
-  anchor, data, column, rowId, onEditOptions, onMove, onInsert, onDelete, onChange, onClose,
+  anchor, data, column, rowIds, onEditOptions, onMove, onInsert, onDelete, onChange, onClose,
 }: TableOptionsProps) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
-  const editing = !rowId;
+  const editing = !rowIds;
   const [deleting, setDeleting] = useState(false);
   const deleteTrigger = useRef<HTMLButtonElement>(null);
-  const selected = data.rows.find(row => row.id === rowId)?.cells[column.id] ?? "";
+  const selected = data.rows.find(row => row.id === rowIds?.[0])?.cells[column.id] ?? "";
   const options = columnOptions(column, data.rows);
   const position = data.columns.indexOf(column);
   const label = column.label || t("tableCard.columnNamePlaceholder");
@@ -67,7 +68,7 @@ export function TableOptions({
   function updateColumn(patch: Partial<TableColumnDef>, rows = data.rows) {
     onChange({
       ...data,
-      columns: data.columns.map(col => col === column ? { ...col, ...patch } : col),
+      columns: data.columns.map(col => col === column ? patchColumn(col, patch) : col),
       rows,
     });
   }
@@ -83,9 +84,10 @@ export function TableOptions({
 
   function select(value: string) {
     if (value !== selected) {
+      const targets = new Set(rowIds);
       onChange({
         ...data,
-        rows: data.rows.map(row => row.id === rowId
+        rows: data.rows.map(row => targets.has(row.id)
           ? { ...row, cells: { ...row.cells, [column.id]: value } }
           : row),
       });
@@ -125,6 +127,19 @@ export function TableOptions({
             </div>
           </EditTools>
           <div inert={deleting}>
+            {column.width !== undefined && (
+              <button
+                type="button"
+                className="block w-full h-7 mb-1 px-2 rounded-lg text-left text-(--accent) hover:bg-(--accent-soft) transition-colors"
+                onClick={() => {
+                  updateColumn({ width: undefined });
+                  onClose();
+                  anchor.focus({ preventScroll: true });
+                }}
+              >
+                {t("tableCard.resetWidth")}
+              </button>
+            )}
             <div role="group" aria-label={t("tableCard.columnType")} className="relative grid grid-cols-3 rounded-full p-0.5 bg-(--card-tint-rose)">
               <motion.span
                 aria-hidden

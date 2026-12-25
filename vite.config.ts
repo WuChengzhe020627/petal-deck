@@ -27,6 +27,11 @@ export default defineConfig({
     },
   },
   clearScreen: false,
+  // Prebundle the editor subpaths on the first dev load. Discovering them
+  // after the app has mounted forces an extra reload during startup.
+  optimizeDeps: {
+    include: ["@tiptap/pm/history", "@tiptap/pm/tables"],
+  },
   server: {
     port: 1420,
     strictPort: true,

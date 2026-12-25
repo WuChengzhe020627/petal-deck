@@ -513,6 +513,7 @@ fn replace_rows(source: &Snapshot, tx: &Connection) -> Result<()> {
 }
 
 fn validate_content(conn: &Connection, root: &Path, exporting: bool) -> Result<()> {
+    crate::db::validate_navigation(conn)?;
     require(fs::symlink_metadata(root.join(FILES))?.is_dir())?;
     // A workspace always has at least one Space and one Page per Space.
     // Reject an empty or partial backup instead of reseeding on next launch.
@@ -554,6 +555,10 @@ fn validate_content(conn: &Connection, root: &Path, exporting: bool) -> Result<(
 }
 
 pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
+    fn dimension(v: &Value, key: &str, min: u64, max: u64) -> bool {
+        v.get(key)
+            .is_none_or(|n| n.as_u64().is_some_and(|n| (min..=max).contains(&n)))
+    }
     fn strings(v: &Value, fields: &[&str]) -> bool {
         fields.iter().all(|key| v[*key].is_string())
     }
@@ -603,6 +608,7 @@ pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
             items(&data["columns"], |v| {
                 v["label"].is_string()
                     && matches!(v["kind"].as_str(), Some("text" | "mono" | "status"))
+                    && dimension(v, "width", 80, 640)
                     && v.get("showDots").is_none_or(Value::is_boolean)
                     && v.get("presetLabels").is_none_or(|names| {
                         names
@@ -624,7 +630,12 @@ pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
                         })
                     })
             }) && items(&data["rows"], |v| {
-                v["cells"]
+                v.get("mergeKeys").is_none_or(|keys| {
+                    keys.as_object().is_some_and(|keys| {
+                        keys.values()
+                            .all(|id| id.as_str().is_some_and(|s| !s.is_empty()))
+                    })
+                }) && v["cells"]
                     .as_object()
                     .is_some_and(|c| c.values().all(Value::is_string))
             })
@@ -635,7 +646,11 @@ pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
             };
             let ids: HashSet<_> = nodes.iter().filter_map(|v| v["id"].as_str()).collect();
             items(&data["nodes"], |v| {
-                strings(v, &["label", "tint"]) && v["x"].is_number() && v["y"].is_number()
+                strings(v, &["label", "tint"])
+                    && v["x"].is_number()
+                    && v["y"].is_number()
+                    && dimension(v, "width", 80, 640)
+                    && dimension(v, "height", 36, 480)
             }) && items(&data["edges"], |v| {
                 strings(v, &["label", "source", "target"])
                     && v["source"].as_str().is_some_and(|id| ids.contains(id))
@@ -704,6 +719,14 @@ mod tests {
         let source = DbState::initialize(a.path().into())?;
         let dest = DbState::initialize(b.path().into())?;
         let rel = seed(&source)?;
+        let folders = serde_json::from_value::<Vec<crate::db::FolderRecord>>(json!([
+            {"id":"root","name":"Books"},
+            {"id":"child","name":"Music","parentId":"root"}
+        ]))?;
+        let placements = serde_json::from_value::<Vec<crate::db::PagePlacement>>(json!([
+            {"id":"p","folderId":"child"}
+        ]))?;
+        source.organize_pages("s", &folders, &placements)?;
         dest.save_config(&AppConfig {
             openrouter_api_key: "local-only".into(),
             ..AppConfig::default()
@@ -723,6 +746,8 @@ mod tests {
         assert_eq!(snap.config.openrouter_api_key, "local-only");
         assert_eq!(snap.config.sidebar_width, 270);
         assert_eq!(snap.spaces[0].name, "Archive");
+        assert_eq!(snap.spaces[0].folders[1].parent_id.as_deref(), Some("root"));
+        assert_eq!(snap.pages[0].folder_id.as_deref(), Some("child"));
         assert_eq!(
             fs::read_to_string(b.path().join(&rel))?,
             "archived document"
@@ -774,6 +799,8 @@ mod tests {
             // No computed index in a backup is trusted to describe the cards.
             conn.execute_batch(
                 "PRAGMA user_version=3;
+                 ALTER TABLE spaces DROP COLUMN folders_json;
+                 ALTER TABLE pages DROP COLUMN folder_id;
                  DROP INDEX chunks_by_model;
                  UPDATE cards SET y=7,h=15;
                  UPDATE assets SET size_bytes=17;
@@ -834,6 +861,13 @@ mod tests {
         )?;
         let current = target.export_vault(false)?;
         let path = target.backups_dir()?.join(current);
+        // The old installation must run its normal startup migration before
+        // receiving a backup that contains the two newer navigation columns.
+        drop(source);
+        let source = DbState::initialize(old.path().into())?;
+        let upgraded = source.load_workspace()?;
+        assert!(upgraded.spaces[0].folders.is_empty());
+        assert!(upgraded.pages[0].folder_id.is_none());
         source.import_vault_bytes(&fs::read(path)?)?;
         assert!(!source.load_config()?.semantic_search);
         assert_eq!(source.valid_chunks(vec![hit.id.clone()])?, [hit.id]);
@@ -919,12 +953,14 @@ mod tests {
         let db = DbState::initialize(root.path().into())?;
         seed(&db)?;
         let cards = json!({
-            "note": {"html":"<p>local <em>search</em></p>"},
+            "note": {"html":"<p>local <em>search</em></p><table><tbody><tr><td rowspan=\"2\" data-petal-parts=\"1,0\"><p>Plan</p></td><td><p>A</p></td></tr><tr><td><p>B</p></td></tr></tbody></table>"},
             "table": {"columns":[{"id":"x","label":"Owner","kind":"status","options":["Alex","Lee"],
-                "showDots":false,"presetLabels":[],"dotTones":[0,1]}],"rows":[{"id":"r","cells":{"x":"Alex"}}]},
+                "width":175,"showDots":false,"presetLabels":[],"dotTones":[0,1]}],"rows":[
+                {"id":"r","cells":{"x":"Alex"},"mergeKeys":{"x":"pair"}},
+                {"id":"r2","cells":{"x":"Lee"},"mergeKeys":{"x":"pair"}}]},
             "directory": {"entries":[{"id":"d","primary":"Reviewers","tag":"Team"}]},
             "flowchart": {
-                "nodes":[{"id":"n","x":0,"y":0.5,"label":"Draft","tint":"#34375F"},
+                "nodes":[{"id":"n","x":0,"y":0.5,"width":201,"height":94,"label":"Draft","tint":"#34375F"},
                          {"id":"m","x":190,"y":35,"label":"Review","tint":"sage"}],
                 "edges":[{"id":"e","source":"n","target":"m","label":"Discuss","bidirectional":true,"dashed":true}]
             },
@@ -968,6 +1004,7 @@ mod tests {
             ("showDots", json!("no")),
             ("dotTones", json!([0, -1])),
             ("presetLabels", json!([false])),
+            ("width", json!(641)),
         ] {
             let mut invalid = cards["table"].clone();
             invalid["columns"][0][key] = value;
@@ -976,6 +1013,12 @@ mod tests {
         let mut invalid = cards["bookmark"].clone();
         invalid["additional"] = json!([invalid["additional"][0], invalid["additional"][0]]);
         assert!(!valid_card("bookmark", &invalid));
+        let mut invalid = cards["table"].clone();
+        invalid["rows"][0]["mergeKeys"] = json!({"x":false});
+        assert!(!valid_card("table", &invalid));
+        let mut invalid = cards["flowchart"].clone();
+        invalid["nodes"][0]["height"] = json!(-1);
+        assert!(!valid_card("flowchart", &invalid));
         let mut invalid = cards["table"].clone();
         invalid["columns"][0]["options"] = json!(["Alex", "Alex"]);
         assert!(!valid_card("table", &invalid));
@@ -1040,8 +1083,16 @@ mod tests {
         };
         // The DB still references a file missing from this archive.
         assert!(db.import_vault_bytes(&invalid_backup()?).is_err());
+        Connection::open(&path)?
+            .execute_batch("DELETE FROM assets; UPDATE pages SET folder_id='missing';")?;
+        assert!(db.import_vault_bytes(&invalid_backup()?).is_err());
         Connection::open(&path)?.execute_batch(
-            "DELETE FROM assets; UPDATE cards SET type='timeline', data_json='{}';",
+            r#"UPDATE pages SET folder_id=NULL;
+               UPDATE spaces SET folders_json='[{"id":"loop","name":"Loop","parentId":"loop"}]';"#,
+        )?;
+        assert!(db.import_vault_bytes(&invalid_backup()?).is_err());
+        Connection::open(&path)?.execute_batch(
+            "UPDATE spaces SET folders_json='[]'; UPDATE cards SET type='timeline', data_json='{}';",
         )?;
         assert!(db.import_vault_bytes(&invalid_backup()?).is_err());
         Connection::open(&path)?.execute_batch(

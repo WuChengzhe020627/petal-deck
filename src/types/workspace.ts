@@ -32,7 +32,14 @@ export interface OpenRouterModelOption {
   contextLength?: number;
 }
 
+export interface FolderRecord {
+  id: string;
+  name: string;
+  parentId?: string;
+}
+
 export interface SpaceRecord {
+  folders?: FolderRecord[];
   id: string;
   name: string;
   icon: string;
@@ -43,6 +50,7 @@ export interface SpaceRecord {
 }
 
 export interface PageRecord {
+  folderId?: string;
   id: string;
   spaceId: string;
   title: string;
@@ -70,6 +78,8 @@ export interface TableColumnDef {
   id: string;
   label: string;
   kind: TableColumnKind;
+  /** Omit to keep this column responsive to the card width. */
+  width?: number;
   /** Omit for the localized status presets. Custom labels are user content. */
   options?: string[];
   /** Only original status labels follow the app language. */
@@ -82,6 +92,8 @@ export interface TableColumnDef {
 export interface TableRowItem {
   id: string;
   cells: Record<string, string>;
+  /** Consecutive rows sharing a key in the same column form one visual cell. */
+  mergeKeys?: Record<string, string>;
 }
 
 export interface TableCardData {
@@ -125,6 +137,9 @@ export interface FlowNode {
   y: number;
   label: string;
   tint: CardTint;
+  // User preferences in diagram coordinates. Text can exceed the minimum height.
+  width?: number;
+  height?: number;
 }
 
 export interface FlowEdge {

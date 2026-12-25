@@ -48,13 +48,14 @@ async fn upsert_page(app: tauri::AppHandle, page: PageRecord) -> Result<(), Stri
 }
 
 #[tauri::command]
-async fn reorder_pages(
+async fn organize_pages(
     app: tauri::AppHandle,
     space_id: String,
-    ordered_page_ids: Vec<String>,
+    folders: Vec<db::FolderRecord>,
+    placements: Vec<db::PagePlacement>,
 ) -> Result<(), String> {
     run_db(app, move |db| {
-        db.reorder_pages(&space_id, &ordered_page_ids)
+        db.organize_pages(&space_id, &folders, &placements)
     })
     .await
 }
@@ -386,7 +387,7 @@ pub fn run() {
             upsert_space,
             delete_space,
             upsert_page,
-            reorder_pages,
+            organize_pages,
             delete_page,
             upsert_card,
             update_cards_layout,

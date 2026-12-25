@@ -1,3 +1,10 @@
+import { testFlowSize } from "./flowSize.mjs";
+import { testMediaZoom } from "./mediaZoom.mjs";
+import { testPageFolders } from "./pageFolders.mjs";
+import { testMatrixSpan } from "./matrixSpan.mjs";
+import { testPasteClipboard } from "./pasteClipboard.mjs";
+import { testNoteSlash } from "./noteSlash.mjs";
+import { testNoteTable } from "./noteTable.mjs";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { chromium, webkit } from "playwright";
@@ -272,6 +279,20 @@ for (const engine of [chromium, webkit]) {
       testDesktopLumen(await open(t, workspace(), true)));
     test("background update waits for a clean, explicit restart", async (t) =>
       testUpdater(await open(t, workspace())));
+    test("[motion] Note table merging, splitting and column sizing survive reload", async (t) =>
+      testNoteTable(await open(t, workspace())));
+    test("[motion] Note slash commands insert tables and editable formulas", async (t) =>
+      testNoteSlash(await open(t, workspace())));
+    test("[motion] Note clipboard handles Markdown and rendered equations", async (t) =>
+      testPasteClipboard(await open(t, workspace())));
+    test("[motion] Matrix column widths and vertical merges retain values", async (t) =>
+      testMatrixSpan(await open(t, workspace())));
+    test("[motion] Nested page folders, sorting and search preserve the tree", async (t) =>
+      testPageFolders(await open(t, workspace())));
+    test("[motion] Flowchart resizing persists and respects the viewport", async (t) =>
+      testFlowSize(await open(t, workspace())));
+    test("[motion] Media viewer zoom and panning leave the source intact", async (t) =>
+      testMediaZoom(await open(t, workspace())));
     test("[motion] Edit, focus and Done keep reading geometry across all nine card types", async (t) =>
       testEditGeometry(await open(t, workspace())));
     test("[motion] multiple links, metrics and timeline insertion survive edits", async (t) =>
@@ -333,8 +354,12 @@ for (const engine of [chromium, webkit]) {
       testRichNotes(await open(t, workspace())));
     test("[motion] Lumen stabilizes streaming Markdown, math and citations", async (t) =>
       testStreamMarkdown(await open(t, workspace())));
-    test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>
-      testLumen(await open(t, workspace())));
+    test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) => {
+      const data = workspace();
+      data.spaces[1].folders = [{ id: "shelf", name: "Shelf" }, { id: "box", name: "Box", parentId: "shelf" }];
+      data.pages[1].folderId = "box";
+      await testLumen(await open(t, data));
+    });
     test("Lumen retries failed turns once and never attributes uncited sources", async (t) =>
       testLumenRetry(await open(t, workspace())));
     test("Lumen queues a single editable follow-up and keeps attachments separate", async (t) =>

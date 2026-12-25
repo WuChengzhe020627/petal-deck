@@ -308,7 +308,18 @@ export function PetalContextMenu() {
         sel.removeAllRanges();
         sel.addRange(target.range);
       }
-      document.execCommand("insertText", false, clipboardText);
+      // Use the editor's paste pipeline for Notes. execCommand("insertText")
+      // would bypass Markdown parsing and split a table into unrelated lines.
+      if (target.el.matches(".petal-prosemirror")) {
+        if (!target.el.isConnected || !target.el.isContentEditable) return closeMenu();
+        const data = new DataTransfer();
+        data.setData("text/plain", clipboardText);
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: data });
+        target.el.dispatchEvent(event);
+      } else {
+        document.execCommand("insertText", false, clipboardText);
+      }
     }
     closeMenu();
   };

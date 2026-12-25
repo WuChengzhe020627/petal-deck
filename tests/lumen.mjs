@@ -80,9 +80,10 @@ export async function testLumen(page) {
   ]);
   assert.match(JSON.stringify(await page.evaluate(() => window.requests.at(-1))), /elsewhere/);
   await answer(page, { answer: 'Here is <img src="x" onerror="window.injected=true"> [1]', operations: [] });
-  const source = page.getByRole("button", { name: "[1] Other / Remote / Hidden" });
+  const source = page.getByRole("button", { name: "[1] Other / Shelf / Box / Remote / Hidden" });
   await source.first().click();
   await page.getByRole("heading", { name: "Remote" }).waitFor();
+  await page.locator('nav [aria-current="page"]').filter({ hasText: "Remote" }).waitFor();
   assert.equal(await page.getByRole("log").locator("img").count(), 0);
   assert.ok(
     await page

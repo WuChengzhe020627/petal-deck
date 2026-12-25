@@ -9,6 +9,7 @@ import type { ChatHistory } from "./chat";
 import type {
   AppConfig,
   AssetRecord,
+  FolderRecord,
   CardLayoutPatch,
   CardRecord,
   MediaItem,
@@ -175,8 +176,9 @@ export async function upsertSpace(space: SpaceRecord): Promise<void> {
     return;
   }
   const snap = readLocalSnapshot();
+  const previous = snap.spaces.find(s => s.id === space.id);
   const next = snap.spaces.filter((s) => s.id !== space.id);
-  next.push(space);
+  next.push(previous ? { ...space, folders: previous.folders } : space);
   next.sort((a, b) => a.orderIndex - b.orderIndex);
   writeLocalSnapshot({ ...snap, spaces: next });
 }
@@ -205,29 +207,33 @@ export async function upsertPage(page: PageRecord): Promise<void> {
     return;
   }
   const snap = readLocalSnapshot();
+  const previous = snap.pages.find(p => p.id === page.id);
   const next = snap.pages.filter((p) => p.id !== page.id);
-  next.push(page);
+  next.push(previous ? { ...previous, title: page.title, icon: page.icon, updatedAt: page.updatedAt } : page);
   next.sort((a, b) => a.orderIndex - b.orderIndex);
   writeLocalSnapshot({ ...snap, pages: next });
 }
 
-export async function reorderPages(
+export async function organizePages(
   spaceId: string,
-  orderedPageIds: string[],
+  folders: FolderRecord[],
+  ordered: PageRecord[],
 ): Promise<void> {
+  const placements = ordered.map(({ id, folderId }) => ({ id, folderId }));
   if (isTauriRuntime()) {
-    await invoke("reorder_pages", { spaceId, orderedPageIds });
+    await invoke("organize_pages", { spaceId, folders, placements });
     return;
   }
   const snap = readLocalSnapshot();
-  const orderMap = new Map(orderedPageIds.map((id, idx) => [id, idx]));
-  const pages = snap.pages.map((p) =>
-    p.spaceId === spaceId && orderMap.has(p.id)
-      ? { ...p, orderIndex: orderMap.get(p.id) ?? p.orderIndex }
-      : p,
-  );
+  const order = new Map(placements.map(({ id, folderId }, orderIndex) => [id, { orderIndex, folderId }]));
+  const current = snap.pages.filter((page) => page.spaceId === spaceId);
+  if (!snap.spaces.some((space) => space.id === spaceId) || current.length !== order.size ||
+    order.size !== ordered.length || current.some(({ id }) => !order.has(id))) throw new Error("Stale page order");
+  const spaces = snap.spaces.map((space) => space.id === spaceId ? { ...space, folders } : space);
+  const pages = snap.pages.map((page) => page.spaceId === spaceId
+    ? { ...page, ...order.get(page.id) } : page);
   pages.sort((a, b) => a.orderIndex - b.orderIndex);
-  writeLocalSnapshot({ ...snap, pages });
+  writeLocalSnapshot({ ...snap, spaces, pages });
 }
 
 export async function deletePage(pageId: string): Promise<void> {

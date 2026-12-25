@@ -21,6 +21,8 @@
 }
 
 .petal-note-table :is(td, th) {
+  position: relative;
+  border-right: 1px solid var(--card-border);
   padding: 0.36rem 0.55rem;
   overflow-wrap: anywhere;
   vertical-align: top;
@@ -32,10 +34,18 @@
   font-weight: 600;
 }
 
-.petal-note-table :is(td, th) + :is(td, th) {
-  border-left: 1px solid var(--card-border);
+.petal-note-table .column-resize-handle {
+  position: absolute;
+  inset: 0 -1px 0 auto;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0.58;
+  pointer-events: none;
 }
 
+.petal-prosemirror[contenteditable="true"].resize-cursor .petal-note-table * {
+  cursor: col-resize;
+}
 .petal-note-table tr + tr > :is(td, th) {
   border-top: 1px solid var(--card-border);
 }

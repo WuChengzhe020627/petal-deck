@@ -1,3 +1,4 @@
+import { folderPath } from "./folders";
 import type {
   AccordionCardData,
   BookmarkCardData,
@@ -144,6 +145,7 @@ export function searchWorkspace(
 
   const spaceById = new Map(spaces.map((space) => [space.id, space]));
   const pageById = new Map(pages.map((page) => [page.id, page]));
+  const paths = new Map<string, string[]>();
   const firstPages = new Map<string, PageRecord>();
   const matches: Array<{ result: SearchResult; rank: number }> = [];
 
@@ -152,6 +154,10 @@ export function searchWorkspace(
     const index = title.indexOf(term);
     let rank = title === term ? 0 : index === 0 ? 1 : 2;
     if (index < 0) {
+      if (!card && result.path.slice(1).some(name => name.toLowerCase().includes(term))) {
+        matches.push({ result, rank: 3 });
+        return;
+      }
       // SQLite stores canonical status codes. Include translated status text
       // across pages without changing the stored value or rebuilding the index.
       if (card && indexed !== undefined && card.pageId !== activePageId && !indexed?.has(card.id) &&
@@ -197,11 +203,13 @@ export function searchWorkspace(
     const first = firstPages.get(space.id);
     if (!first || first.orderIndex > page.orderIndex)
       firstPages.set(space.id, page);
+    const path = [space.name, ...folderPath(space, page)];
+    paths.set(page.id, [...path, page.title]);
     collect({
       spaceId: space.id,
       pageId: page.id,
       title: page.title,
-      path: [space.name],
+      path,
     });
   }
   for (const space of spaces) {
@@ -224,7 +232,7 @@ export function searchWorkspace(
         pageId: page.id,
         cardId: card.id,
         title: card.title,
-        path: [space.name, page.title],
+        path: paths.get(page.id)!,
       },
       card,
     );

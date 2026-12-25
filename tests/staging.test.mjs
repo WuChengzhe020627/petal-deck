@@ -268,10 +268,13 @@ test("Patches preserve rich markup, extensions, IDs, media bytes and unmentioned
     data: {
       extra: { retained: [1] },
       columns: [
-        { id: "one", kind: "text", label: "Name" },
+        { id: "one", kind: "text", label: "Name", width: 200 },
         { id: "two", kind: "text", label: "Role" },
       ],
-      rows: [{ id: "r", cells: { one: "Alex", two: "Lead" }, extension: "custom" }],
+      rows: [
+        { id: "r", cells: { one: "Alex", two: "Lead" }, extension: "custom", mergeKeys: { one: "pair" } },
+        { id: "s", cells: { one: "Alex", two: "Author" }, mergeKeys: { one: "pair" } },
+      ],
     },
   };
   const c = {
@@ -306,8 +309,10 @@ test("Patches preserve rich markup, extensions, IDs, media bytes and unmentioned
   assert.deepEqual(nextA.data.extension, { extra: 2 });
   assert.deepEqual(nextB.data, {
     ...b.data,
-    rows: [{ id: "r", cells: { one: "Alex", two: "Owner" }, extension: "custom" }],
+    rows: [{ ...b.data.rows[0], cells: { one: "Alex", two: "Owner" } }, b.data.rows[1]],
   });
+  assert.throws(() => plan([edit("b", { data: { rows: [{ id: "r", mergeKeys: {} }] } })], cards));
+  assert.throws(() => plan([edit("b", { data: { columns: [{ id: "one", width: 99 }] } })], cards));
   assert.equal(b.data.rows[0].cells.two, "Lead");
   assert.equal(nextC.data, c.data);
 });
@@ -319,7 +324,7 @@ test("Diagram coordinates and extension fields survive reordered SQLite JSON key
     h: 18,
     data: {
       nodes: [
-        { id: "a", label: "Start", x: 0.12345678901234568, y: -0.25, tint: "rose", extra: "keep" },
+        { id: "a", label: "Start", x: 0.12345678901234568, y: -0.25, tint: "rose", extra: "keep", width: 180, height: 65 },
         { id: "b", label: "End", x: 220.125, y: 0, tint: "#DAEEFE" },
       ],
       edges: [{ id: "e", source: "a", target: "b", label: "Next", bidirectional: true, dashed: false }],

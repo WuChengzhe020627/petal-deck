@@ -63,7 +63,7 @@ export function useMatrixMotion(data: TableCardData) {
   const reduced = useReducedMotion();
   const previous = useRef<Map<HTMLTableCellElement, DOMRect>>(undefined);
 
-  function capture(removed?: { row?: number; column?: number }) {
+  function capture(removed?: { row?: number; column?: number; cell?: { row: number; column: number } }) {
     const grid = table.current;
     if (!grid || reduced) return;
     const cells = positions(grid);
@@ -75,7 +75,9 @@ export function useMatrixMotion(data: TableCardData) {
       const leaving = new Set<HTMLTableCellElement>();
       for (const cell of cells.keys()) {
         const row = cell.parentElement as HTMLTableRowElement;
-        if (row.rowIndex === removed.row || cell.cellIndex === removed.column) leaving.add(cell);
+        const column = data.columns[removed.cell?.column ?? removed.column ?? -1];
+        const inColumn = !!column && cell.dataset.column === column.id;
+        if (row.rowIndex === removed.row || (inColumn && (!removed.cell || row.rowIndex === removed.cell.row))) leaving.add(cell);
       }
       fadeRemoved(grid, cells, leaving);
     }
@@ -100,8 +102,8 @@ export function useMatrixMotion(data: TableCardData) {
       // Keep the visible columns in place on a horizontally scrolled matrix.
       // After removing an item, return to a non-destructive action.
       const cell = column ? cells?.[target.column] : target.adjacent ? controls :
-        Array.from(cells ?? []).find(el => el !== controls && el.getBoundingClientRect().left >= box.left - 1);
-      const field = cell?.querySelector<HTMLElement>(target.adjacent ? "button[aria-expanded]" : "input, textarea, button");
+        Array.from(cells ?? []).find(el => el !== controls && el.getBoundingClientRect().left >= box.left - 1) ?? controls;
+      const field = cell?.querySelector<HTMLElement>(target.adjacent || cell === controls ? "button[aria-expanded]" : "input, textarea, button");
       field?.focus({ preventScroll: true });
       focusCell.current = undefined;
       if (!column && !cells) addRowButton.current?.focus({ preventScroll: true });

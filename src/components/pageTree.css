@@ -1,0 +1,78 @@
+.petal-page-name {
+  transition: margin-left 230ms cubic-bezier(.22,.72,.28,1),
+    background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.petal-page-name[data-folder="true"] {
+  --label-start: 40px;
+  font-weight: 500;
+}
+
+.petal-name-line.petal-page-name[data-folder="true"]::after {
+  left: var(--label-start);
+}
+
+.petal-page-name[data-drop="inside"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.petal-page-name:is([data-drop="before"], [data-drop="after"])::before {
+  content: "";
+  position: absolute;
+  inset-inline: 8px;
+  top: -2px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+  @starting-style { opacity: 0; }
+}
+
+.petal-page-name[data-drop="after"]::before {
+  top: 100%;
+}
+
+.petal-tree-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.petal-tree-actions button {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--ink-muted);
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.petal-tree-actions button:hover {
+  color: var(--ink-primary);
+  background: var(--accent-soft);
+}
+
+.petal-tree-actions button[data-danger]:hover {
+  color: var(--danger);
+}
+
+.petal-page-name:is(:hover, :has(:focus-visible), [data-menu="true"]) .petal-tree-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.petal-page-name:is(:hover, :has(:focus-visible), [data-menu="true"]) .petal-tree-label {
+  padding-right: 72px;
+}
+
+.petal-page-name[data-single="true"]:is(:hover, :has(:focus-visible), [data-menu="true"]) .petal-tree-label {
+  padding-right: 50px;
+}
+
+/* Tooltip wrappers stretch across the menu so long folder names truncate
+   and short destinations remain on their own lines. */
+.petal-tree-menu > span {
+  display: flex;
+}

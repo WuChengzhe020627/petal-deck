@@ -50,6 +50,13 @@ When independent reviewers are available and authorized, give one reviewer the m
 - Compare heading sizes, marks, cell values and formula source in the preview, applied note and reloaded note. Edit a cell and a formula. Cancel an edit. Check narrow cards and the formula editor's keyboard controls. Verify keyword search finds the source once. See [richNotes.mjs](../tests/richNotes.mjs).
 - Attempt a forged stored plan, inline HTML, an image request and unsafe TeX. Confirm no external loads, raw HTML activation or phantom citations in math or code. Verify the original rich text survives a rejected edit. Open an old plan with literal Markdown and check its replay. Run native tests in isolated vaults.
 
+## Page trees and manual editing
+
+- Create three nested folders and two pages with matching names in different branches. Test pointer drops, keyboard menus, keyboard rename, moving to the top level, cycle prevention and promotion on folder removal. Open search and citation hits inside a collapsed branch. Reopen a new vault and a backup without folder columns. Verify page IDs, order and documents. See [pageFolders.mjs](../tests/pageFolders.mjs) and [lumen.mjs](../tests/lumen.mjs).
+- Try plain Markdown, rendered HTML with KaTeX annotations, a literal paste and a context-menu paste in a Note. Undo and redo, then use `/table`, `/inline` and `/math`. Check cancellation, fast reopening and loss of focus. See [pasteClipboard.mjs](../tests/pasteClipboard.mjs) and [noteSlash.mjs](../tests/noteSlash.mjs).
+- In both tables merge the first two body cells vertically, edit the right column, drag a divider, reload and split. In Note try a rectangle with a formula and formatted text. In Matrix try equal and different labels, insertion, reordering and option lists. Inspect the intermediate frames and confirm that AI edits preserve manual dimensions and spans. See [noteTable.mjs](../tests/noteTable.mjs) and [matrixSpan.mjs](../tests/matrixSpan.mjs).
+- Resize a node after changing the viewport scale. Check live connections, Escape, keyboard adjustment, reset and long labels. Zoom a photo at a corner, pan, switch images and reset. Repeat with reduced motion. Check that the media record and attachment bytes remain unchanged. See [flowSize.mjs](../tests/flowSize.mjs) and [mediaZoom.mjs](../tests/mediaZoom.mjs).
+
 ## Delivery
 
 Record what passed, the actual test scope, unresolved risks, the pushed commit and the matching workflow run. Check both platform jobs. Retry genuine infrastructure failures on the same run. Investigate a code or test failure before retrying. Keep this review separate from publishing a release or changing signing credentials.

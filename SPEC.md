@@ -59,7 +59,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
   - Right: Subtle Update pill (only shown when update available) + spring-expanding workspace search pill (`Search for…`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
 - **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with a 260 ms ease-out)**:
   - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents). Mark the active dot with a concentric ring. Reserve the same area for Rename and Delete on all rows.
-  - Middle: Iconless Page list for the active space (create, rename inline, drag-to-reorder, delete with confirmation) with animated sliding pill indicator.
+  - Middle: A folder tree for the active Space with iconless Page rows and a sliding selection pill. At each level show folders first, then Pages. Allow nested creation, inline rename, drag or menu moves and confirmed deletion. Removing a folder promotes its contents. Reveal the full branch on search and citation jumps.
   - Blur and fade only the edges that have hidden rows. Keep the scrollbar and its pointer area clear. Collapse a deleted row smoothly and keep the adjacent selection in view.
   - Slide the entire drawer with its divider. Keep the clipping container at zero horizontal scroll throughout the transition. Reveal the active Page by changing only the list's vertical scroll.
   - Show two overlapping cherry blossoms, drifting petals and music notes on a five-line staff that curves down at the right above Settings when at least 140 px remain below Pages. Keep it independent of the sample gallery. It must never receive input, cover a page or increase scroll height.
@@ -110,8 +110,11 @@ Data rules:
 - **Backup**: Settings provides `Open Data Folder`, `Export Vault (.zip)` (bundles `petal.db` + `files/`, excluding API key by default with optional toggle), and `Import Vault (.zip)`.
 
 ### 3.3 Core SQLite Schema
-- `spaces (id, name, icon, accent, order_index, created_at, updated_at)`
-- `pages (id, space_id, title, icon, order_index, created_at, updated_at)`
+
+Store ordered folder records in `spaces.folders_json` with an empty array by default. A null `pages.folder_id` places a page at the top level. Validate tree membership, unique IDs, acyclicity and a maximum depth of 64 on transactional arrangement changes and restore. Keep page and card IDs stable.
+
+- `spaces (id, name, icon, accent, order_index, created_at, updated_at, folders_json)`
+- `pages (id, space_id, title, icon, order_index, created_at, updated_at, folder_id)`
 - `cards (id, page_id, type, title, show_title, x, y, w, h, tint, data_json, created_at, updated_at)`
 - `assets (id, space_id, page_id, card_id, original_name, mime_type, rel_path, extracted_text, created_at)`
 - `fts_index` (SQLite FTS5 virtual table indexing `card_id`, `page_id`, `space_id`, `title`, `plain_text`)
@@ -138,11 +141,11 @@ Data rules:
 - Start newly created cards on white across templates, manual creation and Lumen proposals. Duplicates inherit their original tint. During bottom and corner resizes, scroll at the viewport edges and accept wheel input. Stop at collisions and restore the scroll position on cancellation.
 
 ### 4.2 The 9 Built-in Card Types
-1. **`note` (Rich Text)**: TipTap editor with Markdown shortcuts, headings, bullet/todo lists, blockquotes, subtle rose callout box, code, editable in-note tables and LaTeX atoms with editable source.
-2. **`table` (Dynamic Matrix)** supports Text, Code (monospaced) and Option (single choice). Keep widths stable across type changes. Open column actions inside the card where possible. Rename choices in place. Confirm row and column deletion and clearing choices in use. Animate reordering, removal and selection while keeping surviving cell identities. For `kind: "status"`, missing `options` retain localized presets. Optional `presetLabels`, `showDots` and `dotTones` preserve localized labels, column display preferences and colors independently. Custom names remain verbatim.
-3. **`flowchart` (Interactive Diagram)**: React Flow canvas inside card. Double-click to add node, drag handles to connect (bidirectional/directional arrows), editable edge labels, dashed/solid line toggle, node color picker, fit-to-view button.
+1. **`note` (Rich Text)**: TipTap editor with Markdown shortcuts, headings, bullet/todo lists, blockquotes, subtle rose callout box, code, editable in-note tables and LaTeX atoms with editable source. Paste Markdown as a single undoable edit and support literal paste. Offer tables and both equation styles in the slash menu. Keep table spans, column widths and block boundaries on save and preview.
+2. **`table` (Dynamic Matrix)** supports Text, Code (monospaced) and Option (single choice). Keep widths stable across type changes. Open column actions inside the card where possible. Rename choices in place. Confirm row and column deletion and clearing choices in use. Animate reordering, removal and selection while keeping surviving cell identities. For `kind: "status"`, missing `options` retain localized presets. Optional `presetLabels`, `showDots` and `dotTones` preserve localized labels, column display preferences and colors independently. Custom names remain verbatim. Optional column widths and per-row `mergeKeys` combine adjacent cells in the same column without discarding individual values.
+3. **`flowchart` (Interactive Diagram)**: React Flow canvas inside card. Double-click to add node, drag handles to connect (bidirectional/directional arrows), editable edge labels, dashed/solid line toggle, node color picker, fit-to-view button. Store optional node width and minimum height in diagram coordinates.
 4. **`timeline` (Chronology)**: Vertical clean timeline with date/stage label, title, collapsible detail body and inline event editing. Append or insert between events and focus the new date.
-5. **`media` (Media & File Vault)**: Drag-and-drop images, PDFs, Excel, Word, Markdown directly onto the card. Images render in a clean rounded grid with click-to-open Lightbox viewer; documents render as sleek file rows with native QuickLook/Preview or open-with-system-app + automatic text extraction into FTS5/RAG.
+5. **`media` (Media & File Vault)**: Drag-and-drop images, PDFs, Excel, Word, Markdown directly onto the card. Images render in a clean rounded grid with click-to-open Lightbox viewer with local pan and zoom; documents render as sleek file rows with native QuickLook/Preview or open-with-system-app + automatic text extraction into FTS5/RAG.
 6. **`accordion` (Structured Handbook)**: Collapsible grouped entries with numeric badges, inline monospace metric highlights, category filter pills, and optional external source link per item.
 7. **`directory` (Key-Value / Contacts Grid)**: Clean structured items (e.g., Role / Primary / Backup or Label / Value) with one-click copy icon on hover.
 8. **`metric` (KPI / Latency Tile)**: One or more tabular-numeral readouts with short labels, captions and optional citations.

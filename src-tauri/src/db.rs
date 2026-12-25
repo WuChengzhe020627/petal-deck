@@ -2,6 +2,8 @@ pub(crate) mod chat;
 pub(crate) mod extract;
 mod index;
 mod media;
+mod navigation;
+pub(crate) use navigation::{validate_navigation, FolderRecord, PagePlacement};
 #[cfg(test)]
 mod persistence_tests;
 #[cfg(any(windows, test))]
@@ -24,6 +26,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceRecord {
+    #[serde(default)]
+    pub folders: Vec<FolderRecord>,
     pub id: String,
     pub name: String,
     pub icon: String,
@@ -36,6 +40,8 @@ pub struct SpaceRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     pub id: String,
     pub space_id: String,
     pub title: String,
@@ -475,6 +481,7 @@ impl DbState {
             CREATE INDEX IF NOT EXISTS messages_by_session ON chat_messages(session_id);
             ",
         )
+        .and_then(|_| navigation::migrate(conn))
         .map_err(|e| format!("Failed to migrate SQLite schema: {e}"))
     }
 
@@ -517,13 +524,14 @@ impl DbState {
 
         let mut spaces_stmt = conn
             .prepare(
-                "SELECT id, name, icon, accent, order_index, created_at, updated_at
+                "SELECT id, name, icon, accent, order_index, created_at, updated_at, folders_json
                  FROM spaces ORDER BY order_index ASC, created_at ASC",
             )
             .map_err(|e| e.to_string())?;
         let spaces = spaces_stmt
             .query_map([], |row| {
                 Ok(SpaceRecord {
+                    folders: navigation::read(row, 7)?,
                     id: row.get(0)?,
                     name: row.get(1)?,
                     icon: row.get(2)?,
@@ -539,13 +547,14 @@ impl DbState {
 
         let mut pages_stmt = conn
             .prepare(
-                "SELECT id, space_id, title, icon, order_index, created_at, updated_at
+                "SELECT id, space_id, title, icon, order_index, created_at, updated_at, folder_id
                  FROM pages ORDER BY order_index ASC, created_at ASC",
             )
             .map_err(|e| e.to_string())?;
         let pages = pages_stmt
             .query_map([], |row| {
                 Ok(PageRecord {
+                    folder_id: row.get(7)?,
                     id: row.get(0)?,
                     space_id: row.get(1)?,
                     title: row.get(2)?,
@@ -652,8 +661,8 @@ impl DbState {
             .lock()
             .map_err(|_| "Database lock poisoned".to_string())?;
         conn.execute(
-            "INSERT INTO spaces (id, name, icon, accent, order_index, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO spaces (id, name, icon, accent, order_index, created_at, updated_at, folders_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET
                name = excluded.name,
                icon = excluded.icon,
@@ -667,7 +676,7 @@ impl DbState {
                 space.accent,
                 space.order_index,
                 space.created_at,
-                space.updated_at
+                space.updated_at, navigation::encode(&space.folders)?
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -697,15 +706,25 @@ impl DbState {
             .conn
             .lock()
             .map_err(|_| "Database lock poisoned".to_string())?;
+        if let Some(id) = &page.folder_id {
+            let folders = conn
+                .query_row(
+                    "SELECT folders_json FROM spaces WHERE id=?1",
+                    [&page.space_id],
+                    |r| navigation::read(r, 0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !folders.iter().any(|f| &f.id == id) {
+                return Err("Invalid page placement".into());
+            }
+        }
         conn.execute(
-            "INSERT INTO pages (id, space_id, title, icon, order_index, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO pages (id, space_id, title, icon, order_index, created_at, updated_at, folder_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET
-               space_id = excluded.space_id,
                title = excluded.title,
                icon = excluded.icon,
-               order_index = excluded.order_index,
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at WHERE pages.space_id=excluded.space_id",
             params![
                 page.id,
                 page.space_id,
@@ -713,28 +732,10 @@ impl DbState {
                 page.icon,
                 page.order_index,
                 page.created_at,
-                page.updated_at
+                page.updated_at, page.folder_id
             ],
         )
         .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn reorder_pages(&self, space_id: &str, ordered_page_ids: &[String]) -> Result<(), String> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let ts = now_ms();
-        for (idx, page_id) in ordered_page_ids.iter().enumerate() {
-            tx.execute(
-                "UPDATE pages SET order_index = ?1, updated_at = ?2 WHERE id = ?3 AND space_id = ?4",
-                params![idx as i64, ts, page_id, space_id],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -860,8 +861,8 @@ impl DbState {
 
         for space in spaces {
             tx.execute(
-                "INSERT INTO spaces (id, name, icon, accent, order_index, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO spaces (id, name, icon, accent, order_index, created_at, updated_at, folders_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET
                    name = excluded.name,
                    icon = excluded.icon,
@@ -875,7 +876,7 @@ impl DbState {
                     space.accent,
                     space.order_index,
                     space.created_at,
-                    space.updated_at
+                    space.updated_at, navigation::encode(&space.folders)?
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -883,14 +884,12 @@ impl DbState {
 
         for page in pages {
             tx.execute(
-                "INSERT INTO pages (id, space_id, title, icon, order_index, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO pages (id, space_id, title, icon, order_index, created_at, updated_at, folder_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET
-                   space_id = excluded.space_id,
                    title = excluded.title,
                    icon = excluded.icon,
-                   order_index = excluded.order_index,
-                   updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at WHERE pages.space_id=excluded.space_id",
                 params![
                     page.id,
                     page.space_id,
@@ -898,10 +897,14 @@ impl DbState {
                     page.icon,
                     page.order_index,
                     page.created_at,
-                    page.updated_at
+                    page.updated_at, page.folder_id
                 ],
             )
             .map_err(|e| e.to_string())?;
+        }
+
+        if pages.iter().any(|p| p.folder_id.is_some()) {
+            validate_navigation(&tx).map_err(|_| "Invalid page placement")?;
         }
 
         for card in cards {
@@ -929,6 +932,7 @@ mod tests {
         let ts = now_ms();
 
         let space = SpaceRecord {
+            folders: vec![],
             id: "space-1".into(),
             name: "Getting Started".into(),
             icon: "sparkles".into(),
@@ -940,6 +944,7 @@ mod tests {
         state.upsert_space(&space).expect("upsert space");
 
         let page = PageRecord {
+            folder_id: None,
             id: "page-1".into(),
             space_id: "space-1".into(),
             title: "Overview".into(),

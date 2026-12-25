@@ -5,10 +5,14 @@ import type { Node } from "@tiptap/pm/model";
 import { useI18n } from "@/i18n";
 import { renderMath } from "@/lib/renderMath";
 import { EditPopover } from "./EditTools";
+import { insertNoteNode } from "./noteInsert";
 
 export interface FormulaTarget {
   pos: number;
   node: Node;
+  // A new formula lives only in the dialog until Save. Validate the original
+  // insertion point against the exact document that opened the dialog.
+  baseline?: Node;
 }
 
 interface Props {
@@ -17,7 +21,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function FormulaEditor({ editor, target: { pos, node }, onClose }: Props) {
+export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose }: Props) {
   const { t } = useI18n();
   const present = useIsPresent();
   const reduced = useReducedMotion();
@@ -46,6 +50,7 @@ export function FormulaEditor({ editor, target: { pos, node }, onClose }: Props)
   return (
     <motion.div
       inert={!present}
+      aria-hidden={!present}
       className="fixed inset-0 z-50 flex items-center justify-center bg-(--ink-primary)/15 p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -67,12 +72,20 @@ export function FormulaEditor({ editor, target: { pos, node }, onClose }: Props)
             event.preventDefault();
             if (!canSave || !present) return;
             if (dirty) {
-              if (editor.isDestroyed || !editor.isEditable || pos >= editor.state.doc.content.size ||
-                  editor.state.doc.nodeAt(pos) !== node) {
+              if (editor.isDestroyed || !editor.isEditable || (baseline
+                ? editor.state.doc !== baseline
+                : pos >= editor.state.doc.content.size || editor.state.doc.nodeAt(pos) !== node)) {
                 setConflict(true);
                 return;
               }
-              editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, latex }));
+              if (baseline) {
+                if (!insertNoteNode(editor, pos, node.type.create({ latex }), !!reduced)) {
+                  setConflict(true);
+                  return;
+                }
+              } else {
+                editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, latex }));
+              }
             }
             close();
           }}
@@ -103,6 +116,7 @@ export function FormulaEditor({ editor, target: { pos, node }, onClose }: Props)
             <textarea
               ref={input}
               value={latex}
+              placeholder={t("noteCard.formulaPlaceholder")}
               rows={3}
               spellCheck={false}
               onChange={(event) => setLatex(event.target.value)}
@@ -112,7 +126,9 @@ export function FormulaEditor({ editor, target: { pos, node }, onClose }: Props)
           <div className="petal-scroll flex h-20 flex-col items-center text-[15px]">
             <div className="my-auto shrink-0" ref={preview} />
           </div>
-          {conflict && <p role="alert" className="petal-reveal text-(--danger)">{t("noteCard.formulaConflict")}</p>}
+          {conflict && <p role="alert" className="petal-reveal text-(--danger)">
+            {t(baseline ? "noteCard.insertConflict" : "noteCard.formulaConflict")}
+          </p>}
           <div className="flex justify-end gap-2">
             <button ref={cancel} type="button" className="petal-tool" onClick={close}>
               {t("sidebar.cancel")}

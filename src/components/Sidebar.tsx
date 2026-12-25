@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AnimatePresence,
-  LayoutGroup,
   motion,
   useIsPresent,
   useReducedMotion,
@@ -10,20 +9,19 @@ import {
   ChevronsUpDown,
   Pencil,
   Pipette,
-  Plus,
   Settings,
   Trash2,
 } from "lucide-react";
 import { useRailResize } from "@/hooks/useRailResize";
 import { useI18n } from "@/i18n";
 import { isHexColor } from "@/lib/color";
+import type { SearchJump } from "@/lib/workspaceSearch";
 import {
   panelSpring,
-  popoverMotion,
   railTransition,
-  selectionSpring,
 } from "@/lib/motion";
 import type {
+  FolderRecord,
   HexColor,
   PageRecord,
   PageTemplateId,
@@ -34,6 +32,8 @@ import type {
 import { ColorPalette } from "./ui/ColorPalette";
 import { InlineRename } from "./ui/InlineRename";
 import { PetalTooltip } from "./ui/PetalTooltip";
+import { PageTree } from "./PageTree";
+import { SidebarLabel, SidebarRow } from "./SidebarRow";
 import "./Sidebar.css";
 
 interface SidebarProps {
@@ -43,6 +43,7 @@ interface SidebarProps {
   activeSpaceId: string;
   pages: PageRecord[];
   activePageId: string;
+  searchJump: SearchJump | null;
   onWidthChange: (nextWidth: number) => void;
   onWidthCommit: (finalWidth: number) => void;
   onSelectSpace: (spaceId: string) => void;
@@ -51,10 +52,10 @@ interface SidebarProps {
   onRenameSpace: (spaceId: string, name: string) => void;
   onDeleteSpace: (spaceId: string) => void;
   onSelectPage: (pageId: string) => void;
-  onCreatePage: (title: string, templateId: PageTemplateId) => void;
+  onCreatePage: (title: string, templateId: PageTemplateId, folderId?: string) => void;
   onRenamePage: (pageId: string, title: string) => void;
   onDeletePage: (pageId: string) => void;
-  onReorderPages: (orderedIds: string[]) => void;
+  onOrganize: (folders: FolderRecord[], pages: PageRecord[]) => void;
   onOpenSettings: () => void;
 }
 
@@ -199,256 +200,10 @@ function SpaceColorEditor({
   );
 }
 
-function SidebarLabel({ children }: { children: string }) {
-  const [clipped, setClipped] = useState(false);
-
-  return (
-    <PetalTooltip label={clipped ? children : ""}>
-      <span
-        className="truncate"
-        onMouseEnter={({ currentTarget }) =>
-          setClipped(currentTarget.scrollWidth > currentTarget.clientWidth)
-        }
-      >
-        {children}
-      </span>
-    </PetalTooltip>
-  );
-}
-
 function isComposing(event: KeyboardEvent) {
   // WebKit can end composition just before the keydown that accepts a candidate.
   return event.isComposing || event.keyCode === 229;
 }
-
-// Track both the viewport and its rows. Expanding or deleting a page can change
-// the scroll range without firing a scroll event or resizing the viewport.
-function observePageEdges(rows: HTMLDivElement | null) {
-  const viewport = rows?.parentElement;
-  const area = viewport?.parentElement;
-  if (!rows || !viewport || !area) return;
-
-  const strength = (distance: number) => String(Math.min(1, distance / 18));
-  const update = () => {
-    const { scrollTop, scrollHeight, clientHeight } = viewport;
-    const range = Math.max(0, scrollHeight - clientHeight);
-    // Ignore trackpad overscroll in WKWebView.
-    const offset = Math.min(range, Math.max(0, scrollTop));
-    area.style.setProperty("--pages-above", strength(offset));
-    area.style.setProperty("--pages-below", strength(range - offset));
-  };
-  const observer = new ResizeObserver(() => {
-    const gutter = viewport.offsetWidth - viewport.clientWidth;
-    area.style.setProperty("--pages-gutter", `${gutter}px`);
-    update();
-  });
-  observer.observe(viewport);
-  observer.observe(rows);
-  viewport.addEventListener("scroll", update, { passive: true });
-  return () => {
-    observer.disconnect();
-    viewport.removeEventListener("scroll", update);
-  };
-}
-
-// Keep page navigation local to the list. scrollIntoView can also pan its
-// ancestors horizontally while the drawer is still narrower than its content.
-function revealPage(row: HTMLDivElement | null) {
-  const nav = row?.closest<HTMLElement>("nav, [data-spaces]");
-  if (!row || !nav) return;
-  const bounds = nav.getBoundingClientRect();
-  const item = row.getBoundingClientRect();
-  const edge = parseFloat(getComputedStyle(nav).scrollPaddingTop) || 0;
-  const above = item.top - (bounds.top + edge);
-  const below = item.bottom - (bounds.bottom - edge);
-  if (above < 0) nav.scrollTop += above;
-  else if (below > 0) nav.scrollTop += below;
-}
-
-function PageList({
-  children,
-  spaceId,
-}: {
-  children: React.ReactNode;
-  spaceId: string;
-}) {
-  const { t } = useI18n();
-  return (
-    <LayoutGroup id="sidebar-pages">
-      <div className="petal-pages relative isolate flex-1 min-h-0">
-        <motion.nav
-          layoutScroll
-          aria-label={t("sidebar.pages")}
-          className="relative isolate flex flex-col h-full petal-scroll pr-0.5 py-1"
-        >
-          <div ref={observePageEdges} className="shrink-0">
-            <AnimatePresence key={spaceId} initial={false}>
-              {children}
-            </AnimatePresence>
-          </div>
-          <span aria-hidden="true" className="petal-staff-space" />
-        </motion.nav>
-      </div>
-    </LayoutGroup>
-  );
-}
-
-function SidebarRow({
-  kind,
-  children,
-  title,
-  confirming,
-  onCancel,
-  onDelete,
-}: {
-  kind: "page" | "space";
-  children: React.ReactNode;
-  title: string;
-  confirming: boolean;
-  onCancel: () => void;
-  onDelete: () => void;
-}) {
-  const { t } = useI18n();
-  const reduced = useReducedMotion();
-  const present = useIsPresent();
-  const transition = reduced
-    ? { duration: 0 }
-    : { ...panelSpring, opacity: { duration: 0.13 } };
-  const collapsed = kind === "page"
-    ? { height: 34, borderRadius: 17, opacity: 0 }
-    : { height: 32, borderRadius: 9, opacity: 0 };
-  // Measuring auto -> collapsed temporarily shortens a scrolled list and
-  // jumps its last row. Measure the unscaled content separately instead.
-  const [expandedHeight, setExpandedHeight] = useState(collapsed.height);
-  const trackConfirmation = useCallback((panel: HTMLDivElement | null) => {
-    const content = panel?.firstElementChild;
-    if (!panel || !content) return;
-    let lastHeight = 0;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.target === content) {
-          setExpandedHeight(content.getBoundingClientRect().height + 2); // Both border edges
-        } else {
-          const height = entry.contentRect.height;
-          if (height > lastHeight) revealPage(panel);
-          lastHeight = height;
-        }
-      }
-    });
-    observer.observe(panel);
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, []);
-  const resize = {
-    duration: reduced ? 0 : 0.25,
-    ease: [0.32, 0.09, 0.24, 1] as const,
-  };
-
-  return (
-    <motion.div
-      inert={!present}
-      className={`petal-sidebar-row flow-root ${kind === "page" ? "[--label-start:26px]" : "[--label-start:24px]"} ${present ? "" : "overflow-clip"}`}
-      initial={false}
-      exit={{ height: 0, opacity: 0 }}
-      transition={transition}
-    >
-      {/* Share a single grid cell so the confirmation can grow from the row
-          height without stretching the text or displacing the active dot. */}
-      <div className="grid grid-cols-1 items-start">
-        <div
-          inert={confirming}
-          className={`col-start-1 row-start-1 transition-opacity duration-150 ${
-            confirming ? "opacity-0" : ""
-          }`}
-        >
-          {children}
-        </div>
-        <div inert={!confirming} className="col-start-1 row-start-1 relative z-20">
-          <AnimatePresence initial={false}>
-            {confirming && (
-              <motion.div
-                ref={trackConfirmation}
-                initial={collapsed}
-                animate={{ height: expandedHeight, borderRadius: 12, opacity: 1 }}
-                transition={{ ...resize, opacity: { duration: reduced ? 0 : 0.1 } }}
-                exit={{
-                  ...collapsed,
-                  pointerEvents: "none",
-                  transition: {
-                    ...resize,
-                    opacity: reduced ? { duration: 0 } : { delay: 0.1, duration: 0.15 },
-                  },
-                }}
-                className="petal-delete-panel overflow-clip bg-white border border-[#F3CCD9]"
-              >
-                {/* Keep the curved bottom edge on the moving frame while the controls dissolve. */}
-                <motion.div
-                  className="pl-[calc(var(--label-start)-1px)] pr-2.5 py-2 space-y-1.5"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={reduced ? { duration: 0 } : { delay: 0.06, duration: 0.14 }}
-                  exit={{ opacity: 0, transition: { duration: reduced ? 0 : 0.1 } }}
-                >
-                  <div className="text-[12px] text-(--ink-primary) line-clamp-3 [overflow-wrap:anywhere]">
-                    {t(kind === "space" ? "sidebar.confirmDeleteSpace" : "sidebar.confirmDeletePage", { name: title })}
-                  </div>
-                  <div className="flex items-center justify-end gap-1">
-                    <button
-                      autoFocus
-                      type="button"
-                      onClick={onCancel}
-                      className="px-2 py-0.5 rounded-[6px] text-[11px] text-(--ink-secondary) hover:bg-(--accent-soft)"
-                    >
-                      {t("sidebar.cancel")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onDelete}
-                      className="px-2 py-0.5 rounded-[6px] text-[11px] font-medium bg-(--danger) text-white hover:opacity-90"
-                    >
-                      {t("sidebar.delete")}
-                    </button>
-                  </div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-    </motion.div>
-  );
-}
-
-const TEMPLATE_OPTIONS: Array<{
-  id: PageTemplateId;
-  titleKey:
-    | "templates.blank"
-    | "templates.architecture"
-    | "templates.comparison"
-    | "templates.research";
-  descKey:
-    | "templates.blankDesc"
-    | "templates.architectureDesc"
-    | "templates.comparisonDesc"
-    | "templates.researchDesc";
-}> = [
-  { id: "blank", titleKey: "templates.blank", descKey: "templates.blankDesc" },
-  {
-    id: "architecture",
-    titleKey: "templates.architecture",
-    descKey: "templates.architectureDesc",
-  },
-  {
-    id: "comparison",
-    titleKey: "templates.comparison",
-    descKey: "templates.comparisonDesc",
-  },
-  {
-    id: "research",
-    titleKey: "templates.research",
-    descKey: "templates.researchDesc",
-  },
-];
 
 export function Sidebar({
   collapsed,
@@ -457,6 +212,7 @@ export function Sidebar({
   activeSpaceId,
   pages,
   activePageId,
+  searchJump,
   onWidthChange,
   onWidthCommit,
   onSelectSpace,
@@ -468,7 +224,7 @@ export function Sidebar({
   onCreatePage,
   onRenamePage,
   onDeletePage,
-  onReorderPages,
+  onOrganize,
   onOpenSettings,
 }: SidebarProps) {
   const { t } = useI18n();
@@ -494,20 +250,8 @@ export function Sidebar({
     null,
   );
 
-  const [newPagePopoverOpen, setNewPagePopoverOpen] = useState(false);
-  const [newPageTitle, setNewPageTitle] = useState("");
-  const [editingPageId, setEditingPageId] = useState<string | null>(null);
-  const [confirmDeletePageId, setConfirmDeletePageId] = useState<string | null>(
-    null,
-  );
-
-  const [draggedPageId, setDraggedPageId] = useState<string | null>(null);
-  const [dragOverPageId, setDragOverPageId] = useState<string | null>(null);
-
   const spacePopoverRef = useRef<HTMLDivElement>(null);
-  const pagePopoverRef = useRef<HTMLDivElement>(null);
   const spaceButtonRef = useRef<HTMLButtonElement>(null);
-  const newPageButtonRef = useRef<HTMLButtonElement>(null);
 
   const closePalette = useCallback(() => {
     setPalette(null);
@@ -524,14 +268,8 @@ export function Sidebar({
   };
 
   useEffect(() => {
-    setConfirmDeletePageId(null);
-  }, [activeSpaceId]);
-
-  useEffect(() => {
     if (!collapsed) return;
     setSpaceMenuOpen(false);
-    setNewPagePopoverOpen(false);
-    setConfirmDeletePageId(null);
   }, [collapsed]);
 
   useEffect(() => {
@@ -542,7 +280,7 @@ export function Sidebar({
   }, [spaceMenuOpen]);
 
   useEffect(() => {
-    if (!spaceMenuOpen && !newPagePopoverOpen && !confirmDeletePageId) return;
+    if (!spaceMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       // The editing context menu lives in a portal outside the sidebar.
       if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
@@ -552,13 +290,6 @@ export function Sidebar({
         !spacePopoverRef.current.contains(e.target as Node)
       ) {
         setSpaceMenuOpen(false);
-      }
-      if (
-        newPagePopoverOpen &&
-        pagePopoverRef.current &&
-        !pagePopoverRef.current.contains(e.target as Node)
-      ) {
-        setNewPagePopoverOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -575,11 +306,6 @@ export function Sidebar({
           setSpaceMenuOpen(false);
           spaceButtonRef.current?.focus();
         }
-      } else if (newPagePopoverOpen) {
-        setNewPagePopoverOpen(false);
-        newPageButtonRef.current?.focus();
-      } else {
-        setConfirmDeletePageId(null);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -588,7 +314,7 @@ export function Sidebar({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [spaceMenuOpen, newPagePopoverOpen, confirmDeletePageId, confirmDeleteSpaceId, palette, closePalette]);
+  }, [spaceMenuOpen, confirmDeleteSpaceId, palette, closePalette]);
 
   const handleCreateSpaceSubmit = () => {
     const trimmed = newSpaceName.trim();
@@ -597,24 +323,6 @@ export function Sidebar({
     setNewSpaceName("");
     setSpaceMenuOpen(false);
     spaceButtonRef.current?.focus();
-  };
-
-  const handleDropPage = (targetId: string) => {
-    if (!draggedPageId || draggedPageId === targetId) {
-      setDraggedPageId(null);
-      setDragOverPageId(null);
-      return;
-    }
-    const ids = pages.map((p) => p.id);
-    const fromIdx = ids.indexOf(draggedPageId);
-    const toIdx = ids.indexOf(targetId);
-    if (fromIdx < 0 || toIdx < 0) return;
-    const next = [...ids];
-    const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    onReorderPages(next);
-    setDraggedPageId(null);
-    setDragOverPageId(null);
   };
 
   return (
@@ -884,218 +592,20 @@ export function Sidebar({
             </div>
           </div>
 
-          {/* Pages Header */}
-          <div
-            ref={pagePopoverRef}
-            className="relative flex items-center justify-between px-3 pb-1.5"
-          >
-            <span className="text-[12px] font-semibold text-(--ink-secondary)">
-              {t("sidebar.pages")}
-            </span>
-            <PetalTooltip label={t("sidebar.newPage")}>
-              <button
-                ref={newPageButtonRef}
-                type="button"
-                aria-expanded={newPagePopoverOpen}
-                onClick={() => {
-                  setNewPageTitle("");
-                  setNewPagePopoverOpen((prev) => !prev);
-                }}
-                aria-label={t("sidebar.newPage")}
-                className="w-5 h-5 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-white/80 hover:text-(--accent) transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </button>
-            </PetalTooltip>
-
-            <AnimatePresence>
-              {newPagePopoverOpen && (
-                <motion.div
-                  {...popoverMotion(prefersReduced)}
-                  style={{ transformOrigin: "top right" }}
-                  className="petal-popover absolute left-1 right-1 top-7 rounded-[16px] p-2 z-40 space-y-2"
-                >
-                  <input
-                    autoFocus
-                    type="text"
-                    aria-label={t("sidebar.pageTitlePlaceholder")}
-                    value={newPageTitle}
-                    onChange={(e) => setNewPageTitle(e.target.value)}
-                    placeholder={t("sidebar.pageTitlePlaceholder")}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !isComposing(e.nativeEvent)) {
-                        onCreatePage(
-                          newPageTitle.trim() || t("canvas.untitledPage"),
-                          "blank",
-                        );
-                        setNewPagePopoverOpen(false);
-                      }
-                    }}
-                    className="petal-field w-full h-8 px-2.5 rounded-[9px] text-[12.5px]"
-                  />
-                  <div className="petal-divider mx-1" />
-                  <div className="text-[11.5px] font-semibold text-(--ink-secondary) px-1">
-                    {t("sidebar.chooseTemplate")}
-                  </div>
-                  <div className="space-y-0.5">
-                    {TEMPLATE_OPTIONS.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() => {
-                          onCreatePage(
-                            newPageTitle.trim() || t(tpl.titleKey),
-                            tpl.id,
-                          );
-                          setNewPagePopoverOpen(false);
-                        }}
-                        className="w-full text-left px-2 py-1.5 rounded-[8px] hover:bg-(--accent-soft) transition-colors"
-                      >
-                        <div className="text-[13px] font-medium text-(--ink-primary)">
-                          {t(tpl.titleKey)}
-                        </div>
-                        <div className="text-[11.5px] text-(--ink-secondary)">
-                          {t(tpl.descKey)}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* One shared selection surface keeps the dot in sync on rapid changes. */}
-          <PageList spaceId={activeSpaceId}>
-            {pages.map((page) => {
-              const isActive = page.id === activePageId;
-              const isEditing = editingPageId === page.id;
-              const isConfirming = confirmDeletePageId === page.id;
-              const isDragTarget =
-                draggedPageId &&
-                dragOverPageId === page.id &&
-                draggedPageId !== page.id;
-              const title = page.title || t("canvas.untitledPage");
-
-              return (
-                <SidebarRow
-                  key={page.id}
-                  kind="page"
-                  title={title}
-                  confirming={isConfirming}
-                  onCancel={() => setConfirmDeletePageId(null)}
-                  onDelete={() => {
-                    onDeletePage(page.id);
-                    setConfirmDeletePageId(null);
-                  }}
-                >
-                  <div
-                    ref={isActive ? revealPage : undefined}
-                    draggable={!isEditing}
-                    onDragStart={() => setDraggedPageId(page.id)}
-                    onDragOver={(e) => {
-                      if (!draggedPageId) return;
-                      e.preventDefault();
-                      setDragOverPageId(page.id);
-                    }}
-                    onDragLeave={(e) => {
-                      if (
-                        e.relatedTarget instanceof Node &&
-                        e.currentTarget.contains(e.relatedTarget)
-                      ) return;
-                      if (dragOverPageId === page.id) setDragOverPageId(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      handleDropPage(page.id);
-                    }}
-                    onDragEnd={() => {
-                      setDraggedPageId(null);
-                      setDragOverPageId(null);
-                    }}
-                    data-editing={isEditing}
-                    className={`petal-name-line petal-page-name group relative flex items-center h-[34px] rounded-full text-[13.5px] transition-colors duration-150 ${
-                      isDragTarget ? "ring-1 ring-inset ring-(--accent)" : ""
-                    } ${
-                      isActive
-                        ? "text-(--accent-hover) font-medium"
-                        : "text-(--ink-body) hover:bg-(--shell-hover) hover:text-(--ink-primary)"
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.div
-                        layoutId="sidebar-active-page-pill"
-                        layoutDependency={activePageId}
-                        aria-hidden="true"
-                        transition={
-                          resizing || prefersReduced ? { duration: 0 } : selectionSpring
-                        }
-                        className="pointer-events-none absolute inset-0 flex items-center pl-3 rounded-full bg-(--shell-active) shadow-(--shadow-active-pill)"
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-(--accent)" />
-                      </motion.div>
-                    )}
-
-                    {isEditing ? (
-                      <div className="relative z-10 flex w-full min-w-0 pl-(--label-start) pr-2">
-                        <InlineRename
-                          label={t("sidebar.renamePage")}
-                          name={page.title}
-                          onSave={(name) => onRenamePage(page.id, name)}
-                          onClose={() => setEditingPageId(null)}
-                        />
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-current={isActive ? "page" : undefined}
-                        onClick={() => onSelectPage(page.id)}
-                        onDoubleClick={() => {
-                          setEditingPageId(page.id);
-                        }}
-                        className={`relative z-10 flex items-center w-full h-full min-w-0 pl-(--label-start) pr-3 text-left rounded-full ${
-                          pages.length > 1
-                            ? "group-hover:pr-14 group-has-focus-visible:pr-14"
-                            : "group-hover:pr-9 group-has-focus-visible:pr-9"
-                        }`}
-                      >
-                        <SidebarLabel>{title}</SidebarLabel>
-                      </button>
-                    )}
-
-                    {!isEditing && (
-                      <div className="absolute right-2 z-10 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 transition-opacity">
-                        <PetalTooltip label={t("sidebar.renamePage")}>
-                          <button
-                            type="button"
-                            aria-label={t("sidebar.renamePage")}
-                            onClick={() => {
-                              setEditingPageId(page.id);
-                            }}
-                            className="w-5 h-5 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary) hover:bg-(--accent-soft)"
-                          >
-                            <Pencil className="w-3 h-3" strokeWidth={1.5} />
-                          </button>
-                        </PetalTooltip>
-                        {pages.length > 1 && (
-                          <PetalTooltip label={t("sidebar.deletePage")}>
-                            <button
-                              type="button"
-                              aria-label={t("sidebar.deletePage")}
-                              onClick={() => setConfirmDeletePageId(page.id)}
-                              className="w-5 h-5 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--danger) hover:bg-(--accent-soft)"
-                            >
-                              <Trash2 className="w-3 h-3" strokeWidth={1.5} />
-                            </button>
-                          </PetalTooltip>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </SidebarRow>
-              );
-            })}
-          </PageList>
+          <PageTree
+            key={activeSpaceId}
+            collapsed={collapsed}
+            resizing={resizing}
+            folders={activeSpace?.folders}
+            pages={pages}
+            activePageId={activePageId}
+            searchJump={searchJump}
+            onSelectPage={onSelectPage}
+            onCreatePage={onCreatePage}
+            onRenamePage={onRenamePage}
+            onDeletePage={onDeletePage}
+            onOrganize={onOrganize}
+          />
         </div>
 
         {/* Bottom Inset Divider + Settings Trigger */}

@@ -1,3 +1,4 @@
+import { folderPath } from "@/lib/folders";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronDown, FileText, Globe2, Library, Pencil, Trash2 } from "lucide-react";
@@ -195,7 +196,7 @@ export function RecentChats({ chat }: { chat: Chat }) {
 function location(ctx: LumenContext, pageId: string) {
   const page = ctx.pages.find((p) => p.id === pageId);
   const space = ctx.spaces.find((s) => s.id === page?.spaceId);
-  return space && page ? space.name + " / " + page.title : "";
+  return space && page ? [space.name, ...folderPath(space, page), page.title].join(" / ") : "";
 }
 
 export function WorkspaceFiles({ chat, ctx }: Props) {

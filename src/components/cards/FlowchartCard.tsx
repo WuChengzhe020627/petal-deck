@@ -14,6 +14,7 @@ import {
   Maximize,
   MoveHorizontal,
   Plus,
+  RotateCcw,
   SquareDashed,
   Trash2,
   ZoomIn,
@@ -28,11 +29,10 @@ import {
   edgeTypes,
   facingPorts,
   nodeTypes,
-  NODE_HEIGHT,
-  NODE_WIDTH,
   type DiagramEdge,
   type DiagramNode,
 } from "./FlowchartElements";
+import { NODE_HEIGHT, NODE_WIDTH, nodeSize } from "./FlowchartSize";
 import "./FlowchartCard.css";
 
 type Selection = { kind: "node" | "edge"; id: string };
@@ -64,6 +64,7 @@ export function FlowchartCard({
   const cardSize = useRef<Dimensions | null>(null);
   const manualView = useRef(false);
   const beforeFind = useRef<Viewport | null>(null);
+  const resized = useRef<string | null>(null);
   const label = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [newStep, setNewStep] = useState<string>();
@@ -95,6 +96,18 @@ export function FlowchartCard({
 
   useEffect(() => setPreview(null), [selected?.id]);
 
+  const resizeNode = useCallback(({ width, height }: Dimensions) => {
+    if (!node) return;
+    const next = { ...node };
+    if (width === NODE_WIDTH) delete next.width;
+    else next.width = width;
+    if (height === NODE_HEIGHT) delete next.height;
+    else next.height = height;
+    if (next.width === node.width && next.height === node.height) return;
+    resized.current = node.id;
+    onChange({ ...data, nodes: data.nodes.map((n) => n.id === node.id ? next : n) });
+  }, [node, data, onChange]);
+
   const nodes = useMemo<DiagramNode[]>(
     () =>
       data.nodes.map((item) => ({
@@ -105,10 +118,15 @@ export function FlowchartCard({
         style: editMode ? undefined : { pointerEvents: "auto" },
         measured: sizes.get(item.id),
         selected: item.id === node?.id,
-        data: { label: item.label, tint: item.id === node?.id && preview ? preview : item.tint },
+        data: {
+          label: item.label,
+          tint: item.id === node?.id && preview ? preview : item.tint,
+          size: nodeSize(item),
+          resize: item.id === node?.id ? resizeNode : undefined,
+        },
         ariaLabel: item.label || t("flowchartCard.node"),
       })),
-    [data.nodes, drag, editMode, node, sizes, preview, newStep, t],
+    [data.nodes, drag, editMode, node, sizes, preview, newStep, t, resizeNode],
   );
 
   const edges = useMemo<DiagramEdge[]>(() => {
@@ -123,7 +141,7 @@ export function FlowchartCard({
           type: "connection",
           source: item.source,
           target: item.target,
-          ...facingPorts(from.position, to.position),
+          ...facingPorts(from, to),
           label: item.label,
           ariaLabel:
             item.label ||
@@ -160,6 +178,27 @@ export function FlowchartCard({
   // React Flow fits on mount. Only the outer Bento card tracks grid resizing:
   // opening or wrapping edit tools also resizes the inner renderer.
   const finding = Boolean(findQuery);
+  // Wait until text wrapping and the resize transition settle. Never move a
+  // manually positioned camera or shift the grip under an active pointer.
+  useEffect(() => {
+    const id = resized.current;
+    resized.current = null;
+    if (!id || id !== node?.id || finding) return;
+    const timer = window.setTimeout(() => {
+      const flow = graph.current;
+      const element = viewport.current;
+      if (!flow || !element || manualView.current || element.querySelector("[data-resizing]")) return;
+      const { x, y, zoom } = flow.getViewport();
+      const bounds = flow.getNodesBounds([id]);
+      if (
+        x + bounds.x * zoom < 8 || y + bounds.y * zoom < 8 ||
+        x + (bounds.x + bounds.width) * zoom > element.clientWidth - 8 ||
+        y + (bounds.y + bounds.height) * zoom > element.clientHeight - 8
+      ) fit(duration);
+    }, duration + 30);
+    return () => window.clearTimeout(timer);
+  }, [duration, finding, fit, node?.id, node?.width, node?.height]);
+
   useLayoutEffect(() => {
     const card = viewport.current?.closest("[data-card-id]");
     if (!card || finding) return;
@@ -270,13 +309,14 @@ export function FlowchartCard({
       // Continue left-to-right while the next step still fits at a readable
       // scale. For a crowded or narrow card, begin a new row below the graph.
       const left = data.nodes.reduce((min, n) => Math.min(min, n.x), last.x);
-      const bottom = (n: FlowNode) => n.y + (sizes.get(n.id)?.height ?? NODE_HEIGHT);
-      x = last.x + 240;
+      const bottom = (n: FlowNode) => n.y + (sizes.get(n.id)?.height ?? nodeSize(n).height);
+      const right = (n: FlowNode) => n.x + nodeSize(n).width;
+      x = Math.max(last.x + 240, right(last) + 64);
       y = last.y;
       if (
         x + NODE_WIDTH - left > (viewport.current?.clientWidth ?? 0) * 1.1 ||
         data.nodes.some(
-          (n) => Math.abs(n.x - x) < NODE_WIDTH + 12 && bottom(n) > y && n.y < y + NODE_HEIGHT,
+          (n) => right(n) + 12 > x && n.x < x + NODE_WIDTH + 12 && bottom(n) > y && n.y < y + NODE_HEIGHT,
         )
       ) {
         x = left;
@@ -344,6 +384,14 @@ export function FlowchartCard({
                   className="block w-full bg-transparent text-[12.5px] text-(--ink-primary) outline-none"
                 />
               </div>
+              {node && (
+                <CardAction
+                  icon={RotateCcw}
+                  label={t("flowchartCard.reset")}
+                  disabled={node.width === undefined && node.height === undefined}
+                  onClick={() => resizeNode(nodeSize())}
+                />
+              )}
               {node && (
                 <CardTintPicker
                   key={node.id}
@@ -488,7 +536,15 @@ export function FlowchartCard({
                 }
               }
             }
-            if (measured.size) setSizes((prev) => new Map([...prev, ...measured]));
+            if (measured.size) setSizes((prev) => {
+              for (const [id, size] of measured) {
+                const old = prev.get(id);
+                if (old?.width !== size.width || old.height !== size.height) {
+                  return new Map([...prev, ...measured]);
+                }
+              }
+              return prev;
+            });
           }}
           onEdgesChange={(changes) => {
             if (!editMode) return;
