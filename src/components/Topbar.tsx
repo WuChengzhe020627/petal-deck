@@ -44,6 +44,7 @@ export function Topbar({
   aiPanelCollapsed,
   editMode,
   searchQuery,
+  activePageId,
   results,
   indexPending,
   find,
@@ -140,11 +141,12 @@ export function Topbar({
       {/* Center: Clean draggable airspace */}
       <div data-tauri-drag-region className="flex-1 h-full min-w-[40px]" />
 
-      {/* Right: Spring Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
+      {/* Right: Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
         <UpdatePill {...updater} />
         <WorkspaceSearch
           searchQuery={searchQuery}
+          activePageId={activePageId}
           results={results}
           indexPending={indexPending}
           find={find}

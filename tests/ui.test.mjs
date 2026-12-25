@@ -23,6 +23,8 @@ import { testDragScroll, testResizeScroll } from "./resizeScroll.mjs";
 import { testFlowMotion } from "./flowMotion.mjs";
 import { testEntryOrdering } from "./entryOrdering.mjs";
 import { testPanelContinuity } from "./panelContinuity.mjs";
+import { testSearchMotion } from "./searchMotion.mjs";
+import { testDenseFind } from "./denseFind.mjs";
 import { testMatrixContinuity } from "./matrixContinuity.mjs";
 import { testListInsert, testMatrixInsert, testNarrowMatrix } from "./insertion.mjs";
 import { testLanguage, testRewrite } from "./m31.mjs";
@@ -284,6 +286,15 @@ for (const engine of [chromium, webkit]) {
       testEntryOrdering(await open(t, workspace())));
     test("[motion] note focus, model filtering and switching keep their anchors", async (t) =>
       testPanelContinuity(await open(t, workspace())));
+    test("[motion] search tools expand in sync and navigation uses the latest input", async (t) => {
+      const data = workspace();
+      const note = { ...data.cards[0], data: { html: "<p>orbit or coral</p>" } };
+      data.cards = [note, ...Array.from({ length: 32 }, (_, i) => ({
+        ...note, id: "remote-" + i, pageId: "q", title: "Orbit " + i,
+        data: { html: "<p>Remote " + i + "</p>" }, y: i * 6,
+      }))];
+      await testSearchMotion(await open(t, data));
+    });
     test("[motion] matrix menus, types, selections and confirmed removal remain continuous", async (t) =>
       testMatrixContinuity(await open(t, workspace())));
     test("[motion] matrix insertion and row reordering preserve complete records", async (t) =>
@@ -383,6 +394,9 @@ for (const engine of [chromium, webkit]) {
       await page.locator(".petal-find-layer").waitFor({ state: "detached" });
       assert.equal(await page.locator("[title],select,datalist").count(), 0);
     });
+
+    test("dense notes paint visible highlights and retain full navigation", async (t) =>
+      testDenseFind(await open(t)));
 
     test("lazy attachment search, shared references, cached navigation and reindex", async (t) => {
       await testAssetSearch(await open(t, mediaFixture(workspace()), true));

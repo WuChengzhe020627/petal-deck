@@ -21,6 +21,8 @@ Install project dependencies with `npm ci` and browser binaries with `npx playwr
 | Insert a row, column, choice or list item between two neighbors. Repeat in a narrow card or filtered handbook. | Unchanged records keep their order and IDs. Check the focused editor and hit-test the center of each nearby control before automation can scroll the viewport. |
 | Switch a column type, then move or delete a column | Type changes retain widths. Surviving cells move continuously on structural edits. Removed content immediately leaves search and keyboard navigation. |
 | Filter slowly, paste, erase quickly and filter to one previously hidden result | Matching rows stay mounted. The selected row stays readable. No duplicate IDs or stale click handlers. Empty results and recovery work. |
+| Focus search, type `o` then `or`, clear and repeat with a long note | The input never collapses and rebounds. Results stay separated. Check counts, off-screen highlights and immediate Shift+Enter on an attachment. |
+| Open the Lumen model menu and dismiss it mid-turn | The chevron follows the open state on selection, Escape and outside click. With reduced motion, it changes direction immediately. |
 | Switch Lumen models, toggle web search, attach and remove a file, resize a long draft | Stable setup text, logo and scope. Only the changing surfaces move. Typing and stopping remain responsive. |
 | Repeat in short windows, narrow cards, both languages and reduced motion | Every action remains reachable. Check the last item before clicking it. Browser automation can scroll invisible buttons into view. |
 

@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { popoverMotion, selectionSpring } from "@/lib/motion";
+import { popoverMotion } from "@/lib/motion";
 import type { SearchResult } from "@/lib/workspaceSearch";
 import { findInAsset } from "@/lib/assetSearch";
 import type { MediaItem } from "@/types/workspace";
@@ -10,8 +11,12 @@ import { ContentHeight } from "./ui/ContentHeight";
 import { FilterOption, revealOption } from "./ui/FilterOption";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
+// The menu fits at most eight rows. Leave a little headroom for scrolling.
+const resultBatch = 12;
+
 export interface WorkspaceSearchProps {
   searchQuery: string;
+  activePageId: string;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   results: SearchResult[];
   indexPending: boolean;
@@ -72,6 +77,7 @@ function RemoteExcerpt({ items, term }: { items: MediaItem[]; term: string }) {
 
 export function WorkspaceSearch({
   searchQuery,
+  activePageId,
   searchInputRef,
   results,
   indexPending,
@@ -85,12 +91,30 @@ export function WorkspaceSearch({
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
   const [browsing, setBrowsing] = useState(true);
-  const [limit, setLimit] = useState(60);
-  const deferredJump = useRef("");
+  const [limit, setLimit] = useState(resultBatch);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [composing, setComposing] = useState(false);
+  const deferredJump = useRef<1 | -1 | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const term = searchQuery.trim().replace(/\s+/g, " ").toLowerCase();
+  const value = draft ?? searchQuery;
+  const hasText = !!value.trim();
   const open = focused && !!term && browsing;
+  const commit = useCallback((query: string) => {
+    setDraft(null);
+    setLimit(resultBatch);
+    setBrowsing(true);
+    onSearchChange(query);
+  }, [onSearchChange]);
+  // Keep typing local to the pill. Coalesce intermediate terms before the
+  // canvas builds DOM ranges, scrolls to a match or requests file excerpts.
+  useLayoutEffect(() => {
+    if (draft === null || composing) return;
+    const timer = window.setTimeout(() => commit(draft), 100);
+    return () => window.clearTimeout(timer);
+  }, [draft, composing, commit]);
+
   const navigate = (step: 1 | -1) => {
     searchInputRef.current?.focus();
     setActive(-1);
@@ -100,8 +124,8 @@ export function WorkspaceSearch({
 
   useLayoutEffect(() => {
     setActive(-1);
-    deferredJump.current = "";
-    setLimit(60);
+    deferredJump.current = null;
+    setLimit(resultBatch);
     if (list.current) list.current.scrollTop = 0;
   }, [term, focused]);
 
@@ -122,16 +146,22 @@ export function WorkspaceSearch({
     const observer = new ResizeObserver(fit);
     observer.observe(view);
     return () => observer.disconnect();
-  }, [open, limit, results]);
+  }, [open]);
 
+  // A local attachment may have returned before its excerpt mounts. Queue
+  // the step for the canvas scan instead of jumping back to its first hit.
+  const pageMatch = useMemo(() => find.total > 0 ||
+    results.some(hit => hit.pageId === activePageId && hit.mediaId),
+    [find.total, results, activePageId]);
   useEffect(() => {
-    if (indexPending || deferredJump.current !== term || !term || !open) return;
-    deferredJump.current = "";
-    if (!find.total && results[0]) {
-      setBrowsing(false);
-      onSelectResult(results[0]);
-    }
-  }, [indexPending, term, open, find.total, results, onSelectResult]);
+    const step = deferredJump.current;
+    if (indexPending || !step || !open) return;
+    deferredJump.current = null;
+    if (!pageMatch && !results.length) return;
+    setBrowsing(false);
+    if (pageMatch) onNavigate(step);
+    else onSelectResult(results[0]);
+  }, [indexPending, open, pageMatch, results, onSelectResult, onNavigate]);
 
   useEffect(() => {
     if (!focused) return;
@@ -158,16 +188,16 @@ export function WorkspaceSearch({
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") setBrowsing(true);
     if (event.key === "Escape") {
       event.preventDefault();
-      onSearchChange("");
       event.currentTarget.blur();
+      commit("");
     }
     if (!term) return;
     if (event.key === "Enter") {
       event.preventDefault();
       if (open && active >= 0 && results[active] && !event.shiftKey) jump(results[active]);
-      else if (find.total) navigate(event.shiftKey ? -1 : 1);
+      else if (pageMatch) navigate(event.shiftKey ? -1 : 1);
       else if (results[0]) jump(results[0]);
-      else if (indexPending) deferredJump.current = term;
+      else if (indexPending) deferredJump.current = event.shiftKey ? -1 : 1;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -186,12 +216,10 @@ export function WorkspaceSearch({
   }
 
   return (
-    <motion.div
+    <div
       ref={root}
-      initial={false}
-      animate={{ width: term ? 310 : focused ? 240 : 152 }}
-      transition={reduced ? { duration: 0 } : selectionSpring}
-      className="relative z-40"
+      style={{ width: hasText ? 310 : focused ? 240 : 152 }}
+      className="petal-search relative z-40"
     >
       <div
         onClick={() => searchInputRef.current?.focus()}
@@ -202,33 +230,48 @@ export function WorkspaceSearch({
           ref={searchInputRef}
           role="combobox"
           aria-autocomplete="list"
-          aria-expanded={open}
+          aria-expanded={open && draft === null}
           aria-controls={open ? "workspace-results" : undefined}
-          aria-activedescendant={open && results[active] ? `workspace-result-${active}` : undefined}
+          aria-activedescendant={open && draft === null && results[active] ? `workspace-result-${active}` : undefined}
           aria-label={t("topbar.searchAll")}
           placeholder={t("topbar.findPlaceholder")}
           autoComplete="off"
           spellCheck={false}
-          value={searchQuery}
+          value={value}
           onFocus={() => {
             setFocused(true);
             setBrowsing(true);
           }}
           onClick={() => setBrowsing(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={(event) => {
+            setFocused(false);
+            setComposing(false);
+            if (event.currentTarget.value !== searchQuery) commit(event.currentTarget.value);
+          }}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
           onChange={(event) => {
-            setBrowsing(true);
-            onSearchChange(event.target.value);
+            deferredJump.current = null;
+            const next = event.target.value;
+            if (!next.trim() || next === searchQuery) commit(next);
+            else setDraft(next);
+          }}
+          onKeyDownCapture={(event) => {
+            if (draft === null || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            // Let the normal bubbling handler see the latest results and count
+            // even when Enter or an arrow arrives before the typing pause.
+            if (["Enter", "ArrowUp", "ArrowDown"].includes(event.key)) flushSync(() => commit(draft));
           }}
           onKeyDown={handleKey}
           className="w-full min-w-0 bg-transparent text-[12.5px] text-(--ink-primary) placeholder:text-(--ink-secondary) outline-none"
         />
-        {term && (
-          <div className="petal-reveal flex items-center gap-1 ml-1 shrink-0">
+        <div className="petal-search-tools shrink-0" inert={!hasText}>
+          <div className="flex items-center justify-end gap-1 whitespace-nowrap min-w-0 overflow-clip">
             <span
               aria-label={t("find.page")}
+              aria-busy={draft !== null}
               aria-live="polite"
-              className="text-[11px] tabular-nums text-(--accent-hover) bg-(--accent-soft) px-1.5 rounded-full"
+              className="ml-1 text-center text-[11px] tabular-nums min-w-[60px] text-(--accent-hover) bg-(--accent-soft) px-1.5 rounded-full"
             >
               {t("find.counter", find)}
             </span>
@@ -243,7 +286,7 @@ export function WorkspaceSearch({
                 >
                   <button
                     type="button"
-                    disabled={!find.total}
+                    disabled={draft !== null || !find.total}
                     aria-label={label}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => navigate(step)}
@@ -258,7 +301,7 @@ export function WorkspaceSearch({
               <button
                 type="button"
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onSearchChange("")}
+                onClick={() => commit("")}
                 aria-label={t("topbar.clearFind")}
                 className="w-4 h-4 rounded-full flex items-center justify-center text-(--ink-muted) hover:text-(--ink-primary) hover:bg-[#FBECF0]"
               >
@@ -266,12 +309,14 @@ export function WorkspaceSearch({
               </button>
             </PetalTooltip>
           </div>
-        )}
+        </div>
       </div>
       <AnimatePresence>
         {open && (
           <motion.div
             {...popoverMotion(reduced)}
+            inert={draft !== null}
+            aria-hidden={draft !== null}
             style={{ transformOrigin: "top right" }}
             onMouseDown={(event) => event.preventDefault()}
             className="absolute right-0 mt-2 w-[348px] rounded-[16px] bg-white border border-(--card-border) shadow-(--shadow-popover) p-1.5"
@@ -291,7 +336,7 @@ export function WorkspaceSearch({
                     currentTarget.scrollTop + currentTarget.clientHeight >=
                       currentTarget.scrollHeight - 80
                   )
-                    setLimit((value) => value + 60);
+                    setLimit((value) => value + resultBatch);
                 }}
                 role="listbox"
                 aria-label={t("topbar.searchAll")}
@@ -300,6 +345,7 @@ export function WorkspaceSearch({
                 <AnimatePresence initial={false} mode="popLayout">
                   {results.slice(0, limit).map((result, index) => (
                     <FilterOption
+                      shortTravel
                       key={result.cardId ? "card-" + result.cardId : result.path.length ? "page-" + result.pageId : "space-" + result.spaceId}
                       id={`workspace-result-${index}`}
                       selected={index === active}
@@ -339,6 +385,6 @@ export function WorkspaceSearch({
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </div>
   );
 }

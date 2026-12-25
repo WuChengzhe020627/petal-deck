@@ -188,6 +188,27 @@ input, textarea, [contenteditable] {
   border-color: #DCC9D1;
 }
 
+/* Let the controls take their share of the field at the same rate as
+   the left edge moves. Keep the buttons anchored to the right edge. */
+.petal-search {
+  transition: width 230ms cubic-bezier(.22,.72,.28,1);
+}
+
+.petal-search-tools {
+  display: grid;
+  grid-template-columns: 1fr;
+  transition: grid-template-columns 230ms cubic-bezier(.22,.72,.28,1), opacity 150ms ease-out;
+}
+
+.petal-search-tools[inert] {
+  grid-template-columns: 0fr;
+  opacity: 0;
+}
+
+.petal-search-tools > div > * {
+  flex-shrink: 0;
+}
+
 .petal-field:focus-within {
   background: white;
   border-color: #D57793;

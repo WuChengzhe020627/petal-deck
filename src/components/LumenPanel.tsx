@@ -423,7 +423,12 @@ export function LumenPanel(props: LumenPanelProps) {
                     className="h-6 px-2.5 rounded-full bg-[#FBF1F3] hover:bg-[#FCE8EE] border border-[#EFE3E6] flex items-center gap-1 text-[11px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) transition-colors max-w-full"
                   >
                     <ModelLabel name={activeModel?.displayName ?? t("lumen.noModels")} />
-                    <ChevronDown className="w-3 h-3 text-(--ink-muted) shrink-0" strokeWidth={1.7} />
+                    <ChevronDown
+                      aria-hidden
+                      className="size-3 text-(--ink-muted) shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none"
+                      style={{ transform: models.open ? "rotate(180deg)" : "rotate(0deg)" }}
+                      strokeWidth={1.7}
+                    />
                   </button>
                 </PetalTooltip>
 

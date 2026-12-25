@@ -4,10 +4,11 @@ import { surfaceEasing, surfaceTransition } from "@/lib/motion";
 
 // Keep a result mounted under its record ID. Its ordinal DOM ID belongs
 // only to the active list, even while the previous result is fading.
-export function FilterOption({ ref, id, selected, className, onHover, onChoose, children }: {
+export function FilterOption({ ref, id, selected, shortTravel, className, onHover, onChoose, children }: {
   ref?: Ref<HTMLDivElement>;
   id: string;
   selected: boolean;
+  shortTravel?: boolean;
   className: string;
   onHover: () => void;
   onChoose: () => void;
@@ -29,12 +30,14 @@ export function FilterOption({ ref, id, selected, className, onHover, onChoose, 
     if (!list || reduced || from === undefined || from === top) return;
     const distance = from - top;
     const visible = from >= list.scrollTop && from < list.scrollTop + list.clientHeight;
-    const dy = visible && Math.abs(distance) <= option.offsetHeight + 4
+    // Variable-height search hits can shift by different numbers of rows
+    // together. Keep those movements short so survivors never cross.
+    const dy = !shortTravel && visible && Math.abs(distance) <= option.offsetHeight + 4
       ? distance : Math.sign(distance) * 5;
     const movement = option.animate([{ translate: "0 " + dy + "px" }, { translate: "0 0" }],
       { id: "filter-result", duration: 210, easing: surfaceEasing });
     return () => movement.cancel();
-  }, [id, present, reduced]);
+  }, [id, present, reduced, shortTravel]);
 
   return (
     <motion.div

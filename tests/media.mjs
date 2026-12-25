@@ -44,6 +44,10 @@ export async function testAssetSearch(page) {
   assert.ok((await snippet.innerText()).length < 150);
   await search.press("Enter");
   await count("1 / 512");
+  // Press before the attachment worker can return the new set of matches.
+  await search.fill("needle c");
+  await search.press("Shift+Enter");
+  await count("512 / 512");
   // The remote result is ranked by SQLite even while the popup is hidden.
   await search.fill("remote document");
   await search.blur();

@@ -8,6 +8,55 @@ import {
 import type { SearchJump } from "@/lib/workspaceSearch";
 import type { CardRecord } from "@/types/workspace";
 
+// Painting thousands of custom highlights in a single paragraph can cost
+// several frames. Keep all occurrences for navigation, but paint dense cards
+// in blocks. Only change the registry when a block enters or leaves the view.
+function highlightPage(viewport: HTMLElement, matches: Occurrence[], current?: Occurrence) {
+  if (!CSS.highlights) return;
+  if (matches.length <= 256) {
+    const highlight = new Highlight();
+    for (const hit of matches) if (hit.range) highlight.add(hit.range);
+    CSS.highlights.set("petal-find", highlight);
+    return;
+  }
+  const blocks: { card: HTMLElement; ranges: Range[] }[] = [];
+  for (const { card, range } of matches) {
+    if (!range) continue;
+    const last = blocks.at(-1);
+    if (last?.card === card && last.ranges.length < 64) last.ranges.push(range);
+    else blocks.push({ card, ranges: [range] });
+  }
+
+  let painted: typeof blocks | null = null;
+  function update() {
+    const bounds = viewport.getBoundingClientRect();
+    let measured: HTMLElement | undefined;
+    let top = 0;
+    let bottom = 0;
+    const visible = blocks.filter(({ card, ranges }) => {
+      if (card !== measured) {
+        measured = card;
+        const box = card.getBoundingClientRect();
+        top = Math.max(box.top, bounds.top);
+        bottom = Math.min(box.bottom, bounds.bottom);
+      }
+      if (top >= bottom) return false;
+      // Only rich notes guarantee that matches follow vertical reading order.
+      if (card.dataset.cardType !== "note") return true;
+      return ranges[0].getBoundingClientRect().top <= bottom &&
+        ranges.at(-1)!.getBoundingClientRect().bottom >= top;
+    });
+    if (painted?.length === visible.length && painted.every((b, i) => b === visible[i])) return;
+    painted = visible;
+    const highlight = new Highlight();
+    if (current?.range) highlight.add(current.range);
+    for (const block of visible) for (const range of block.ranges) highlight.add(range);
+    CSS.highlights.set("petal-find", highlight);
+  }
+  update();
+  return update;
+}
+
 export function usePageFind(
   ref: RefObject<HTMLElement | null>,
   cards: CardRecord[],
@@ -53,6 +102,8 @@ export function usePageFind(
     const outline = document.createElement("div");
     outline.className = "petal-find-outline";
     let current: Occurrence | undefined;
+    let updateHighlights: (() => void) | undefined;
+    let dirty = false;
     let mirrors: Array<() => void> = [];
     let frame = 0;
     let rebuildFrame = 0;
@@ -63,15 +114,23 @@ export function usePageFind(
     function paint() {
       frame = 0;
       mirrors.forEach((position) => position());
+      if (dirty) {
+        updateHighlights?.();
+        dirty = false;
+      }
       if (current) outlineHit(current, outline);
       if (performance.now() < followUntil) frame = requestAnimationFrame(paint);
     }
     const reposition = () => {
       if (!frame) frame = requestAnimationFrame(paint);
     };
+    const remeasure = () => {
+      dirty = true;
+      reposition();
+    };
     const follow = () => {
       followUntil = performance.now() + 350;
-      reposition();
+      remeasure();
     };
 
     function scan() {
@@ -86,11 +145,6 @@ export function usePageFind(
         const result = collectOccurrences(article, term, layer);
         for (const match of result.matches) matches.push(match);
         mirrors.push(...result.mirrors);
-      }
-      if (CSS.highlights) {
-        const highlight = new Highlight();
-        for (const match of matches) if (match.range) highlight.add(match.range);
-        CSS.highlights.set("petal-find", highlight);
       }
       // A file excerpt represents all matches in the document. Keep just one
       // target per file, even for a very common word in a large PDF.
@@ -128,6 +182,7 @@ export function usePageFind(
         relative -= match.fileCount ?? 1;
         return false;
       });
+      updateHighlights = highlightPage(viewport!, matches, current);
       onFind({ current: current ? state.index + 1 : 0, total });
       if (current) {
         initial = false;
@@ -163,14 +218,16 @@ export function usePageFind(
     observer.observe(viewport, { childList: true, characterData: true, subtree: true });
     const resize = new ResizeObserver(follow);
     resize.observe(viewport);
-    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("scroll", remeasure, true);
+    viewport.addEventListener("transitionend", remeasure);
     viewport.addEventListener("transitionrun", follow);
     viewport.addEventListener("pointermove", reposition);
     scan();
     return () => {
       observer.disconnect();
       resize.disconnect();
-      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("scroll", remeasure, true);
+      viewport.removeEventListener("transitionend", remeasure);
       viewport.removeEventListener("transitionrun", follow);
       viewport.removeEventListener("pointermove", reposition);
       window.clearTimeout(settle);

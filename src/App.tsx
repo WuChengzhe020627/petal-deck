@@ -92,6 +92,9 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
   const [find, setFind] = useState({ current: 0, total: 0 });
+  const reportFind = useCallback((next: typeof find) => {
+    setFind(previous => previous.current === next.current && previous.total === next.total ? previous : next);
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeMode, setCloseMode] = useState<CloseMode>(null);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -262,10 +265,10 @@ export function App() {
     [results],
   );
 
-  const changeSearch = (value: string) => {
+  const changeSearch = useCallback((value: string) => {
     setSearchQuery(value);
     setSearchJump(null);
-  };
+  }, []);
 
   const cancelPageSaves = (pageIds: Set<string>) => {
     for (const id of pageIds) saves.cancel("page:" + id);
@@ -662,6 +665,7 @@ export function App() {
           aiPanelCollapsed={config.aiPanelCollapsed}
           editMode={editMode}
           searchQuery={searchQuery}
+          activePageId={activePageId}
           results={results}
           indexPending={pending}
           find={find}
@@ -732,7 +736,7 @@ export function App() {
                 searchJump={searchJump}
                 findQuery={term}
                 fileMatches={files}
-                onFind={setFind}
+                onFind={reportFind}
                 uploads={uploads}
                 onUpload={handleUpload}
                 onRenamePage={handleRenamePage}

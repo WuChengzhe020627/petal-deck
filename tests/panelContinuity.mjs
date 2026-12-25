@@ -72,7 +72,25 @@ async function checkNote(page, button) {
 async function checkModelSwitch(page, button) {
   await button("Toggle Lumen").click();
   const panel = page.getByRole("region", { name: "Lumen" });
-  await button("Gemini 2.5 Flash").click();
+  const trigger = panel.locator('button[aria-haspopup="menu"]');
+  const arrow = trigger.locator("svg").last();
+  const facing = async (up) => page.waitForFunction(({ icon, up }) => {
+    const transform = getComputedStyle(icon).transform;
+    return Math.abs(new DOMMatrix(transform).a - (up ? -1 : 1)) < 0.001;
+  }, { icon: await arrow.elementHandle(), up });
+  await arrow.evaluate(icon => {
+    window.modelTurns = 0;
+    icon.addEventListener("transitionstart", event => {
+      if (event.propertyName === "transform") window.modelTurns++;
+    });
+  });
+  await trigger.click();
+  await facing(true);
+  await page.keyboard.press("Escape");
+  await facing(false);
+  assert.ok(await page.evaluate(() => window.modelTurns >= 2), "The model arrow should animate both ways");
+  await trigger.click();
+  await facing(true);
   const option = panel.getByRole("menuitemradio", { name: /GPT-4o Mini/ });
   const stable = await option.evaluate(async item => {
     const panel = item.closest("section");
@@ -93,6 +111,7 @@ async function checkModelSwitch(page, button) {
   });
   assert.ok(stable, "An unchanged setup hint must not replay its entrance when the model changes");
   await button("GPT-4o Mini").waitFor();
+  await facing(false);
   await button("Toggle Lumen").click();
 }
 
