@@ -404,6 +404,8 @@ pub fn run() {
             lumen::rename_chat,
             lumen::delete_chat,
             lumen::resolve_stage,
+            lumen::revise_workspace_plan,
+            lumen::resolve_workspace_plan,
             lumen::pending_chunks,
             lumen::store_embeddings,
             lumen::retrieve,

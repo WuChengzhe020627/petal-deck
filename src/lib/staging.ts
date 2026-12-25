@@ -45,19 +45,10 @@ export function deletionCount(stage: Stage): number {
   );
 }
 
-export const stagingInstructions = `Propose edits only when the user asks. Target the active page only.
-Use up to 24 operations. Each operation is one of:
-{"op":"create_card","type":"note","title":"Summary","data":{"text":"…"}}
-{"op":"update_card","cardId":"an existing ID","title":"Revised title","data":{"append":"…"}}
-For updates include only changed fields. Never repeat a cardId. No HTML or file paths.
-Only move or resize layoutOnly cards. Never delete cards, columns or files or clear an entire list.
-For layout add "layout":{"x":0,"y":0,"w":6,"h":18} to each operation as needed.
+export const cardFormats = `For layout add "layout":{"x":0,"y":0,"w":6,"h":18} to each operation as needed.
 Use whole grid cells, 12 columns, 20px rows, min 3x12 (flowchart 5x15). Omit layout for automatic placement.
 Data formats (values are strings unless noted, URL fields use HTTP(S) or empty string):
-note {text} for creation, {append} to add blocks, OR {edits:[{"find":"exact original","replace":"new text"},{"deleteParagraph":"exact whole paragraph"}]}.
-Use Markdown for text and append, including pipe tables inside the Note. Only create a separate matrix when requested.
-For edits, quote a unique literal phrase. Use a nonempty single-line replacement with optional inline Markdown within one text style in one paragraph, heading, list item or cell. Never target math source.
-Only delete whole top-level paragraphs if specifically requested, leaving other content.
+note {text} for creation. Use Markdown, including pipe tables and LaTeX when appropriate.
 metric {value,label,caption,citation,additional?:[{id,value,label,caption,citation}]}
 bookmark {title,url,note,additional?:[{id,title,url,note}]}
 timeline {events:[{id,date,title,detail}]}
@@ -66,7 +57,19 @@ directory {entries:[{id,label,primary,secondary,tag}]}
 table {columns:[{id,label,kind:"text"|"mono"|"status",options?:string[]}],rows:[{id,cells:{columnId:value}}]}
 "status" is single-choice. For new columns supply options or use the defaults: ${STATUS_VALUES.join(", ")}. Never change existing option lists.
 flowchart {nodes:[{id,x:number,y:number,label,tint:"rose"}],edges:[{id,source,target,label,bidirectional:boolean,dashed:boolean}]}
-media {items:[]} for empty containers only. Never edit files.
+media {items:[]} for empty containers only. Never edit files.`;
+
+export const stagingInstructions = `Propose edits only when the user asks. Target the active page only.
+Use up to 24 operations. Each operation is one of:
+{"op":"create_card","type":"note","title":"Summary","data":{"text":"…"}}
+{"op":"update_card","cardId":"an existing ID","title":"Revised title","data":{"append":"…"}}
+For updates include only changed fields. Never repeat a cardId. No HTML or file paths.
+Only move or resize layoutOnly cards. Never delete cards, columns or files or clear an entire list.
+${cardFormats}
+For Note updates use {append} to add blocks, OR {edits:[{"find":"exact original","replace":"new text"},{"deleteParagraph":"exact whole paragraph"}]}.
+Use Markdown for text and append, including pipe tables inside the Note. Only create a separate matrix when requested.
+For edits, quote a unique literal phrase. Use a nonempty single-line replacement with optional inline Markdown within one text style in one paragraph, heading, list item or cell. Never target math source.
+Only delete whole top-level paragraphs if specifically requested, leaving other content.
 Use unique IDs for list items. Send only changed items by existing id to patch them, or new IDs to append.
 Only for explicit user requests to remove individual items, include "remove" in data, e.g. {"remove":{"rows":["id"]}}.
 Allowed removal lists: rows, entries, events, nodes, edges. Removing a node also removes its incident edges.
@@ -343,7 +346,7 @@ function replay(before: CardRecord, remove?: Removals, noteEdits?: NoteEdit[]): 
 // its baseline, even when the provider never supplied the stored object directly.
 export function validStage(input: unknown): input is Stage {
   try {
-    check(object(input) && id(input.pageId) && id(input.spaceId));
+    check(object(input) && !("kind" in input) && id(input.pageId) && id(input.spaceId));
     check(input.status === "pending" || input.status === "applied" || input.status === "discarded");
     check(Array.isArray(input.changes) && input.changes.length > 0 && input.changes.length <= 24);
     const placed: LayoutItem[] = [];

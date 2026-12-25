@@ -63,6 +63,32 @@ pub async fn resolve_stage(
 }
 
 #[tauri::command]
+pub async fn revise_workspace_plan(
+    app: AppHandle,
+    message_id: String,
+    expected: serde_json::Value,
+    next: serde_json::Value,
+) -> Result<String, String> {
+    run_db(app, move |db| {
+        db.revise_workspace_plan(&message_id, expected, next)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn resolve_workspace_plan(
+    app: AppHandle,
+    message_id: String,
+    expected: serde_json::Value,
+    apply: bool,
+) -> Result<String, String> {
+    run_db(app, move |db| {
+        db.resolve_workspace_plan(&message_id, expected, apply)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn pending_chunks(
     app: AppHandle,
     page_id: Option<String>,

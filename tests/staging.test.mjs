@@ -11,7 +11,11 @@ const vite = await createServer({
 });
 const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff, NoteMatchError } =
   await vite.ssrLoadModule("/src/lib/staging.ts");
-const { buildRequest } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
+const { buildRequest, planMode } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
+const { planFromResponse, canRevisePlan, validWorkspacePlan, planConflict, appendWorkspace, dropPlanPage } =
+  await vite.ssrLoadModule("/src/lib/workspacePlan.ts");
+const { generatePages, pageRequest } = await vite.ssrLoadModule("/src/lib/planGeneration.ts");
+const { remainingMicros } = await vite.ssrLoadModule("/src/lib/planCost.ts");
 const { markdownBlocks } = await vite.ssrLoadModule("/src/lib/markdown.ts");
 const { parseFragment } = await vite.ssrLoadModule("/src/lib/noteMarkup.ts");
 const { orderedTiles, setTileOrder } = await vite.ssrLoadModule("/src/lib/tiles.ts");
@@ -606,4 +610,126 @@ test("Unsafe model operations and forged restored proposals fail closed", () => 
     tamper(forged.changes[0].after);
     assert.equal(validStage(forged), false);
   }
+});
+
+const origin = { id: "home", name: "Research", createdAt: 1, orderIndex: 0 };
+const outline = {
+  op: "plan_workspace", destination: "current", name: "Ignored",
+  pages: [
+    { title: "First", brief: "Paper", path: ["Library"], count: 1 },
+    { title: "Second", brief: "Other", path: ["Library", "Topics"], count: 1 },
+  ],
+};
+const initialPlan = () => planFromResponse([outline], origin, "example/test");
+
+test("Workspace plans accept outlines only, with locally generated identifiers and explicit destinations", () => {
+  const plan = initialPlan();
+  assert.ok(validWorkspacePlan(plan));
+  assert.equal(plan.target.name, origin.name);
+  assert.equal(plan.target.id, origin.id);
+  assert.equal(planMode("/pages Make a guide"), "current");
+  assert.equal(planMode("/SPACE\nLight"), "new");
+  assert.equal(planMode("Explain /space"), undefined);
+  assert.notEqual(plan.pages[0].id, initialPlan().pages[0].id);
+  const page = outline.pages[0];
+  for (const other of [
+    { model: "surprise" }, { destination: "elsewhere" }, { spaceId: "other" }, { status: "applied" },
+    { pages: [] }, { pages: [page, page] }, { pages: [{ ...page, path: ["a/b"] }] },
+    { pages: [{ ...page, cards: [] }] }, { pages: [{ ...page, id: crypto.randomUUID() }] },
+    { pages: Array.from({ length: 5 }, (_, i) => ({ ...page, count: 5, title: String(i) })) },
+  ]) assert.throws(() => planFromResponse([{ ...outline, ...other }], origin, "model"));
+  assert.throws(() => planFromResponse([outline, create("note", { text: "Extra" })], origin, "model"));
+  assert.throws(() => planFromResponse([outline], origin, "model:online"));
+  assert.ok(validWorkspacePlan(planFromResponse([outline], { ...origin, name: "A".repeat(100) }, "m")));
+  assert.ok(!validStage({ ...plan, pageId: "x", spaceId: "home", changes: [] }));
+  const req = buildRequest({ llmModel: plan.model, openrouterApiKey: "test-key" }, { pageId: "p" }, [],
+    "/pages arrange", [], [], [note("unrelated", 0)], false, []);
+  assert.equal(req.allowed.size, 0);
+  assert.match(req.body.messages[0].content, /plan_workspace with destination current/);
+  assert.doesNotMatch(JSON.stringify(req.body), /unrelated|test-key/);
+  const request = pageRequest(plan.model, plan.pages[0], {
+    sources: [{ number: 1, content: "Paper facts" }, { number: 2, content: "Private irrelevant material" }],
+    web: [{ number: 1, title: "Paper", url: "https://example.org/private-param" }],
+  });
+  assert.match(JSON.stringify(request), /Paper facts/);
+  assert.doesNotMatch(JSON.stringify(request), /private-param|Private irrelevant|Research|Topics/);
+});
+
+test("A partial plan may drop unfinished pages, never replace finished cards or earlier workspace edits", () => {
+  const plan = initialPlan();
+  const first = plan.pages[0];
+  const stage = makeStage([create("note", { text: "Keep" })], origin.id, first.id, []);
+  first.cards = [stage.changes[0].after];
+  plan.attempts = 2;
+  plan.reservedMicros = 101;
+  plan.spentMicros = 42;
+  const workspace = { spaces: [origin], pages: [], cards: [] };
+  assert.equal(appendWorkspace(plan, workspace), undefined);
+  assert.equal(dropPlanPage(plan, 0), plan);
+  const kept = dropPlanPage(plan, 1);
+  assert.ok(canRevisePlan(plan, kept));
+  assert.equal(kept.spentMicros, 143);
+  assert.equal(kept.reservedMicros, undefined);
+  const replacement = structuredClone(kept);
+  replacement.pages[0].cards[0].title = "Hidden change";
+  assert.equal(canRevisePlan(plan, replacement), false);
+  assert.equal(canRevisePlan(plan, { ...kept, pages: [plan.pages[1]] }), false);
+  assert.equal(canRevisePlan(plan, { ...kept, model: "another" }), false);
+  assert.equal(planConflict(kept, { ...workspace, spaces: [{ ...origin, createdAt: 2 }] }), "planChanged");
+  assert.equal(planConflict(kept, { ...workspace, spaces: [{ ...origin, folders: [{ id: "old", name: "Library" }] }] }), "planDuplicate");
+  const added = appendWorkspace(kept, workspace);
+  assert.equal(added.cards.length, 1);
+  assert.equal(added.pages[0].folderId, first.id + "-f0");
+  assert.equal(appendWorkspace(kept, added), undefined);
+  assert.deepEqual(workspace, { spaces: [origin], pages: [], cards: [] });
+});
+
+test("Page generation reserves before sending, checks remaining work and stops on a reported overrun", async t => {
+  let price = { prompt: "0.000001", completion: "0.000002", request: "0" };
+  let calls = 0;
+  let saved;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/models")) {
+      assert.equal(options.headers, undefined);
+      return Response.json({ data: [{ id: "example/test", pricing: price }] });
+    }
+    assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+    assert.deepEqual(JSON.parse(options.body).provider.max_price, { prompt: 1, completion: 2, request: 0 });
+    assert.ok(saved.reservedMicros > 0);
+    assert.equal(saved.attempts, ++calls);
+    const content = JSON.stringify({ answer: "", operations: [create("note", { text: "First" })] });
+    return new Response("data: " + JSON.stringify({ choices: [{ delta: { content } }] }) +
+      '\n\ndata: {"choices":[],"usage":{"cost":0.33}}\n\ndata: [DONE]\n\n');
+  });
+  const run = plan => generatePages({
+    plan, key: "mock-secret", locale: "en", signal: new AbortController().signal,
+    save: async next => { saved = next; }, check() {}, evidence: async () => ({ web: [], sources: [] }),
+  });
+  const plan = initialPlan();
+  assert.ok(remainingMicros(plan, { input: 1e-6, output: 2e-6, request: 0 }) > 0);
+  await assert.rejects(run({ ...plan, attempts: 15 }), { issue: "planAttempts" });
+  await assert.rejects(run({ ...plan, limitMicros: 10 }), { issue: "planLimit" });
+  assert.equal(calls, 0);
+  const pending = new AbortController();
+  await assert.rejects(generatePages({
+    plan, key: "mock-secret", locale: "en", signal: pending.signal,
+    save: async next => {
+      saved = next;
+      if (next.reservedMicros) pending.abort();
+    },
+    check() {}, evidence: async () => ({ web: [], sources: [] }),
+  }), { issue: "planPaused" });
+  assert.equal(calls, 0);
+  assert.equal(saved.spentMicros, 0);
+  assert.equal(saved.reservedMicros, undefined);
+  await assert.rejects(run(plan), { issue: "planLimit" });
+  assert.equal(calls, 1);
+  assert.equal(saved.spentMicros, 330000);
+  assert.equal(saved.pages[0].cards.length, 1);
+  assert.equal(saved.pages[1].cards, undefined);
+  for (const invalid of ["", null, "-1", "bad"]) {
+    price = { ...price, completion: invalid };
+    await assert.rejects(run(plan), { issue: "planPrice" });
+  }
+  assert.equal(calls, 1);
 });

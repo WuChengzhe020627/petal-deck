@@ -72,7 +72,7 @@ async function checkNote(page, button) {
 async function checkModelSwitch(page, button) {
   await button("Toggle Lumen").click();
   const panel = page.getByRole("region", { name: "Lumen" });
-  const trigger = panel.locator('button[aria-haspopup="menu"]');
+  const trigger = panel.locator('form button[aria-haspopup="menu"]');
   const arrow = trigger.locator("svg").last();
   const facing = async (up) => page.waitForFunction(({ icon, up }) => {
     const transform = getComputedStyle(icon).transform;

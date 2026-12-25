@@ -68,11 +68,24 @@ Lumen converts Markdown into rich text when it proposes a note. Existing notes k
 
 ### Review changes before applying
 
-For a web-based board, create a blank page, enable the globe and ask for a few cards with a layout. Web results provide excerpts and may omit content from a requested URL. Create Spaces, folders and pages manually. Ask Lumen to extract a timeline, compare options in a matrix or reorganize cards. **Staging Preview** lists the target page and up to 24 proposed changes on the page active when you sent the request. Review the before and after values and layout. Only **Apply to Canvas** writes cards. **Discard** closes a proposal permanently. If a card changed or disappeared, discard and ask again.
+For a single board, open the target page and ask Lumen to extract a timeline, compare options in a matrix or reorganize cards. Enable the globe for a public web question. Web results provide excerpts and may omit content from a requested URL. **Staging Preview** lists the target page and up to 24 proposed changes on the page active when you sent the request. Review the before and after values and layout. Only **Apply to Canvas** writes these cards. **Discard** closes a proposal permanently. If a card changed or disappeared, discard and ask again.
 
 - To update a note, quote the exact phrase and give its replacement. Lumen can append Markdown blocks, replace unique text within one formatting span or remove a complete top-level paragraph. Replacements accept single-line inline formatting. Split edits that cross formatting boundaries. Edit existing formula source manually.
 - Lumen can remove individual table rows, directory or handbook entries, timeline events and flowchart nodes or connections. Removing a node also removes its connections. Review all listed deletions and check the acknowledgment before applying. Reopening the app requires a fresh acknowledgment.
 - Retained entries keep their IDs. Media proposals can create empty containers or change titles and layout. Deleting cards or columns and changing files stay manual.
+
+### Build a Space or add several pages
+
+Choose **Plan pages** beside the new chat button in Lumen. **New Space** inserts `/space` and **In this Space** inserts `/pages`. You can also type a command directly. Try `/space Plan a study guide for birdwatching. Choose two pages and make one short card on each.` For an existing Space, try `/pages Add a new Field notes folder with two pages, Habitat and Calls. One note per page.`
+
+1. **Plan**. Send the request and choose **Review plan**. Check the destination, page titles, folder paths, briefs, card counts and price estimate. An empty path puts a page at the top level. Use `Field notes/Spring` for nested folders. Pages in the same new path share folders. Existing folders cannot be merged into a plan. Use the arrows to reorder pages before the first attempt. Choose **Save changes** to keep edits for later.
+2. **Generate**. Choose **Generate pages** to request one page at a time. Closing the review window lets the work continue. Choose **Stop generation** there or in the conversation to pause and keep completed pages. Open the saved conversation in **Recent** and choose **Resume generation** with the original model. You can also remove unfinished pages and save the shorter plan.
+3. **Preview**. Select each page to inspect the cards and their layout. If a name conflicts, use **Edit plan** to change the new name or path and save. If the wrong Space was targeted, discard and start again. Switching Spaces never retargets a saved plan.
+4. **Apply**. **Apply plan** writes all reviewed pages together, then opens the first page. Existing pages and cards stay in place. **Discard plan** requires confirmation and leaves the workspace unchanged.
+
+Each plan allows up to 8 pages, 4 new folder levels, 1–6 cards per page, 24 cards total and 16 page generation attempts including retries. The default $0.20 budget covers estimated page generation only. The initial planning turn, optional web search and semantic indexing are billed separately. The app checks the estimated cost of all remaining pages before each request. It reserves the estimate until reported usage arrives. An interrupted request may still cost money. Actual charges can differ. If prices are unavailable, try again later or explicitly choose **Use request limit only** to proceed without a dollar limit.
+
+To use public sources, enable the globe before sending the initial request. Verify the domains and facts in the outline. Each page request uses its title, path, card count, brief and up to three relevant citation excerpts or web source labels. It does not repeat the search, upload the attachments again or include the full conversation. Treat briefs as data that will be sent to the selected model.
 
 ## Local data
 

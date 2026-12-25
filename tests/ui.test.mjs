@@ -1,4 +1,5 @@
 import { testFlowSize } from "./flowSize.mjs";
+import { testWorkspacePlan, testPlanAppend, testPlanGuard, testPlanReplay } from "./workspacePlan.mjs";
 import { testMediaZoom } from "./mediaZoom.mjs";
 import { testPageFolders } from "./pageFolders.mjs";
 import { testMatrixSpan } from "./matrixSpan.mjs";
@@ -350,6 +351,19 @@ for (const engine of [chromium, webkit]) {
       testSettingsMotion(await open(t, workspace(), true)));
     test("[motion] Canvas transitions, cancellation and bottom-card removal", async (t) =>
       testCanvasMotion(await open(t, workspace())));
+    function planningWorkspace() {
+      const data = workspace();
+      data.spaces = data.spaces.map(s => ({ ...s, createdAt: 1, updatedAt: 1 }));
+      return data;
+    }
+    test("[motion] Workspace plan edits, pauses and previews before creating a Space", async (t) =>
+      testWorkspacePlan(await open(t, planningWorkspace())));
+    test("Workspace plan appends pages and folders atomically", async (t) =>
+      testPlanAppend(await open(t, planningWorkspace())));
+    test("Workspace plan checks budgets, ownership and discard", async (t) =>
+      testPlanGuard(await open(t, planningWorkspace())));
+    test("Workspace plan honors an earlier application in another window", async (t) =>
+      testPlanReplay(await open(t, planningWorkspace())));
     test("Lumen Markdown notes preserve the preview through Apply, editing and reload", async (t) =>
       testRichNotes(await open(t, workspace())));
     test("[motion] Lumen stabilizes streaming Markdown, math and citations", async (t) =>

@@ -4,6 +4,7 @@ import { readLocalSnapshot, writeLocalSnapshot } from "./storage";
 import { deletionCount, mergeStage, stageMatches, validStage, type Stage } from "./staging";
 import { webSource, type WebSource } from "./lumenWeb";
 import { markdownBlocks } from "./markdown";
+import { appendWorkspace, canRevisePlan, validWorkspacePlan, type WorkspacePlan } from "./workspacePlan";
 
 export type Scope = "page" | "global";
 export interface Session {
@@ -47,7 +48,7 @@ export interface Message {
     fallback?: boolean;
     partial?: boolean;
   };
-  stage: Stage | null;
+  stage: Stage | WorkspacePlan | null;
   createdAt: number;
 }
 export interface ChatHistory {
@@ -145,7 +146,8 @@ export async function loadChat(session: Session) {
           fallback: meta?.fallback === true,
           partial: meta?.partial === true,
         },
-        stage: m.role === "assistant" && validStage(m.stage) ? m.stage : null,
+        stage: m.role === "assistant" && !meta?.stopped && (validStage(m.stage) || validWorkspacePlan(m.stage))
+          ? m.stage : null,
       };
     });
 }
@@ -179,6 +181,31 @@ export async function changeChat(sessionId: string, title?: string) {
 }
 
 export type Decision = "applied" | "discarded" | "conflict";
+
+export async function reviseWorkspacePlan(messageId: string, expected: WorkspacePlan, next: WorkspacePlan) {
+  if (!canRevisePlan(expected, next)) return "conflict";
+  if (isTauriRuntime()) return invoke<"saved" | "conflict">("revise_workspace_plan", { messageId, expected, next });
+  const { snap, chat } = history();
+  const message = chat.messages.find(m => m.id === messageId && m.role === "assistant");
+  if (!message || JSON.stringify(message.stage) !== JSON.stringify(expected)) return "conflict";
+  message.stage = next;
+  writeLocalSnapshot({ ...snap, chat });
+  return "saved";
+}
+
+export async function resolveWorkspacePlan(messageId: string, expected: WorkspacePlan, apply: boolean): Promise<Decision> {
+  if (isTauriRuntime()) return invoke("resolve_workspace_plan", { messageId, expected, apply });
+  const { snap, chat } = history();
+  const stage = chat.messages.find(m => m.id === messageId && m.role === "assistant")?.stage;
+  if (!validWorkspacePlan(stage) || JSON.stringify(stage) !== JSON.stringify({ ...expected, status: stage.status }))
+    return "conflict";
+  if (stage.status !== "pending") return stage.status;
+  const added = apply ? appendWorkspace(stage, snap) : {};
+  if (!added) return "conflict";
+  stage.status = apply ? "applied" : "discarded";
+  writeLocalSnapshot({ ...snap, ...added, chat });
+  return stage.status;
+}
 
 export async function resolveStage(messageId: string, expected: Stage, apply: boolean, confirmedDeletions = 0): Promise<Decision> {
   if (isTauriRuntime()) return invoke("resolve_stage", { messageId, expected, apply, confirmedDeletions });

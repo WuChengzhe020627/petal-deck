@@ -132,7 +132,7 @@ export async function testPanels(page) {
   await menuKeys(page, page.getByRole("button", { name: "Card", exact: true }), "menuitem");
   await page.locator('article[data-card-type="bookmark"]').waitFor();
   await page.getByRole("button", { name: "Toggle Lumen" }).click();
-  const trigger = page.locator('section button[aria-haspopup="menu"]');
+  const trigger = page.getByRole("region", { name: "Lumen" }).locator('form button[aria-haspopup="menu"]');
   await menuKeys(page, trigger, "menuitemradio");
   assert.equal(await trigger.innerText(), "GPT-4o Mini");
 

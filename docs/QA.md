@@ -57,6 +57,12 @@ When independent reviewers are available and authorized, give one reviewer the m
 - In both tables merge the first two body cells vertically, edit the right column, drag a divider, reload and split. In Note try a rectangle with a formula and formatted text. In Matrix try equal and different labels, insertion, reordering and option lists. Inspect the intermediate frames and confirm that AI edits preserve manual dimensions and spans. See [noteTable.mjs](../tests/noteTable.mjs) and [matrixSpan.mjs](../tests/matrixSpan.mjs).
 - Resize a node after changing the viewport scale. Check live connections, Escape, keyboard adjustment, reset and long labels. Zoom a photo at a corner, pan, switch images and reset. Repeat with reduced motion. Check that the media record and attachment bytes remain unchanged. See [flowSize.mjs](../tests/flowSize.mjs) and [mediaZoom.mjs](../tests/mediaZoom.mjs).
 
+## Lumen workspace plans
+
+- Intercept the public catalog and model requests. Exercise both destinations, a new nested path shared by two pages and an existing name conflict. Check that the command changes the draft only. Review edits and estimates, reorder and remove a page, then switch Spaces before applying. Inspect the dialog in both languages, keyboard focus, progress, scroll boundaries, page transitions and reduced motion.
+- Test an unavailable price, an insufficient budget, a stopped request, a missing cost and a failed page. Count calls and inspect their payloads. Verify that retries require an action, completed pages survive reload and no raw attachment, unrelated history or second search reaches page generation. Check that removing all unfinished pages still permits review of the completed subset.
+- Confirm that the preview cannot edit data or follow a link. Discard and reload. Try a forged operation, a deleted destination, concurrent edits, duplicate Apply and a simulated write failure. Inspect the actual database, full-text hits, chunks, chat decision and ZIP round-trip in an isolated directory. See [workspacePlan.mjs](../tests/workspacePlan.mjs), [staging.test.mjs](../tests/staging.test.mjs) and [native tests](../src-tauri/src/db/chat/tests/workspace.rs).
+
 ## Delivery
 
 Record what passed, the actual test scope, unresolved risks, the pushed commit and the matching workflow run. Check both platform jobs. Retry genuine infrastructure failures on the same run. Investigate a code or test failure before retrying. Keep this review separate from publishing a release or changing signing credentials.

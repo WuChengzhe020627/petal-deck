@@ -7,6 +7,7 @@ import {
   citedIds,
   listChats,
   loadChat,
+  reviseWorkspacePlan,
   type Message,
   type Decision,
   type Session,
@@ -24,7 +25,9 @@ import {
   verifiedSources,
   type FileIssue,
 } from "@/lib/knowledge";
-import { buildRequest, errorFor, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
+import { buildRequest, errorFor, planMode, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
+import { planConflict, planFromResponse, type PlanAction, type WorkspacePlan } from "@/lib/workspacePlan";
+import { generatePages, PlanError, type PlanIssue } from "@/lib/planGeneration";
 import { composer, emptyComposer } from "@/lib/lumenComposer";
 import { searchWeb, WebSearchError, type WebResult } from "@/lib/lumenWeb";
 import { makeStage, NoteMatchError } from "@/lib/staging";
@@ -42,9 +45,11 @@ export interface LumenContext {
   indexVersion: number;
   onJump: (hit: Citation) => void;
   onResolve: (message: Message, apply: boolean, confirmedDeletions: number) => Promise<Decision>;
+  onWorkspaceDecision: (id: string, plan: WorkspacePlan, apply: boolean) => Promise<Decision>;
 }
 
 type Issue =
+  | "planTopic"
   | FileIssue
   | StreamIssue
   | "storage"
@@ -73,6 +78,8 @@ export function useLumen(ctx: LumenContext) {
   const [scope, changeScope] = useState<Scope>("page");
   const [error, setError] = useState<Issue>();
   const [conflict, setConflict] = useState("");
+  const [generating, setGenerating] = useState("");
+  const [planFailure, setPlanFailure] = useState<{ id: string; issue: PlanIssue }>();
   const [busy, setBusy] = useState(false);
   const [stream, setStream] = useState<string>();
   const [index, setIndex] = useState<"indexing" | "fallback">();
@@ -100,7 +107,7 @@ export function useLumen(ctx: LumenContext) {
       previous.openrouterApiKey !== config.openrouterApiKey ||
       previous.semanticSearch !== config.semanticSearch ||
       previous.embeddingModel !== config.embeddingModel;
-    if (invalidate) controller.current?.abort();
+    if (invalidate || (generating && previous.llmModel !== config.llmModel)) controller.current?.abort();
     if (queued) {
       if (invalidate || pageChanged || !pageId || !open || previous.llmModel !== config.llmModel)
         dispatch({ type: "pause" });
@@ -206,6 +213,7 @@ export function useLumen(ctx: LumenContext) {
     dispatch({ type: "clear" });
     setError(undefined);
     setConflict("");
+    setPlanFailure(undefined);
     changeScope(session?.scope === "global" ? "global" : "page");
   }
 
@@ -240,7 +248,7 @@ export function useLumen(ctx: LumenContext) {
 
   async function attach(input: (File | MediaItem)[] | "windowsPicker", cardId?: string) {
     if (
-      !input.length ||
+      !input.length || generating ||
       queued ||
       readingFile.current ||
       latest.current.vaultBusy ||
@@ -289,6 +297,12 @@ export function useLumen(ctx: LumenContext) {
 
   async function send() {
     const query = redact(draft.trim(), key);
+    const mode = planMode(query);
+    if (mode && !/\s/.test(query)) {
+      setError("planTopic");
+      dispatch({ type: "pause" });
+      return;
+    }
     const page = pages.find((p) => p.id === pageId);
     if (!page || !query || !key || /:online(?=:|$)/i.test(config.llmModel.trim())) {
       dispatch({ type: "pause" });
@@ -412,7 +426,7 @@ export function useLumen(ctx: LumenContext) {
         // history, attachments and workspace hits stay in the synthesis pass.
         failure = "webFailed";
         setSearching(true);
-        results = await searchWeb(query, config.llmModel, key, signal);
+        results = await searchWeb(mode ? query.replace(/^\/\w+\s+/, "") : query, config.llmModel, key, signal);
         setSearching(false);
         signal.throwIfAborted();
         if (!results.length) {
@@ -459,12 +473,15 @@ export function useLumen(ctx: LumenContext) {
       const { answer, operations } = await streamAnswer(request.body, key, signal, progress);
       signal.throwIfAborted();
       failure = "invalidStage";
-      const stage = operations.length
+      const origin = ctx.spaces.find(s => s.id === page.spaceId);
+      const plan = origin && planFromResponse(operations, origin, config.llmModel);
+      if (mode && operations.length && (!plan || plan.target.fresh !== (mode === "new"))) throw new Error();
+      const stage = plan ?? (operations.length
         ? makeStage(operations, page.spaceId, pageId, baseline, request.permissions, dictionary(config.locale))
-        : null;
+        : null);
       if (
         stage &&
-        (stage.changes.some((c) => c.before && !request.allowed.has(c.before.id)) ||
+        (("changes" in stage && stage.changes.some((c) => c.before && !request.allowed.has(c.before.id))) ||
           JSON.stringify(stage).includes(key))
       )
         throw new Error();
@@ -485,7 +502,7 @@ export function useLumen(ctx: LumenContext) {
             .map(({ number, title, url }) => ({ number, title, url })),
           fallback,
           partial: incomplete,
-          empty: !web && !incomplete && !fallback && !sources.length && !files.length,
+          empty: !plan && !web && !incomplete && !fallback && !sources.length && !files.length,
         },
       );
       // Let the user review a proposed edit before the next request reads
@@ -550,6 +567,72 @@ export function useLumen(ctx: LumenContext) {
     }
   }
 
+  async function runPlan(message: Message, draft: WorkspacePlan, action: PlanAction) {
+    if (!message.stage || !("kind" in message.stage) || message.stage.status !== "pending" || !lock()) return;
+    let stored = message.stage;
+    const id = message.id;
+    const task = new AbortController();
+    const signal = task.signal;
+    setPlanFailure(undefined);
+    const publish = (next: WorkspacePlan) => {
+      stored = next;
+      setMessages(prev => prev.map(m => m.id === id ? { ...m, stage: next } : m));
+    };
+    const check = (plan: WorkspacePlan) => {
+      const issue = planConflict(plan, latest.current);
+      if (issue) throw new PlanError(issue);
+    };
+    const save = async (next: WorkspacePlan) => {
+      if (key && JSON.stringify(next).includes(key)) throw new PlanError("planInvalid");
+      const outcome = await saves.transaction(async () => {
+        if (!mounted.current || latest.current.vaultBusy) throw new Error();
+        return reviseWorkspacePlan(id, stored, next);
+      });
+      if (outcome !== "saved") throw new PlanError("planChanged");
+      publish(next);
+    };
+    try {
+      if (action === "discard" || action === "apply") {
+        if (action === "apply") {
+          if (JSON.stringify(stored) !== JSON.stringify(draft) || (key && JSON.stringify(stored).includes(key)))
+            throw new PlanError("planInvalid");
+          check(stored);
+        }
+        const status = await ctx.onWorkspaceDecision(id, stored, action === "apply");
+        if (status === "conflict") throw new PlanError("planChanged");
+        publish({ ...stored, status });
+        return;
+      }
+      if (action === "generate") {
+        if (!key) throw new PlanError("needKey");
+        if (draft.model !== config.llmModel) throw new PlanError("planModel");
+        check(draft);
+        controller.current = task;
+        setGenerating(id);
+      }
+      if (JSON.stringify(stored) !== JSON.stringify(draft)) await save(draft);
+      if (action === "save") return;
+      await generatePages({
+        plan: stored, key, locale: config.locale, signal, check, save,
+        evidence: async () => {
+          const verified = await verifiedSources(message.citations.sources);
+          const live = latest.current;
+          return {
+            sources: verified.filter(c => sourceCard(c, live.cards, live.pages)),
+            web: message.citations.web ?? [],
+          };
+        },
+      });
+    } catch (error) {
+      const issue = signal.aborted ? "planPaused" : error instanceof PlanError ? error.issue : "storage";
+      setPlanFailure({ id, issue });
+    } finally {
+      controller.current = null;
+      setGenerating("");
+      unlock();
+    }
+  }
+
   async function jump(hit: Citation) {
     try {
       const [valid] = await verifiedSources([hit]);
@@ -602,6 +685,9 @@ export function useLumen(ctx: LumenContext) {
     index: preparingIndex ? ("indexing" as const) : index,
     jump,
     decide,
+    generating,
+    runPlan,
+    planFailure,
     conflict,
   };
 }

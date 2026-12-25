@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   Clock3,
+  FolderTree,
   Globe2,
   Maximize2,
   Minimize2,
@@ -107,6 +108,41 @@ function ModelLabel({ name }: { name: string }) {
   );
 }
 
+// A visible prefix makes the destination explicit, survives draft recovery
+// and can always be removed without losing an attachment or the question.
+function PlanMenu({ disabled, choose }: { disabled: boolean; choose: (prefix: string) => void }) {
+  const { t } = useI18n();
+  const menu = useButtonMenu();
+  const reduced = useReducedMotion();
+  return (
+    <div {...menu.rootProps} className="relative">
+      <PetalTooltip label={t("lumen.planStart")}>
+        <button type="button" {...menu.triggerProps} aria-label={t("lumen.planStart")} disabled={disabled}
+          className="size-7 rounded-full grid place-items-center text-(--ink-secondary) hover:bg-(--accent-soft) aria-expanded:bg-(--accent-soft) aria-expanded:text-(--accent) transition-colors">
+          <FolderTree className="size-3.5" strokeWidth={1.5} />
+        </button>
+      </PetalTooltip>
+      <AnimatePresence>
+        {menu.open && !disabled && (
+          <motion.div {...popoverMotion(reduced)} style={{ transformOrigin: "top right" }}
+            className="absolute right-0 top-9 z-40 w-[212px] petal-popover rounded-[14px] p-1.5">
+            <div {...menu.listProps}>
+              {["/space", "/pages"].map(prefix => (
+                <button key={prefix} {...menu.itemProps} type="button" role="menuitem"
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[12px] text-(--ink-primary) hover:bg-(--accent-soft) focus:bg-(--accent-soft) transition-colors"
+                  onClick={() => { menu.dismiss(); choose(prefix); }}>
+                  {t(prefix === "/space" ? "lumen.planNew" : "lumen.planHere")}
+                  <span aria-hidden className="text-[11px] text-(--ink-muted)">{prefix}</span>
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 export function LumenPanel(props: LumenPanelProps) {
   const { config, onWidthChange, onWidthCommit, onSelectChatModel, onOpenSettings } = props;
   const { aiPanelCollapsed: collapsed, aiPanelWidth: width, chatModels, activeChatModelId } = config;
@@ -200,6 +236,10 @@ export function LumenPanel(props: LumenPanelProps) {
         <div className="shrink-0">
           <div className="h-11 px-3.5 flex items-center justify-between">
             <RecentChats key={String(collapsed)} chat={chat} />
+            <PlanMenu key={"plan-" + collapsed} disabled={busy} choose={prefix => {
+              setDraft(prefix + " " + draft.trimStart().replace(/^\/(?:space|pages)(?:\s+|$)/i, ""));
+              resume();
+            }} />
             <PetalTooltip label={t("lumen.newChat")}>
               <button
                 type="button"

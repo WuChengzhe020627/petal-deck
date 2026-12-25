@@ -2,7 +2,8 @@ import { firstPageId, neighborPage, validFolders } from "@/lib/folders";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
-import { resolveStage, type Decision, type Message } from "@/lib/chat";
+import { resolveStage, resolveWorkspacePlan, type Decision, type Message } from "@/lib/chat";
+import { planConflict, type WorkspacePlan } from "@/lib/workspacePlan";
 import { deletionCount, mergeStage, stageMatches } from "@/lib/staging";
 import { CloseBehaviorModal, type CloseChoice, type CloseMode } from "@/components/CloseBehaviorModal";
 import { LumenPanel } from "@/components/LumenPanel";
@@ -90,6 +91,8 @@ export function App() {
   const [activePageId, setActivePageId] = useState<string>("");
   const livePages = useRef(pages);
   livePages.current = pages;
+  const liveSpaces = useRef(spaces);
+  liveSpaces.current = spaces;
   const [editMode, setEditMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
@@ -558,7 +561,7 @@ export function App() {
 
   async function decideStage(message: Message, apply: boolean, confirmedDeletions: number): Promise<Decision> {
     const stage = message.stage;
-    if (!stage || busy || stage.status !== "pending") return "conflict";
+    if (!stage || "kind" in stage || busy || stage.status !== "pending") return "conflict";
     if (apply && deletionCount(stage) !== confirmedDeletions) return "conflict";
     const matches = () => livePages.current.some(p => p.id === stage.pageId && p.spaceId === stage.spaceId)
       && stageMatches(stage, liveCards.current);
@@ -585,6 +588,46 @@ export function App() {
         return status;
       });
     } finally { setApplying(false); }
+  }
+
+  async function decideWorkspace(id: string, plan: WorkspacePlan, apply: boolean): Promise<Decision> {
+    if (busy || closingNow.current || plan.status !== "pending") return "conflict";
+    if (!apply) return saves.transaction(() => resolveWorkspacePlan(id, plan, false));
+    flushSync(() => setApplying(true));
+    try {
+      return await saves.transaction(async () => {
+        const conflict = planConflict(plan, {
+          spaces: liveSpaces.current, pages: livePages.current, cards: liveCards.current,
+        });
+        if (conflict) return "conflict";
+        const result = await resolveWorkspacePlan(id, plan, true);
+        if (result === "applied") {
+          // A second window can already have applied the plan and even
+          // changed its pages. Read the committed tree, never replay the draft.
+          const next = await loadWorkspace().catch(() => undefined);
+          if (!next) {
+            setLoadError(true);
+            return result;
+          }
+          setSpaces(next.spaces);
+          setPages(next.pages);
+          refreshWorkspace(next, false);
+          setEditMode(false);
+          const destination = next.pages.find(p => p.id === plan.pages[0].id && p.spaceId === plan.target.id)
+            ?? next.pages.find(p => p.spaceId === plan.target.id) ?? next.pages[0];
+          const card = next.cards.find(c => c.pageId === destination?.id);
+          if (destination && card) revealCard(destination.spaceId, destination.id, card.id);
+          else {
+            setActiveSpaceId(destination?.spaceId ?? "");
+            setActivePageId(destination?.id ?? "");
+            changeSearch("");
+          }
+        }
+        return result;
+      });
+    } finally {
+      setApplying(false);
+    }
   }
 
   async function finishClose(choice: CloseChoice, remember = false) {
@@ -759,6 +802,7 @@ export function App() {
                 onUnfinished={setLumenUnfinished}
                 indexVersion={indexVersion}
                 onResolve={decideStage}
+                onWorkspaceDecision={decideWorkspace}
                 onJump={hit => {
                   const card = liveCards.current.find(c => c.id === hit.cardId);
                   if (!card) return;

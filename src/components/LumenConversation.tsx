@@ -14,6 +14,7 @@ import type { MediaCardData } from "@/types/workspace";
 import { ContentHeight } from "./ui/ContentHeight";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { StagingPreview } from "./StagingPreview";
+import { WorkspacePlanView } from "./WorkspacePlanView";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 
 type Chat = ReturnType<typeof useLumen>;
@@ -455,7 +456,16 @@ const MessageRow = memo(
               </p>
             ),
         )}
-        {stage && (
+        {stage && ("kind" in stage ? (
+          <WorkspacePlanView
+            plan={stage}
+            busy={chat.busy}
+            generating={chat.generating === message.id}
+            issue={chat.planFailure?.id === message.id ? t(`lumen.${chat.planFailure.issue}`) : undefined}
+            onRun={(draft, action) => void chat.runPlan(message, draft, action)}
+            onStop={chat.stop}
+          />
+        ) : (
           <StagingPreview
             stage={stage}
             busy={chat.busy}
@@ -463,7 +473,7 @@ const MessageRow = memo(
             path={location(ctx, stage.pageId) || t("lumen.missing")}
             onResolve={(apply, count) => void chat.decide(message, apply, count)}
           />
-        )}
+        ))}
       </div>
     );
   },
@@ -474,5 +484,7 @@ const MessageRow = memo(
     prev.chat.searching === next.chat.searching &&
     prev.chat.verified === next.chat.verified &&
     prev.chat.busy === next.chat.busy &&
+    prev.chat.generating === next.chat.generating &&
+    prev.chat.planFailure === next.chat.planFailure &&
     prev.chat.conflict === next.chat.conflict,
 );

@@ -215,6 +215,14 @@ In Edit, offer insertion between links, metrics, timeline events, directory entr
   - **Safe edits**. Use source-matched text and structured IDs for edits. Layout permission grants no content access. Preserve existing rich marks, untouched fields and surviving IDs. Accept only a unique note match with changes inside one text run. Allow deletion of whole top-level paragraphs and individual structured entries. Keep card, column and file deletion manual.
   - Check live edits before applying. Recheck the saved baseline, operation list and removal count in the same SQLite transaction that writes the cards, updates indexes and resolves the proposal.
 
+### 6.5 Workspace plans
+
+- Offer **Plan pages** and explicit `/space` and `/pages` commands alongside natural language requests. Bind the target and model at send time. Accept one outline operation with new page titles, folder paths, briefs and card counts. Assign IDs locally. Reject mixed operations, model-supplied IDs, edits to existing pages and invalid destinations.
+- Keep the outline, progress, generated cards and decision in the chat proposal. Show **Plan**, **Generate**, **Preview** and **Apply**. Allow review and editing before generation. Use the canvas card renderers for read-only previews. Require explicit confirmation to discard. Reopening a conversation or importing a backup must never start generation.
+- Limit a plan to 8 pages, 4 new folder levels, 1–6 cards per page, 24 cards total and 16 generation attempts. Use one bounded request per page with its brief and at most three relevant references. Keep web search under the user's initial control. Exclude prior chat history and raw attachments from page generation.
+- Show the model, request count, output token limit, remaining estimate and spent or reserved amount. Default to a $0.20 estimate for page generation alone. Require an explicit opt-out to proceed without dollar checks. Preflight all remaining pages, limit provider rates, persist a reservation before dispatch and account for reported costs or outstanding estimates. Keep completed pages after interruption. Never retry automatically.
+- Only **Apply plan** may publish the new structure. Serialize it with pending saves. Verify the persisted proposal and destination again in SQLite, insert new content, index cards and record the decision in one transaction. Never merge a conflicting folder or overwrite an existing card. Reject incomplete or stale proposals. A replay must neither duplicate data nor replace subsequent edits.
+
 ---
 
 ## 7. CI/CD & Auto-Updater

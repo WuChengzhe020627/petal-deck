@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 mod markdown;
 mod note;
+mod workspace;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +115,9 @@ impl DbState {
                 let stage = r
                     .get::<_, Option<String>>(4)?
                     .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                    .filter(|v| role == "assistant" && proposal(v).is_some());
+                    .filter(|v| {
+                        role == "assistant" && (proposal(v).is_some() || workspace::valid(v))
+                    });
                 Ok(Message {
                     id: r.get(0)?,
                     session_id: session_id.into(),
@@ -164,9 +167,11 @@ impl DbState {
                 }
             }
             if let Some(stage) = &reply.stage {
-                let plan = proposal(stage).ok_or("Invalid proposal")?;
+                let target_matches = proposal(stage).is_some_and(|plan|
+                    plan.page_id == session.page_id && plan.space_id == session.space_id)
+                    || workspace::initial(stage, &session.space_id);
                 if stage["status"] != "pending" || reply.citations["stopped"] == true
-                    || plan.page_id != session.page_id || plan.space_id != session.space_id
+                    || !target_matches
                 {
                     return Err("Invalid proposal target".into());
                 }
@@ -236,33 +241,17 @@ impl DbState {
     pub fn resolve_stage(
         &self,
         message_id: &str,
-        mut expected: Value,
+        expected: Value,
         apply: bool,
         confirmed_deletions: usize,
     ) -> Result<String, String> {
         self.chat_db(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let raw: Option<String> = tx
-                .query_row(
-                    "SELECT staging_payload_json FROM chat_messages
-                 WHERE id=?1 AND role='assistant' AND staging_payload_json IS NOT NULL",
-                    [message_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let Some(mut stored) = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+            let Some(mut stored) = matching_stage(&tx, message_id, expected)? else {
                 return Ok("conflict".into());
             };
-            if expected["status"] != "pending" && expected["status"] != stored["status"] {
-                return Ok("conflict".into());
-            }
-            if !expected.is_object() {
-                return Ok("conflict".into());
-            }
-            // Compare the entire preview, not just the ID. Restores may reuse
-            // IDs. On a retry the only difference allowed is the decision.
-            expected["status"] = stored["status"].clone();
-            if !same_json(&expected, &stored) {
+            // Tagged plans have their own lifecycle, including discard.
+            if stored.get("kind").is_some() {
                 return Ok("conflict".into());
             }
             match stored["status"].as_str() {
@@ -298,6 +287,33 @@ impl DbState {
     }
 }
 
+// Compare the entire preview, not just the ID. Restores may reuse IDs.
+// On a retry the only difference allowed is a completed decision.
+fn matching_stage(
+    db: &Connection,
+    message_id: &str,
+    mut expected: Value,
+) -> StorageResult<Option<Value>> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT staging_payload_json FROM chat_messages
+         WHERE id=?1 AND role='assistant' AND staging_payload_json IS NOT NULL",
+            [message_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(stored) = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return Ok(None);
+    };
+    if !expected.is_object()
+        || (expected["status"] != "pending" && expected["status"] != stored["status"])
+    {
+        return Ok(None);
+    }
+    expected["status"] = stored["status"].clone();
+    Ok(same_json(&expected, &stored).then_some(stored))
+}
+
 fn contains_key(value: &Value, key: &str) -> bool {
     match value {
         Value::String(text) => text.contains(key),
@@ -310,14 +326,20 @@ fn contains_key(value: &Value, key: &str) -> bool {
 }
 
 fn proposal(value: &Value) -> Option<Proposal> {
-    if !matches!(
-        value["status"].as_str(),
-        Some("pending" | "applied" | "discarded")
-    ) || !(1..=24).contains(&value["changes"].as_array()?.len())
+    if value.get("kind").is_some()
+        || !matches!(
+            value["status"].as_str(),
+            Some("pending" | "applied" | "discarded")
+        )
+        || !(1..=24).contains(&value["changes"].as_array()?.len())
     {
         return None;
     }
     let plan: Proposal = serde_json::from_value(value.clone()).ok()?;
+    validate_proposal(plan)
+}
+
+fn validate_proposal(plan: Proposal) -> Option<Proposal> {
     let mut ids = HashSet::new();
     for change in &plan.changes {
         let c = &change.after;
@@ -664,6 +686,8 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    mod workspace;
 
     fn session() -> Session {
         Session {
