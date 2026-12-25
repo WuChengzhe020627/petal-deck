@@ -3,6 +3,7 @@ import { isTauriRuntime } from "./platform";
 import { readLocalSnapshot, writeLocalSnapshot } from "./storage";
 import { deletionCount, mergeStage, stageMatches, validStage, type Stage } from "./staging";
 import { webSource, type WebSource } from "./lumenWeb";
+import { markdownBlocks } from "./markdown";
 
 export type Scope = "page" | "global";
 export interface Session {
@@ -98,7 +99,15 @@ export function citationParts(text: string) {
 }
 
 export function citedIds(text: string) {
-  return new Set(citationParts(text).flatMap((part) => (typeof part === "string" ? [] : [part.id])));
+  const ids = new Set<string>();
+  // Match the same text nodes as the transcript. Numbers inside formulas or
+  // code should never store a source excerpt or authorize a citation link.
+  if (/\[(?:W[1-4]|[1-8])\]/.test(text)) {
+    markdownBlocks(text, undefined, (node) => {
+      for (const part of citationParts(node)) if (typeof part !== "string") ids.add(part.id);
+    });
+  }
+  return ids;
 }
 
 export async function loadChat(session: Session) {

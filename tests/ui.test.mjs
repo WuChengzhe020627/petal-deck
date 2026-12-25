@@ -15,6 +15,8 @@ import { testCanvasMotion } from "./canvasMotion.mjs";
 import { testPolish, testSettingsMotion } from "./polish.mjs";
 import { testLumenFollowup, testLumenStopEdit, testLumenPaused } from "./lumenFollowup.mjs";
 import { testLumenWeb } from "./lumenWeb.mjs";
+import { testRichNotes } from "./richNotes.mjs";
+import { testStreamMarkdown } from "./streamMarkdown.mjs";
 import { testUpdater } from "./update.mjs";
 import { testEditGeometry } from "./editGeometry.mjs";
 import { testMultiEntries } from "./multiEntries.mjs";
@@ -327,6 +329,10 @@ for (const engine of [chromium, webkit]) {
       testSettingsMotion(await open(t, workspace(), true)));
     test("[motion] Canvas transitions, cancellation and bottom-card removal", async (t) =>
       testCanvasMotion(await open(t, workspace())));
+    test("Lumen Markdown notes preserve the preview through Apply, editing and reload", async (t) =>
+      testRichNotes(await open(t, workspace())));
+    test("[motion] Lumen stabilizes streaming Markdown, math and citations", async (t) =>
+      testStreamMarkdown(await open(t, workspace())));
     test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) =>
       testLumen(await open(t, workspace())));
     test("Lumen retries failed turns once and never attributes uncited sources", async (t) =>

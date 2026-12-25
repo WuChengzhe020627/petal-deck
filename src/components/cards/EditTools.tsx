@@ -43,7 +43,9 @@ function ToolsRow({ children, inline, overlay }: ToolsProps) {
       inert={!present}
       data-tools-row=""
       className="block shrink-0 overflow-clip"
-      initial={{ height: 0, opacity: 0 }}
+      // With reduced motion, measure the final row before its children
+      // reveal validation errors. A zero-duration tween still takes a frame.
+      initial={reduced ? false : { height: 0, opacity: 0 }}
       animate={{ height: "auto", opacity: 1 }}
       exit={{ height: 0, opacity: 0 }}
       transition={{

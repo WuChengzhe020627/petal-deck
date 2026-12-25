@@ -6,6 +6,7 @@ import {
   type Occurrence,
 } from "@/lib/revealSearchResult";
 import type { SearchJump } from "@/lib/workspaceSearch";
+import { observeSize } from "@/lib/observeSize";
 import type { CardRecord } from "@/types/workspace";
 
 // Painting thousands of custom highlights in a single paragraph can cost
@@ -216,8 +217,7 @@ export function usePageFind(
         });
     });
     observer.observe(viewport, { childList: true, characterData: true, subtree: true });
-    const resize = new ResizeObserver(follow);
-    resize.observe(viewport);
+    const stopObserving = observeSize(viewport, follow);
     window.addEventListener("scroll", remeasure, true);
     viewport.addEventListener("transitionend", remeasure);
     viewport.addEventListener("transitionrun", follow);
@@ -225,7 +225,7 @@ export function usePageFind(
     scan();
     return () => {
       observer.disconnect();
-      resize.disconnect();
+      stopObserving();
       window.removeEventListener("scroll", remeasure, true);
       viewport.removeEventListener("transitionend", remeasure);
       viewport.removeEventListener("transitionrun", follow);

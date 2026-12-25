@@ -8,7 +8,8 @@ export interface Occurrence {
   field?: Field;
 }
 
-type Piece = { node: Text; offset: number };
+type Piece = { node: Text | HTMLElement; offset: number };
+const noteBlock = 'p,li,h1,h2,h3,pre,div[data-petal-math="block"]';
 
 // An inline emphasis boundary is not a word boundary. Map the literal substring
 // back onto text nodes without modifying TipTap content or the user's selection.
@@ -33,10 +34,14 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
       const end = start + hit[0].length;
       const range = document.createRange();
       while (pieces[piece + 1]?.offset <= start) piece++;
-      range.setStart(pieces[piece].node, start - pieces[piece].offset);
+      const first = pieces[piece].node;
+      if (first instanceof Text) range.setStart(first, start - pieces[piece].offset);
+      else range.setStartBefore(first);
       while (pieces[piece + 1]?.offset < end) piece++;
-      range.setEnd(pieces[piece].node, end - pieces[piece].offset);
-      const target = field ?? (range.startContainer.parentElement as HTMLElement);
+      const last = pieces[piece].node;
+      if (last instanceof Text) range.setEnd(last, end - pieces[piece].offset);
+      else range.setEndAfter(last);
+      const target = field ?? (first instanceof Text ? first.parentElement! : first);
       matches.push({ card, target, range, field });
     }
     pieces = [];
@@ -44,8 +49,10 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
   }
 
   function scan(node: Node) {
-    if (node instanceof Text) {
-      const parent = node.parentElement!;
+    // KaTeX has separate visual and accessible subtrees. Match the source
+    // once and highlight the entire atom for a hit inside a formula.
+    if (node instanceof Text || (node instanceof HTMLElement && node.dataset.latex != null)) {
+      const parent = node instanceof Text ? node.parentElement! : node;
       const container =
         parent.closest(".petal-prosemirror") ??
         parent.closest(".block,div,p,li,td,th,pre,h1,h2,h3,button,[data-find-text]");
@@ -54,12 +61,11 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
       if (
         text &&
         parent.closest(".petal-prosemirror") &&
-        pieces.at(-1)?.node.parentElement?.closest("p,li,h1,h2,h3,pre") !==
-          parent.closest("p,li,h1,h2,h3,pre")
+        blockOf(pieces.at(-1)?.node) !== parent.closest(noteBlock)
       )
         text += " ";
       pieces.push({ node, offset: text.length });
-      text += node.data;
+      text += node instanceof Text ? node.data : node.dataset.latex;
       return;
     }
     if (!(node instanceof HTMLElement)) return;
@@ -128,16 +134,32 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
     node.childNodes.forEach(scan);
   }
 
+  function blockOf(node?: Text | HTMLElement) {
+    return (node instanceof Text ? node.parentElement : node)?.closest(noteBlock);
+  }
+
   scan(card);
   flush();
   return { matches, mirrors };
 }
 
+// Wide tables add a horizontal scroll container inside the note's own viewport.
+function scrollParents(target: HTMLElement) {
+  const clips: HTMLElement[] = [];
+  let current = target.parentElement;
+  while (current) {
+    const scroller = current.closest<HTMLElement>(".petal-scroll,.petal-canvas");
+    if (!scroller) break;
+    clips.push(scroller);
+    if (scroller.classList.contains("petal-canvas")) break;
+    current = scroller.parentElement;
+  }
+  return clips;
+}
+
 function clipToScroller(el: HTMLElement, box: DOMRect, target: HTMLElement) {
-  const clips = [target.parentElement?.closest(".petal-scroll"), target.closest(".petal-canvas")];
   const inset = [0, 0, 0, 0];
-  for (const clip of clips) {
-    if (!clip) continue;
+  for (const clip of scrollParents(target)) {
     const rect = clip.getBoundingClientRect();
     inset[0] = Math.max(inset[0], rect.top - box.top);
     inset[1] = Math.max(inset[1], box.right - rect.right);
@@ -195,7 +217,7 @@ export function revealSearchResult(
   // many times taller than its viewport.
   for (const scroller of new Set([
     field,
-    target.parentElement?.closest<HTMLElement>(".petal-scroll"),
+    ...scrollParents(target),
     viewport,
   ])) {
     if (!scroller) continue;

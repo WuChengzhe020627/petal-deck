@@ -199,11 +199,36 @@ fn note_text(html: &str) -> String {
     let mut text = String::new();
     for node in dom.root_element().descendants() {
         match node.value() {
-            scraper::Node::Text(t) => text.push_str(t),
+            scraper::Node::Text(t) => {
+                // Store only the original LaTeX, never KaTeX's visual tree.
+                let math = node.parent().is_some_and(|parent| {
+                    parent
+                        .value()
+                        .as_element()
+                        .is_some_and(|el| el.attr("data-petal-math").is_some())
+                });
+                if math {
+                    text.push(' ');
+                }
+                text.push_str(t);
+                if math {
+                    text.push(' ');
+                }
+            }
             scraper::Node::Element(el)
                 if matches!(
                     el.name(),
-                    "p" | "br" | "li" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                    "p" | "br"
+                        | "li"
+                        | "pre"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "th"
+                        | "td"
                 ) =>
             {
                 text.push(' ')

@@ -45,11 +45,19 @@ Lumen saves the question and answer together. During a reply, type a follow-up a
 - When you ask a question, Lumen can index up to two batches on **Current Page** or one on **Global**, each with up to 16 passages. If some sources are still pending, the answer shows a notice. Keep Lumen open in that scope and ask again once indexing finishes.
 - The chat request includes up to ten recent messages, up to eight retrieved passages, identifiers needed for edits, grid positions for layout requests, and any material you attach. Drop or paste files, use **Attach file**, or choose **Workspace files**. Desktop supports text-based PDF, DOCX, XLSX and [supported text files](src/lib/assetTypes.json). Long materials use selected passages from across the document. PNG, JPEG, GIF and WebP attachments go to the chat model as images and require a vision model. Attach up to four files, each up to 128 MiB for documents or 5 MiB for images. Chat-only files are temporary. Reattach them for a new analysis.
 
+### Format a reply or note
+
+Ask Lumen to use headings, bold, italics, strikethrough, lists, quotes, inline or fenced code, pipe tables and LaTeX. For example, ask “Show a two-row price table and the formula $T=pq$. Propose the same content in a new Note.” Use `$…$` or `\(...\)` inline. Put `$$…$$` or `\[...\]` on separate lines for a display equation. Escape a pipe inside a table cell as `\|`. Tables inside notes are editable text grids. Ask for a separate Comparison Matrix for option columns and row controls.
+
+While Lumen writes, a formula can wait for the closing delimiter and a table can wait for its header separator or next complete row. **Staging Preview** uses the note editor's schema to show the proposed content. In **Edit**, type in a table cell or click a formula to edit the original LaTeX with a live preview. Enter saves, Shift+Enter adds a line and Escape cancels. KaTeX runs locally. Unsupported expressions remain readable as source.
+
+Lumen converts Markdown into rich text when it proposes a note. Existing notes keep their stored formatting. Pasting a whole Markdown document into the manual editor does not run the Lumen converter. Raw HTML and external images in answers stay inert. Use verified citation buttons to navigate sources. Numbers in code and equations do not create citations.
+
 ### Review changes before applying
 
 Ask Lumen to extract a timeline, compare options in a matrix or reorganize cards. **Staging Preview** lists the target page and up to 24 proposed changes on the page active when you sent the request. Review the before and after values and layout. Only **Apply to Canvas** writes cards. **Discard** closes a proposal permanently. If a card changed or disappeared, discard and ask again.
 
-- To update a note, quote the exact phrase and give its replacement. Lumen can append plain paragraphs, replace unique text within one formatting span or remove a complete top-level paragraph. For repeated text, include more context. Split edits that cross formatting boundaries.
+- To update a note, quote the exact phrase and give its replacement. Lumen can append Markdown blocks, replace unique text within one formatting span or remove a complete top-level paragraph. Replacements accept single-line inline formatting. Split edits that cross formatting boundaries. Edit existing formula source manually.
 - Lumen can remove individual table rows, directory or handbook entries, timeline events and flowchart nodes or connections. Removing a node also removes its connections. Review all listed deletions and check the acknowledgment before applying. Reopening the app requires a fresh acknowledgment.
 - Retained entries keep their IDs. Media proposals can create empty containers or change titles and layout. Deleting cards or columns and changing files stay manual.
 

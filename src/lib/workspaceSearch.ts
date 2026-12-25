@@ -61,8 +61,12 @@ export function cardFields(card: CardRecord, locale = "en") {
       const template = document.createElement("template");
       template.innerHTML = (card.data as NoteCardData).html ?? "";
       template.content
-        .querySelectorAll("p,br,h1,h2,h3,li,pre")
+        .querySelectorAll("p,br,h1,h2,h3,li,pre,th,td")
         .forEach((el) => el.after(" "));
+      template.content.querySelectorAll("[data-petal-math]").forEach(el => {
+        el.before(" ");
+        el.after(" ");
+      });
       fields.push(field(template.content.textContent ?? ""));
       break;
     }

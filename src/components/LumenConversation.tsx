@@ -5,7 +5,7 @@ import type { LumenContext, useLumen } from "@/hooks/useLumen";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
 import { popoverMotion, selectionSpring } from "@/lib/motion";
-import { citationParts, type Citation, type Session } from "@/lib/chat";
+import type { Citation, Message, Session } from "@/lib/chat";
 import type { WebSource } from "@/lib/lumenWeb";
 import { WebLink } from "./cards/WebLink";
 import { sourceCard } from "@/lib/knowledge";
@@ -13,6 +13,7 @@ import type { MediaCardData } from "@/types/workspace";
 import { ContentHeight } from "./ui/ContentHeight";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { StagingPreview } from "./StagingPreview";
+import { MarkdownAnswer } from "./MarkdownAnswer";
 
 type Chat = ReturnType<typeof useLumen>;
 type Props = { chat: Chat; ctx: LumenContext };
@@ -328,7 +329,6 @@ function WebCitation({ source }: { source: WebSource }) {
 }
 
 export function Transcript({ ctx, chat }: Props) {
-  const { t } = useI18n();
   const viewport = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
@@ -355,122 +355,122 @@ export function Transcript({ ctx, chat }: Props) {
       role="log"
       className="petal-scroll h-full px-4 py-4 text-[13px] leading-[1.6] text-(--ink-body) space-y-4 select-text [overflow-wrap:anywhere]"
     >
-      <SavedMessages chat={chat} ctx={ctx} />
-      {chat.stream !== undefined && (
-        <div className="whitespace-pre-wrap" role="status">
-          {chat.stream || (
-            <span className="text-(--ink-secondary)">
-              {t(chat.searching ? "lumen.webSearching" : "lumen.pending")}
-            </span>
-          )}
-          <span aria-hidden className="ml-1 inline-block h-3 w-0.5 bg-(--accent) animate-pulse" />
-        </div>
-      )}
+      {chat.messages.map((message, i) => (
+        <MessageRow
+          key={message.id}
+          message={message}
+          stream={i === chat.messages.length - 1 ? chat.stream : undefined}
+          chat={chat}
+          ctx={ctx}
+        />
+      ))}
     </div>
   );
 }
 
 // Streaming only changes the last line. Reuse previous replies and their
 // previews while the composer or typewriter updates.
-const SavedMessages = memo(
-  function SavedMessages({ chat, ctx }: Props) {
+const MessageRow = memo(
+  function MessageRow({ chat, ctx, message, stream }: Props & { message: Message; stream?: string }) {
     const { t } = useI18n();
-    return chat.messages.map((message) => {
-      const { content, stage, citations } = message;
-      if (message.role === "user")
-        return (
-          <div key={message.id} className="max-w-[88%] w-fit ml-auto">
-            <div className="mb-1 text-right text-[11px] text-(--ink-muted)">
-              {citations.searched && <span>{t("lumen.web")} · </span>}
-              {citations.scope === "global"
-                ? t("lumen.all")
-                : location(ctx, citations.pageId) || t("lumen.missing")}
-            </div>
-            <div className="rounded-[14px] px-3 py-2 bg-(--accent-soft) whitespace-pre-wrap">
-              {citations.files?.map((name, i) => (
-                <div key={i} className="flex gap-1 items-center text-[11.5px] text-(--accent-hover)">
-                  <FileText strokeWidth={1.5} className="size-3 shrink-0" />
-                  {name}
-                </div>
-              ))}
-              {content}
-            </div>
-          </div>
-        );
+    const { content, stage, citations } = message;
+    if (message.role === "user")
       return (
-        <div key={message.id} data-lumen-reply>
-          <div className="whitespace-pre-wrap">
-            {citationParts(content).map((part, i) => {
-              if (typeof part === "string") return part;
-              const web = citations.web?.find((s) => "W" + s.number === part.id);
-              if (web) return <WebCitation key={i} source={web} />;
-              const hit = citations.sources.find((s) => String(s.number) === part.id);
-              return hit ? <Source key={i} chat={chat} ctx={ctx} hit={hit} inline /> : "[" + part.id + "]";
-            })}
+        <div className="max-w-[88%] w-fit ml-auto">
+          <div className="mb-1 text-right text-[11px] text-(--ink-muted)">
+            {citations.searched && <span>{t("lumen.web")} · </span>}
+            {citations.scope === "global"
+              ? t("lumen.all")
+              : location(ctx, citations.pageId) || t("lumen.missing")}
           </div>
-          {citations.sources.length > 0 && (
-            <div
-              className="mt-1.5 flex flex-col items-start [&>span]:max-w-full"
-              aria-label={t("lumen.sources")}
-            >
-              {citations.sources.map((hit) => (
-                <Source key={hit.number} chat={chat} ctx={ctx} hit={hit} />
-              ))}
-            </div>
-          )}
-          {!!citations.web?.length && (
-            <div
-              className="mt-2 space-y-1 text-[11.5px] text-(--ink-secondary)"
-              aria-label={t("lumen.webSources")}
-            >
-              <div className="flex items-center gap-1">
-                <Globe2 className="size-3" strokeWidth={1.5} />
-                {t("lumen.webSources")}
+          <div className="rounded-[14px] px-3 py-2 bg-(--accent-soft) whitespace-pre-wrap">
+            {citations.files?.map((name, i) => (
+              <div key={i} className="flex gap-1 items-center text-[11.5px] text-(--accent-hover)">
+                <FileText strokeWidth={1.5} className="size-3 shrink-0" />
+                {name}
               </div>
-              {citations.web.map((source) => (
-                <div key={source.number} data-web-source={source.number}>
-                  <WebLink
-                    address={source.url}
-                    label={source.title}
-                    className="w-full px-1.5 py-1 hover:bg-(--accent-soft)"
-                  >
-                    <span className="text-(--accent-hover)">[W{source.number}]</span>
-                    <span className="flex-1 min-w-0">
-                      <span className="block truncate text-(--ink-body)">{source.title}</span>
-                      <span className="block truncate">{new URL(source.url).hostname}</span>
-                    </span>
-                  </WebLink>
-                </div>
-              ))}
-            </div>
-          )}
-          {citations.searched && !citations.web?.length && (
-            <p className="mt-1 text-[11.5px] text-(--ink-secondary)">{t("lumen.webUncited")}</p>
-          )}
-          {(["stopped", "empty", "fallback", "partial"] as const).map(
-            (k) =>
-              citations[k] && (
-                <p key={k} className="mt-1 text-[11.5px] text-(--ink-secondary)">
-                  {t(`lumen.${k}`)}
-                </p>
-              ),
-          )}
-          {stage && (
-            <StagingPreview
-              stage={stage}
-              busy={chat.busy}
-              conflict={chat.conflict === message.id}
-              path={location(ctx, stage.pageId) || t("lumen.missing")}
-              onResolve={(apply, count) => void chat.decide(message, apply, count)}
-            />
-          )}
+            ))}
+            {content}
+          </div>
         </div>
       );
-    });
+    return (
+      <div data-lumen-reply>
+        <MarkdownAnswer
+          source={stream ?? content}
+          streaming={stream !== undefined}
+          pending={t(chat.searching ? "lumen.webSearching" : "lumen.pending")}
+          citation={(id) => {
+            const web = citations.web?.find((s) => "W" + s.number === id);
+            if (web) return <WebCitation source={web} />;
+            const hit = citations.sources.find((s) => String(s.number) === id);
+            return hit ? <Source chat={chat} ctx={ctx} hit={hit} inline /> : "[" + id + "]";
+          }}
+        />
+        {citations.sources.length > 0 && (
+          <div
+            className="mt-1.5 flex flex-col items-start [&>span]:max-w-full"
+            aria-label={t("lumen.sources")}
+          >
+            {citations.sources.map((hit) => (
+              <Source key={hit.number} chat={chat} ctx={ctx} hit={hit} />
+            ))}
+          </div>
+        )}
+        {!!citations.web?.length && (
+          <div
+            className="mt-2 space-y-1 text-[11.5px] text-(--ink-secondary)"
+            aria-label={t("lumen.webSources")}
+          >
+            <div className="flex items-center gap-1">
+              <Globe2 className="size-3" strokeWidth={1.5} />
+              {t("lumen.webSources")}
+            </div>
+            {citations.web.map((source) => (
+              <div key={source.number} data-web-source={source.number}>
+                <WebLink
+                  address={source.url}
+                  label={source.title}
+                  className="w-full px-1.5 py-1 hover:bg-(--accent-soft)"
+                >
+                  <span className="text-(--accent-hover)">[W{source.number}]</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block truncate text-(--ink-body)">{source.title}</span>
+                    <span className="block truncate">{new URL(source.url).hostname}</span>
+                  </span>
+                </WebLink>
+              </div>
+            ))}
+          </div>
+        )}
+        {citations.searched && !citations.web?.length && (
+          <p className="mt-1 text-[11.5px] text-(--ink-secondary)">{t("lumen.webUncited")}</p>
+        )}
+        {(["stopped", "empty", "fallback", "partial"] as const).map(
+          (k) =>
+            citations[k] && (
+              <p key={k} className="mt-1 text-[11.5px] text-(--ink-secondary)">
+                {t(`lumen.${k}`)}
+              </p>
+            ),
+        )}
+        {stage && (
+          <StagingPreview
+            stage={stage}
+            busy={chat.busy}
+            conflict={chat.conflict === message.id}
+            path={location(ctx, stage.pageId) || t("lumen.missing")}
+            onResolve={(apply, count) => void chat.decide(message, apply, count)}
+          />
+        )}
+      </div>
+    );
   },
   (prev, next) =>
     prev.ctx === next.ctx &&
-    prev.chat.messages === next.chat.messages &&
+    prev.message === next.message &&
+    prev.stream === next.stream &&
+    prev.chat.searching === next.chat.searching &&
     prev.chat.verified === next.chat.verified &&
     prev.chat.busy === next.chat.busy &&
     prev.chat.conflict === next.chat.conflict,

@@ -287,9 +287,21 @@ export async function testNarrowMatrix(page) {
   await button(matrix, "Column · State").click();
   const last = menu.locator("[data-option]").filter({ hasText: "Paused" });
   await button(last, "Insert option above").click();
+  // In reduced motion the very first frame must already include the warning.
+  // Waiting for a locator alone can miss a zero-height first paint.
+  await menu.evaluate(el => {
+    const observer = new MutationObserver(() => {
+      const alert = el.querySelector('[role="alert"]');
+      if (!alert) return;
+      observer.disconnect();
+      el.dataset.firstWarningOverflow = String(alert.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+    });
+    observer.observe(el, { subtree: true, childList: true });
+  });
   await menu.getByRole("textbox", { name: "Insert option above" }).fill("Ready");
   const warning = menu.getByRole("alert");
   await warning.waitFor();
+  assert.ok(await menu.evaluate(el => Number(el.dataset.firstWarningOverflow) <= 1));
   assert.ok(await warning.evaluate(el => el.getBoundingClientRect().bottom <=
     el.closest(".petal-matrix-menu").getBoundingClientRect().bottom + 1));
 }

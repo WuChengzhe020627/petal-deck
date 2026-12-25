@@ -553,6 +553,10 @@ article[data-titled="false"] .petal-card-head {
 
 /* Opening the footer may introduce a vertical scrollbar. Keep the same
    available line length in WebKit and on systems with classic scrollbars. */
+/* Reserve the narrow track before long answers overflow. Otherwise the
+   first scrollbar appearance changes table columns and rewraps old text. */
+.petal-scroll[role="log"],
+.petal-stage-contents.petal-scroll,
 .petal-card-body > .petal-scroll,
 .petal-card-body > div > .petal-scroll {
   overflow-y: scroll;
@@ -560,7 +564,7 @@ article[data-titled="false"] .petal-card-head {
 
 /* Distances shrink as each edge comes into view. Leave the side and bottom
    scrollbar tracks outside the fade and keep focused editors fully legible. */
-.petal-canvas[data-fade],
+:is(.petal-canvas, .petal-stage-contents)[data-fade],
 .petal-card-body .petal-scroll[data-fade]:not(:has(input:focus, textarea:focus, [contenteditable="true"]:focus, :focus-visible)) {
   --fade-vertical: linear-gradient(to bottom, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
   --fade-tracks:
@@ -572,7 +576,7 @@ article[data-titled="false"] .petal-card-head {
     linear-gradient(to left, transparent, #000 var(--fade-right));
 }
 
-.petal-canvas[data-fade] {
+:is(.petal-canvas, .petal-stage-contents)[data-fade] {
   mask: var(--fade-tracks), var(--fade-vertical);
   scroll-padding-block: 32px;
 }
@@ -750,6 +754,57 @@ article[data-titled="false"] .petal-card-head {
 }
 
 /* TipTap ProseMirror Rich Note styling */
+.petal-markdown {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.petal-markdown pre {
+  white-space: pre-wrap;
+}
+
+:is(.petal-markdown, .petal-prosemirror) hr {
+  border: none;
+  border-top: 1px solid var(--card-border);
+  margin-block: 0.75rem;
+}
+
+.petal-math {
+  color: inherit;
+  max-width: 100%;
+  overflow-wrap: normal;
+}
+
+.petal-math .katex {
+  font-size: 1.08em;
+}
+
+.petal-math[data-petal-math="inline"] {
+  display: inline-block;
+  vertical-align: middle;
+  overflow-x: auto;
+  padding-block: 0.1em;
+}
+
+.petal-math[data-petal-math="block"] {
+  overflow-x: auto;
+  padding-block: 0.35rem;
+  margin: 0.25rem 0;
+}
+
+.petal-math .katex-display {
+  margin: 0;
+  min-width: max-content;
+}
+
+.petal-math[data-math-fallback] {
+  font-family: "Cascadia Code", "SF Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-secondary);
+}
+
 .petal-prosemirror {
   outline: none;
   color: var(--ink-body);
@@ -758,15 +813,15 @@ article[data-titled="false"] .petal-card-head {
   overflow-wrap: anywhere;
 }
 
-.petal-prosemirror > *:first-child {
+:is(.petal-prosemirror, .petal-markdown) > *:first-child {
   margin-top: 0;
 }
 
-.petal-prosemirror > *:last-child {
+:is(.petal-prosemirror, .petal-markdown) > *:last-child {
   margin-bottom: 0;
 }
 
-.petal-prosemirror h1 {
+:is(.petal-prosemirror, .petal-markdown) h1 {
   font-size: 17px;
   font-weight: 620;
   letter-spacing: -0.02em;
@@ -774,7 +829,7 @@ article[data-titled="false"] .petal-card-head {
   color: var(--ink-primary);
 }
 
-.petal-prosemirror h2 {
+:is(.petal-prosemirror, .petal-markdown) h2 {
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.018em;
@@ -782,14 +837,14 @@ article[data-titled="false"] .petal-card-head {
   color: var(--ink-primary);
 }
 
-.petal-prosemirror h3 {
+:is(.petal-prosemirror, .petal-markdown) h3 {
   font-size: 15px;
   font-weight: 600;
   margin: 0.5rem 0 0.25rem;
   color: var(--ink-primary);
 }
 
-.petal-prosemirror p {
+:is(.petal-prosemirror, .petal-markdown) p {
   margin: 0.38rem 0;
 }
 
@@ -801,19 +856,19 @@ article[data-titled="false"] .petal-card-head {
   height: 0;
 }
 
-.petal-prosemirror ul:not([data-type="taskList"]) {
+:is(.petal-prosemirror, .petal-markdown) ul:not([data-type="taskList"]) {
   list-style: disc;
   padding-left: 1.2rem;
   margin: 0.35rem 0;
 }
 
-.petal-prosemirror ol {
+:is(.petal-prosemirror, .petal-markdown) ol {
   list-style: decimal;
   padding-left: 1.25rem;
   margin: 0.35rem 0;
 }
 
-.petal-prosemirror li p {
+:is(.petal-prosemirror, .petal-markdown) li p {
   margin: 0.12rem 0;
 }
 
@@ -876,14 +931,14 @@ article[data-titled="false"] .petal-card-head {
   flex: 1 1 auto;
 }
 
-.petal-prosemirror blockquote {
+:is(.petal-prosemirror, .petal-markdown) blockquote {
   border-left: 2.5px solid var(--accent);
   padding-left: 0.85rem;
   margin: 0.45rem 0;
   color: var(--ink-secondary);
 }
 
-.petal-prosemirror code {
+:is(.petal-prosemirror, .petal-markdown) code {
   font-family: "SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace;
   font-size: 0.85em;
   background-color: #F8EEF2;
@@ -892,7 +947,7 @@ article[data-titled="false"] .petal-card-head {
   border-radius: 5px;
 }
 
-.petal-prosemirror pre {
+:is(.petal-prosemirror, .petal-markdown) pre {
   font-family: "SF Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "JetBrains Mono", Menlo, ui-monospace, monospace;
   font-size: 12px;
   line-height: 1.55;
@@ -904,7 +959,7 @@ article[data-titled="false"] .petal-card-head {
   overflow-x: auto;
 }
 
-.petal-prosemirror pre code {
+:is(.petal-prosemirror, .petal-markdown) pre code {
   background: none;
   color: var(--ink-primary);
   padding: 0;

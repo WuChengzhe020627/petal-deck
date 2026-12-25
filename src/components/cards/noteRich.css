@@ -1,0 +1,61 @@
+/* A stable column grid keeps streaming rows and edits from resizing cells.
+   The table alone scrolls when a narrow card cannot fit all the columns. */
+.petal-note-table {
+  width: 100%;
+  min-width: 0;
+  margin: 0.55rem 0;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+}
+
+.petal-note-table table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: calc(5.5rem * var(--petal-columns, 1));
+  border-spacing: 0;
+  border-collapse: separate;
+  text-align: left;
+  font-size: 0.93em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.52;
+}
+
+.petal-note-table :is(td, th) {
+  padding: 0.36rem 0.55rem;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.petal-note-table th {
+  background: var(--accent-soft);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.petal-note-table :is(td, th) + :is(td, th) {
+  border-left: 1px solid var(--card-border);
+}
+
+.petal-note-table tr + tr > :is(td, th) {
+  border-top: 1px solid var(--card-border);
+}
+
+.petal-note-table :is(td, th) > :first-child { margin-top: 0; }
+.petal-note-table :is(td, th) > :last-child { margin-bottom: 0; }
+.petal-note-table .selectedCell { background: var(--accent-soft); }
+
+.petal-prosemirror [data-petal-math] {
+  border-radius: 5px;
+  transition: background-color 140ms;
+}
+
+.petal-prosemirror[contenteditable="true"] [data-petal-math] { cursor: pointer; }
+
+.petal-prosemirror[contenteditable="true"] [data-petal-math]:is(:hover, .ProseMirror-selectednode) {
+  background-color: var(--accent-soft);
+  outline: none;
+}
+
+.petal-prosemirror[data-note-preview] label {
+  pointer-events: none;
+}

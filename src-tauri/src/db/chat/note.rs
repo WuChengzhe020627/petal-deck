@@ -1,6 +1,7 @@
 //! Replay visible-text patches independently of the webview. No model HTML,
-//! offsets, or caller-supplied "after" markup are ever trusted. The supported
+//! offsets, or caller-supplied "after" markup are trusted. The supported
 //! TipTap subset and exact-match rules mirror src/lib/noteEdits.ts.
+use super::markdown;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -12,6 +13,11 @@ pub(super) enum Edit {
         find: String,
         replace: String,
     },
+    Inline {
+        find: String,
+        #[serde(rename = "inlineHtml")]
+        html: String,
+    },
     Delete {
         #[serde(rename = "deleteParagraph")]
         paragraph: String,
@@ -22,6 +28,7 @@ struct Run {
     // The visible range uses byte offsets in the decoded paragraph.
     visible: Range<usize>,
     start: usize,
+    code: bool,
 }
 
 struct Block {
@@ -65,7 +72,7 @@ fn blocks(html: &str) -> Option<Vec<Block>> {
                     .replace("&gt;", ">")
                     .replace("&nbsp;", "\u{a0}")
                     .replace("&amp;", "&");
-                if encode(&text) != raw {
+                if encode(&text) != raw.replace('\u{a0}', "&nbsp;") {
                     return None;
                 }
                 let offset = block.text.len();
@@ -73,6 +80,7 @@ fn blocks(html: &str) -> Option<Vec<Block>> {
                 block.runs.push(Run {
                     visible: offset..block.text.len(),
                     start: pos,
+                    code: stack.contains(&"code"),
                 });
             }
             pos += raw.len();
@@ -84,6 +92,27 @@ fn blocks(html: &str) -> Option<Vec<Block>> {
         }
         let closing = token.starts_with('/');
         let name = token.strip_prefix('/').unwrap_or(token).split(' ').next()?;
+        // Formula text is an atom. It cannot be rewritten or silently
+        // removed by matching a sentence across it.
+        if matches!(
+            token,
+            "span data-petal-math=\"inline\"" | "div data-petal-math=\"block\""
+        ) {
+            if let Some(block) = &mut current {
+                if name == "div" {
+                    return None;
+                }
+                block.text.push('\n');
+            }
+            let close = if name == "span" { "</span>" } else { "</div>" };
+            let body = &input[token.len() + 2..];
+            let end = body.find('<')?;
+            if !body[end..].starts_with(close) {
+                return None;
+            }
+            pos += token.len() + 2 + end + close.len();
+            continue;
+        }
         let paragraph = matches!(name, "p" | "h1" | "h2" | "h3");
         let inline = matches!(
             name,
@@ -93,7 +122,23 @@ fn blocks(html: &str) -> Option<Vec<Block>> {
             || paragraph
             || matches!(
                 name,
-                "div" | "blockquote" | "ul" | "ol" | "li" | "label" | "input" | "pre" | "hr"
+                "div"
+                    | "blockquote"
+                    | "ul"
+                    | "ol"
+                    | "li"
+                    | "label"
+                    | "input"
+                    | "pre"
+                    | "hr"
+                    | "table"
+                    | "thead"
+                    | "tbody"
+                    | "tr"
+                    | "th"
+                    | "td"
+                    | "colgroup"
+                    | "col"
             ))
         {
             return None;
@@ -128,7 +173,7 @@ fn blocks(html: &str) -> Option<Vec<Block>> {
                     block.text.push('\n');
                 }
             }
-            if !matches!(name, "br" | "input" | "hr") {
+            if !matches!(name, "br" | "input" | "hr" | "col") {
                 stack.push(name);
             }
         }
@@ -138,26 +183,32 @@ fn blocks(html: &str) -> Option<Vec<Block>> {
 }
 
 fn valid_line(value: &str) -> bool {
-    !value.contains(['\r', '\n', '\0'])
-        && value
-            .chars()
-            .any(|ch| !ch.is_whitespace() && !ch.is_control())
+    !value.contains(['\r', '\n', '\0']) && markdown::visible(value)
 }
 
 // Strip unchanged context if the quote contains markup. Reject a rewrite
 // across different marks, or an insertion at an ambiguous run boundary.
 fn replace_run(
+    source: &str,
     block: &Block,
     at: usize,
     find: &str,
     replace: &str,
+    inline: bool,
 ) -> Option<(Range<usize>, String)> {
     let mut span = at..at + find.len();
     let mut value = replace;
     let fits = |r: &Run, s: &Range<usize>| r.visible.start <= s.start && s.end <= r.visible.end;
     let run = if let Some(r) = block.runs.iter().find(|r| fits(r, &span)) {
+        if inline && r.code {
+            return None;
+        }
         r
     } else {
+        // Never trim context through a formatting token.
+        if inline {
+            return None;
+        }
         let equal_bytes = |(a, b): (char, char)| (a == b).then_some(a.len_utf8());
         let head = find
             .chars()
@@ -180,8 +231,26 @@ fn replace_run(
         }
         run
     };
-    let offset = |p| run.start + encode(&block.text[run.visible.start..p]).len();
-    Some((offset(span.start)..offset(span.end), encode(value)))
+    // Legacy markup can mix literal nonbreaking spaces with entities.
+    let offset = |p: usize| -> Option<usize> {
+        let mut end = run.start + (p - run.visible.start);
+        for (i, _) in source[run.start..].match_indices('&') {
+            let at = run.start + i;
+            if at >= end {
+                break;
+            }
+            let tail = &source[at..];
+            let width = if tail.starts_with("&nbsp;") { 2 } else { 1 };
+            end += tail.find(';')? + 1 - width;
+        }
+        Some(end)
+    };
+    let html = if inline {
+        value.to_owned()
+    } else {
+        encode(value)
+    };
+    Some((offset(span.start)?..offset(span.end)?, html))
 }
 
 pub(super) fn replay(html: &str, edits: &[Edit]) -> Option<String> {
@@ -197,6 +266,7 @@ pub(super) fn replay(html: &str, edits: &[Edit]) -> Option<String> {
             Edit::Replace { find, replace } if valid_line(replace) && find != replace => {
                 (find, Some(replace))
             }
+            Edit::Inline { find, html } if markdown::inline(html) => (find, Some(html)),
             Edit::Delete { paragraph } => (paragraph, None),
             _ => return None,
         };
@@ -224,7 +294,14 @@ pub(super) fn replay(html: &str, edits: &[Edit]) -> Option<String> {
         }
         quotes.push((i, span));
         if let Some(replace) = replacement {
-            changes.push(replace_run(block, at, find, replace)?);
+            changes.push(replace_run(
+                html,
+                block,
+                at,
+                find,
+                replace,
+                matches!(edit, Edit::Inline { .. }),
+            )?);
         } else {
             if !block.removable {
                 return None;

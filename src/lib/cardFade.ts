@@ -18,7 +18,7 @@ function edges(viewport: HTMLElement, isPage = false) {
   viewport.toggleAttribute("data-fade", below > 1 || (isPage ? above > 1 : right > 1));
 }
 
-export function observePageFade(viewport: HTMLDivElement | null) {
+export function observePageFade(viewport: HTMLElement | null) {
   if (!viewport) return;
   const update = () => edges(viewport, true);
   const observer = new ResizeObserver(update);

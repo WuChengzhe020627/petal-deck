@@ -5,7 +5,9 @@ import type { CardRecord, CardType, MediaCardData, NoteCardData, TableCardData }
 import { columns } from "./bentoLayout";
 import { cardTints, isHexColor } from "./color";
 import { STATUS_VALUES } from "./tableStatus";
-import { editNote, escapeText, type NoteEdit } from "./noteEdits";
+import { editNote, type NoteEdit } from "./noteEdits";
+import { markdownBlocks, markdownReplacement } from "./markdown";
+import { parseFragment } from "./noteMarkup";
 
 type Removals = Partial<Record<"rows" | "events" | "entries" | "nodes" | "edges", string[]>>;
 export interface EditPermission {
@@ -52,9 +54,10 @@ Only move or resize layoutOnly cards. Never delete cards, columns or files or cl
 For layout add "layout":{"x":0,"y":0,"w":6,"h":18} to each operation as needed.
 Use whole grid cells, 12 columns, 20px rows, min 3x12 (flowchart 5x15). Omit layout for automatic placement.
 Data formats (values are strings unless noted, URL fields use HTTP(S) or empty string):
-note {text} for creation, {append} to add paragraphs, OR {edits:[{"find":"exact original","replace":"new text"},{"deleteParagraph":"exact whole paragraph"}]}.
-For rewrites use edits. Quote a unique exact phrase from the source. Keep each replacement inside one text style in one paragraph, heading or list item.
-Use nonempty single-line text. Only delete whole top-level paragraphs if specifically requested, leaving other content.
+note {text} for creation, {append} to add blocks, OR {edits:[{"find":"exact original","replace":"new text"},{"deleteParagraph":"exact whole paragraph"}]}.
+Use Markdown for text and append, including pipe tables inside the Note. Only create a separate matrix when requested.
+For edits, quote a unique literal phrase. Use a nonempty single-line replacement with optional inline Markdown within one text style in one paragraph, heading, list item or cell. Never target math source.
+Only delete whole top-level paragraphs if specifically requested, leaving other content.
 metric {value,label,caption,citation,additional?:[{id,value,label,caption,citation}]}
 bookmark {title,url,note,additional?:[{id,title,url,note}]}
 timeline {events:[{id,date,title,detail}]}
@@ -112,16 +115,14 @@ function link(value: unknown, previous: unknown) {
 }
 
 // Match vault::valid_card. Apply explicit, replayable edits before this
-// structural check. Any remaining note suffix can only be escaped paragraphs.
+// structural check. Validate new markup without rewriting the old prefix.
 const schemas: Record<CardType, Rules> = {
   note: {
     html: (v, previous) => {
       const prefix = text(previous) ? previous : "";
-      return (
-        text(v) &&
-        v.startsWith(prefix) &&
-        /^(?:<p>(?:[^<&]|&(?:amp|lt|gt);)*<\/p>)*$/.test(v.slice(prefix.length))
-      );
+      if (!text(v) || !v.startsWith(prefix)) return false;
+      parseFragment(v.slice(prefix.length));
+      return true;
     },
   },
   metric: {
@@ -431,9 +432,10 @@ function patchData(type: CardType, before: CardRecord | null, patch: unknown): C
   if (type === "note") {
     const value = before ? patch.append : patch.text;
     check(text(value) && value.trim() && Object.keys(patch).length === 1);
-    const escaped = escapeText(value);
+    const addition = markdownBlocks(value).join("");
+    check(addition);
     const html = (before?.data as NoteCardData | undefined)?.html ?? "";
-    return { ...before?.data, html: html + "<p>" + escaped.replace(/\r\n?|\n/g, "</p><p>") + "</p>" };
+    return { ...before?.data, html: html + addition };
   }
   const previous = before?.data as Fields | undefined;
   const data: Fields = { ...previous, ...patch };
@@ -576,7 +578,18 @@ export function makeStage(
     if (before && object(patch)) {
       if (before.type === "note" && Object.hasOwn(patch, "edits")) {
         check(Object.keys(patch).length === 1 && Array.isArray(patch.edits));
-        explicit.noteEdits = patch.edits;
+        // Only our parser may issue an inlineHtml patch. A provider can
+        // request a Markdown replacement but never supply markup directly.
+        explicit.noteEdits = patch.edits.map((edit: unknown) => {
+          check(object(edit));
+          if (Object.hasOwn(edit, "deleteParagraph")) {
+            check(Object.keys(edit).length === 1 && text(edit.deleteParagraph));
+            return { deleteParagraph: edit.deleteParagraph };
+          }
+          check(Object.keys(edit).length === 2 && text(edit.find) && text(edit.replace));
+          const inlineHtml = markdownReplacement(edit.replace);
+          return inlineHtml ? { find: edit.find, inlineHtml } : { find: edit.find, replace: edit.replace };
+        });
         patch = undefined;
       } else if (Object.hasOwn(patch, "remove")) {
         const { remove, ...remaining } = patch;

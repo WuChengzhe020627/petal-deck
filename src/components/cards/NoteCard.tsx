@@ -1,11 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, useReducedMotion } from "framer-motion";
 import { surfaceEasing } from "@/lib/motion";
-import { createDocument, type Editor } from "@tiptap/core";
+import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { StarterKit } from "@tiptap/starter-kit";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { NodeSelection } from "@tiptap/pm/state";
 import { Placeholder } from "@tiptap/extensions";
 import {
   Bold,
@@ -23,7 +22,18 @@ import { useI18n } from "@/i18n";
 import type { NoteCardData } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { EditPopover } from "./EditTools";
-import { CalloutExtension } from "./tiptapCallout";
+import { FormulaEditor, type FormulaTarget } from "./FormulaEditor";
+import { isFormula, noteExtensions, parseNote, previewNote } from "./tiptapRich";
+
+// Render the schema once per proposal. Mounting an editor here would also
+// install keyboard shortcuts, task toggles, and a document observer.
+export const NotePreview = memo(function NotePreview({ html }: { html: string }) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    body.current?.replaceChildren(previewNote(html));
+  }, [html]);
+  return <div ref={body} data-note-preview="" className="petal-prosemirror whitespace-pre-wrap" />;
+});
 
 interface NoteCardProps {
   data: NoteCardData;
@@ -141,7 +151,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
 // entire document for a small external edit would discard unrelated history.
 function syncExternalNote(editor: Editor, html: string) {
   const { state } = editor;
-  const next = createDocument(html || "<p></p>", editor.schema);
+  const next = parseNote(html, editor.schema);
   const start = state.doc.content.findDiffStart(next.content);
   const end = state.doc.content.findDiffEnd(next.content);
   if (start == null || !end) return;
@@ -157,6 +167,8 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const { t } = useI18n();
   const labels = useRef(t);
   const [focused, setFocused] = useState(false);
+  const [formula, setFormula] = useState<FormulaTarget | null>(null);
+  const [initialContent] = useState(() => parseNote(data.html).toJSON());
   const reduced = useReducedMotion();
   const [slashState, setSlashState] = useState<{
     query: string;
@@ -184,35 +196,32 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
   const selectedCommand = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<Editor | null>(null);
 
+  const extensions = useMemo(() => [
+    ...noteExtensions(() => labels.current("noteCard.task")),
+    Placeholder.configure({ placeholder: () => labels.current("noteCard.placeholder") }),
+  ], []);
   const editor = useEditor({
     editable: editMode,
     immediatelyRender: false,
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-        // An appended empty paragraph would alter a stored note and invalidate
-        // a pending proposal even on a selection-only transaction.
-        trailingNode: false,
-      }),
-      TaskList,
-      TaskItem.configure({
-        nested: true,
-        a11y: { checkboxLabel: (node) => node.textContent || labels.current("noteCard.task") },
-        // The capture handler below updates the corresponding document node.
-        onReadOnlyChecked: () => true,
-      }),
-      Placeholder.configure({
-        placeholder: () => labels.current("noteCard.placeholder"),
-      }),
-      CalloutExtension,
-    ],
-    content: data.html || "<p></p>",
+    extensions,
+    content: initialContent,
     editorProps: {
       attributes: {
         class: "petal-prosemirror min-h-full",
       },
-      handleKeyDown: (_view, event) => {
+      handleClickOn: (view, _pos, node, pos) => {
+        if (!view.editable || !isFormula(node)) return false;
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+        setFormula({ pos, node });
+        return true;
+      },
+      handleKeyDown: (view, event) => {
         if (!editorRef.current?.isEditable || event.isComposing || event.keyCode === 229) return false;
+        const selection = view.state.selection;
+        if (event.key === "Enter" && selection instanceof NodeSelection && isFormula(selection.node)) {
+          setFormula({ pos: selection.from, node: selection.node });
+          return true;
+        }
         if (!slashStateRef.current || filteredSlashRef.current.length === 0) {
           return false;
         }
@@ -289,6 +298,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     editor.setEditable(editMode, false);
     if (!editMode) {
       setFocused(false);
+      setFormula(null);
       setSlashState(null);
     }
   }, [editor, editMode]);
@@ -336,17 +346,18 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     // mutation. A preview must not commit in that gap, including during IME.
     const dom = editor.view.dom;
     const check = (event: Event) => {
-      // TaskItem renders an extra visually hidden label in each checkbox.
-      // Exclude that non-editable UI, without ignoring an uncommitted keystroke.
+      // Checkbox labels and typeset formulae are non-editable views, not
+      // document text. Block commits while a formula draft is still open.
       const body = document.createTreeWalker(dom, NodeFilter.SHOW_TEXT, {
         acceptNode: (text) =>
-          text.parentElement?.closest('li > label[contenteditable="false"]')
+          text.parentElement?.closest('li > label[contenteditable="false"],[data-petal-math]')
             ? NodeFilter.FILTER_REJECT
             : NodeFilter.FILTER_ACCEPT,
       });
       let content = "";
       while (body.nextNode()) content += body.currentNode.textContent;
       if (
+        formula ||
         editor.view.composing ||
         content !== editor.state.doc.textContent ||
         syncedHtml.current !== data.html
@@ -355,7 +366,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     };
     dom.addEventListener("petal:check-note", check);
     return () => dom.removeEventListener("petal:check-note", check);
-  }, [editor, editMode, data.html]);
+  }, [editor, editMode, data.html, formula]);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -508,6 +519,15 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       <div className={`flex-1 petal-scroll pr-1 ${!editMode ? "select-text cursor-default" : ""}`}>
         <EditorContent editor={editor} />
       </div>
+
+      {createPortal(
+        <AnimatePresence>
+          {formula && editMode && (
+            <FormulaEditor target={formula} editor={editor} onClose={() => setFormula(null)} />
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
 
       {/* Slash Command Menu */}
       {createPortal(

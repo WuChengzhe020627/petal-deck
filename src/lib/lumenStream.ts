@@ -20,7 +20,10 @@ export class StreamError extends Error {
 
 const instructions = `You are Lumen, PetalDeck's knowledge assistant.
 Answer in the language of the user's question unless they request another. Preserve original wording in quotes and edit targets.
-Output a single JSON object. Write "answer" first as a concise plain text string, then "operations" as an array.
+Output a single JSON object without a surrounding fence. Write "answer" first as a concise Markdown string, then "operations" as an array.
+For answers and Note text or append, use Markdown when useful: # to ### headings, **bold**, lists, fenced code, pipe tables with outer pipes and a separator row, $inline math$ and $$display math$$ on separate lines. No HTML.
+Note edits.replace accepts only single-line inline Markdown. Quote find targets literally. Keep other card fields plain.
+Use JSON escaping in all strings: \\n for line breaks, double each LaTeX backslash (e.g. "$\\\\frac{a}{b}$").
 For questions and synthesis return an empty array. Cite workspace evidence inline using only its [1], [2] etc. source numbers.
 Separate citations from preceding words with a space. Use only sources from the current request.
 When evidence is absent, say so. Never fabricate a source. Do not claim that changes have been made.
@@ -269,13 +272,24 @@ export function buildRequest(
   };
 }
 
+// A provider may fence the envelope despite JSON mode. Keep ordinary code
+// examples (including fenced JSON) intact and never interpret them as edits.
+function envelope(raw: string) {
+  const start = raw.trimStart();
+  const prefix = start.match(/^\x60{3}(?:json)?\s*(?=\{\s*"(?:answer|operations)"\s*:)/i)?.[0];
+  return prefix ? start.slice(prefix.length) : start;
+}
+
 // A streaming JSON string can end halfway through an escape or a surrogate.
 // Decode only a complete prefix of the answer. Operations are never executable
 // until a clean end-of-stream and a complete, validated object.
 function partialAnswer(raw: string) {
-  const start = raw.trimStart();
-  if (!start.startsWith("{"))
-    return start.startsWith("~~~") || start.startsWith("\x60") ? "" : raw;
+  const start = envelope(raw);
+  if (!start.startsWith("{")) {
+    // Don't flash the wrapper before its first property arrives.
+    if (/^\x60{3}(?:json)?\s*\{\s*"?\w*"?\s*$/i.test(start)) return "";
+    return raw;
+  }
   const prefix = start.match(/^\{\s*"answer"\s*:\s*"/)?.[0];
   if (!prefix) return "";
   let end = prefix.length;
@@ -288,17 +302,19 @@ function partialAnswer(raw: string) {
     }
   }
   try {
-    return JSON.parse('"' + start.slice(prefix.length, end) + '"') as string;
+    const value = JSON.parse('"' + start.slice(prefix.length, end) + '"') as string;
+    return value.replace(/[\uD800-\uDBFF]$/, "");
   } catch {
     return "";
   }
 }
 
 function decode(raw: string): { answer: string; operations: unknown[] } {
-  const text = raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "");
+  const value = envelope(raw).trim();
+  const text = raw.trimStart().startsWith("\x60") ? value.replace(/\x60{3}$/, "") : value;
   if (!text) throw new StreamError("invalidAnswer");
   // Some providers ignore JSON mode. Ordinary text can only be a read-only answer.
-  if (!text.startsWith("{")) return { answer: text, operations: [] };
+  if (!text.startsWith("{")) return { answer: raw, operations: [] };
   try {
     const parsed = JSON.parse(text);
     if (
@@ -379,7 +395,7 @@ export async function streamAnswer(
         progress(redact(answer, key));
         if (
           answer &&
-          /^\s*\{/.test(raw) &&
+          envelope(raw).startsWith("{") &&
           /"\s*,\s*"operations"\s*:/.test(raw)
         )
           answerComplete = true;

@@ -14,7 +14,9 @@ import type {
   TimelineCardData,
 } from "@/types/workspace";
 import { Disclosure } from "./cards/EntryList";
+import { NotePreview } from "./cards/NoteCard";
 import { orderedTiles } from "@/lib/tiles";
+import { observePageFade } from "@/lib/cardFade";
 
 interface Props {
   stage: Stage;
@@ -196,21 +198,6 @@ function differences(change: Stage["changes"][number], t: Translator) {
         next: edit.after ?? undefined,
       });
     }
-  } else if (after.type === "note") {
-    // Only the validated escaped suffix is displayable. Never render HTML.
-    const prefix = (before?.data as NoteCardData | undefined)?.html ?? "";
-    const addition = (after.data as NoteCardData).html.slice(prefix.length);
-    if (addition)
-      result.push({
-        key: "note",
-        label: t(before ? "staging.append" : "staging.body"),
-        next: addition
-          .slice(3, -4)
-          .replaceAll("</p><p>", "\n")
-          .replaceAll("&lt;", "<")
-          .replaceAll("&gt;", ">")
-          .replaceAll("&amp;", "&"),
-      });
   }
   return result;
 }
@@ -245,6 +232,11 @@ function highlight(old?: string, next?: string) {
 const Change = memo(function Change({ change }: { change: Stage["changes"][number] }) {
   const { t } = useI18n();
   const { before, after } = change;
+  // Show the exact inserted blocks for an append. For a rewrite keep the
+  // textual diff above the final rendering so changes in marks are visible.
+  const prefix = before?.type === "note" && !change.noteEdits ? (before.data as NoteCardData).html : "";
+  const note = after.type === "note" && changedData(change)
+    ? (after.data as NoteCardData).html.slice(prefix.length) : "";
   return (
     <li className="py-2">
       <div className="text-[11.5px] font-medium text-(--accent-hover)">
@@ -278,6 +270,14 @@ const Change = memo(function Change({ change }: { change: Stage["changes"][numbe
             </div>
           );
         })}
+        {note && (
+          <div className="mt-1 min-w-0">
+            <dt className="text-[11px] text-(--ink-secondary)">
+              {t(change.noteEdits ? "staging.after" : before ? "staging.append" : "staging.body")}
+            </dt>
+            <dd className="mt-1"><NotePreview html={note} /></dd>
+          </div>
+        )}
       </dl>
     </li>
   );
@@ -306,7 +306,8 @@ export function StagingPreview({ stage, path, busy, conflict, onResolve }: Props
         }
       >
         <div className="petal-divider mt-2" />
-        <ol className="petal-scroll max-h-[min(32vh,280px)] divide-y divide-(--card-border) pr-1 select-text">
+        <ol ref={observePageFade}
+          className="petal-stage-contents petal-scroll max-h-[min(45vh,420px)] divide-y divide-(--card-border) pr-1 select-text">
           {stage.changes.map((change) => (
             <Change key={change.after.id} change={change} />
           ))}

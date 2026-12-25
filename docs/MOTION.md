@@ -33,5 +33,6 @@ Use the constants in [motion.ts](../src/lib/motion.ts) for the shared springs an
 5. **Respect scrolling.** Reveal controls in their own viewport. Check a low confirmation before any automation tool scrolls to click it. Release measurements, pointer capture, observers, animation frames and listeners on cleanup.
 6. **Respect reduced motion.** Cover CSS, Motion and Web Animations. Preserve the final size, focus, selection and write behavior when durations are zero. An animation completing must never authorize a mutation.
 7. **Keep rendering cheap.** Group geometry reads, then write transforms. Limit measurement to the affected visible elements. Schedule layout-affecting observer work outside resize delivery. Investigate browser errors at their source.
+8. **Keep streamed text anchored.** Reuse the assistant row through persistence. Preserve completed paragraphs, table column widths, selections and scroll positions. Reveal complete math and table rows in place. Avoid an entrance animation for each token or a second animation when saving. Honor manual scrollback.
 
 Use the [verification checklist](QA.md) for both the happy path and interrupted interactions.

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
+mod markdown;
 mod note;
 
 #[derive(Serialize, Deserialize)]
@@ -369,7 +370,7 @@ fn proposal(value: &Value) -> Option<Proposal> {
                     if note::replay(old, edits)? != html {
                         return None;
                     }
-                } else if !plain_paragraphs(html.strip_prefix(old)?) {
+                } else if !markdown::blocks(html.strip_prefix(old)?) {
                     return None;
                 }
             }
@@ -553,21 +554,6 @@ fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
                     && keeps_structure(row_kind, prior.unwrap_or(&Value::Null), item)
             })
     })
-}
-
-// Without an explicit list of note edits, preserve the original append-only
-// contract. This is also the validation path for old M3 conversations.
-fn plain_paragraphs(mut html: &str) -> bool {
-    while !html.is_empty() {
-        let Some((body, rest)) = html.strip_prefix("<p>").and_then(|s| s.split_once("</p>")) else {
-            return false;
-        };
-        if body.contains('<') {
-            return false;
-        }
-        html = rest;
-    }
-    true
 }
 
 // A JS round trip normalizes 1.0 to 1. Never round a large integer just to
@@ -1045,6 +1031,15 @@ mod tests {
 
     #[test]
     fn note_edits_reject_ambiguous_quotes_and_code_or_attribute_changes() {
+        let mixed = "<p>1\u{a0}kg &amp; 2&nbsp;kg Old!</p>";
+        let patch = note::Edit::Inline {
+            find: "Old".into(),
+            html: "<em>New</em>".into(),
+        };
+        assert_eq!(
+            note::replay(mixed, &[patch]),
+            Some(mixed.replace("Old", "<em>New</em>"))
+        );
         let edit = |html: &str, values: Value| {
             note::replay(html, &serde_json::from_value::<Vec<_>>(values).unwrap())
         };
@@ -1081,6 +1076,102 @@ mod tests {
             json!({"find":"abc","replace":"def","deleteParagraph":"abc"})
         )
         .is_err());
+    }
+
+    #[test]
+    fn markdown_apply_reopens_exactly_and_indexes_formula_sources() -> StorageResult<()> {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        let html = concat!(
+            "<h1>Geometry</h1><p>Area<span data-petal-math=\"inline\">r^2</span>units</p>",
+            "<table><tbody><tr><th><p>City</p></th><th><p>Value</p></th></tr>",
+            "<tr><td><p>Vienna</p></td><td><p>Seven</p></td></tr></tbody></table>",
+            "<div data-petal-math=\"block\">\\sqrt{3} &lt; 2</div>"
+        );
+        let mut card = note("math", 0);
+        card["data"]["html"] = json!(html);
+        let create = stage(json!([{"before":null, "after":card}]));
+        db.append_turn(
+            session(),
+            question("q"),
+            message("a", Some(create.clone())),
+            true,
+        )?;
+        assert!(db.search_cards("Vienna")?.is_empty());
+        assert_eq!(db.resolve_stage("a", create, true, 0)?, "applied");
+        assert_eq!(db.search_cards("Area r^2 units")?, ["math"]);
+        assert_eq!(db.search_cards("City Value Vienna Seven")?, ["math"]);
+        assert_eq!(db.search_cards("\\sqrt{3} < 2")?, ["math"]);
+        assert!(db.search_cards("petal-math")?.is_empty());
+
+        let mut appended = card.clone();
+        let extended = format!("{html}<ul><li><p>Appendix</p></li></ul>");
+        appended["data"]["html"] = json!(extended);
+        let append = stage(json!([{"before":card, "after":appended}]));
+        db.append_turn(
+            session(),
+            question("q2"),
+            message("a2", Some(append.clone())),
+            false,
+        )?;
+        assert_eq!(db.resolve_stage("a2", append, true, 0)?, "applied");
+
+        let replacement = "<strong>Eight</strong> <span data-petal-math=\"inline\">2^3</span>";
+        let mut updated = appended.clone();
+        updated["data"]["html"] = json!(extended.replace("Seven", replacement));
+        let update = stage(json!([{"before":appended, "after":updated,
+            "noteEdits":[{"find":"Seven","inlineHtml":replacement}]}]));
+        let mut forged = update.clone();
+        forged["changes"][0]["after"]["data"]["html"] = json!(extended.replace("Seven", "Wrong"));
+        assert!(proposal(&forged).is_none());
+        db.append_turn(
+            session(),
+            question("q3"),
+            message("a3", Some(update.clone())),
+            false,
+        )?;
+        drop(db);
+        let db = DbState::initialize(root.path().into())?;
+        assert_eq!(db.chat_messages("thread")?[5].stage.as_ref(), Some(&update));
+        for _ in 0..2 {
+            assert_eq!(db.resolve_stage("a3", update.clone(), true, 0)?, "applied");
+        }
+        assert_eq!(db.load_workspace()?.cards[0].data, updated["data"]);
+        assert!(db.search_cards("Seven")?.is_empty());
+        assert_eq!(db.search_cards("Eight 2^3")?, ["math"]);
+        Ok(())
+    }
+
+    #[test]
+    fn markdown_edits_protect_math_atoms_and_surrounding_marks() {
+        let html = concat!(
+            "<table><colgroup><col style=\"width: 20px\"></colgroup><tbody>",
+            "<tr><td colspan=\"1\"><p>Old</p></td></tr></tbody></table>",
+            "<p>Start<span data-petal-math=\"inline\">x+1</span>End</p>",
+            "<p><code>Code</code> <strong>Keep</strong></p>"
+        );
+        let edit = |patch: Value| note::replay(html, &[serde_json::from_value(patch).unwrap()]);
+        assert_eq!(
+            edit(json!({"find":"Old","inlineHtml":"<em>New</em>"})),
+            Some(html.replace("Old", "<em>New</em>"))
+        );
+        for patch in [
+            json!({"find":"x+1","replace":"2"}),
+            json!({"find":"StartEnd","replace":"Joined"}),
+            json!({"deleteParagraph":"StartEnd"}),
+            json!({"find":"Code","inlineHtml":"<strong>Text</strong>"}),
+            json!({"find":"Code Keep","inlineHtml":"Code <s>Change</s>"}),
+            json!({"find":"Keep","inlineHtml":"<p>Escape</p>"}),
+            json!({"find":"Keep","inlineHtml":"</strong><em>Escape</em>"}),
+            json!({"find":"Keep","inlineHtml":"<strong><br></strong>"}),
+            json!({"find":"Keep","inlineHtml":"<em>\n</em>"}),
+            json!({"find":"Keep","inlineHtml":"<em>&nbsp;</em>"}),
+            json!({"find":"Keep","inlineHtml":"<strong>\u{200b}</strong>"}),
+            json!({"find":"Keep","replace":"\u{200b}"}),
+            json!({"find":"Keep","inlineHtml":"<img src=x>"}),
+        ] {
+            assert!(edit(patch).is_none());
+        }
     }
 
     #[test]

@@ -322,6 +322,15 @@ export function useLumen(ctx: LumenContext) {
       createdAt: now,
       citations: { scope, pageId, sources: [], files: files.map((f) => redact(f.name, key)), searched: web },
     };
+    const pending: Message = {
+      id: crypto.randomUUID(),
+      sessionId: session.id,
+      role: "assistant",
+      content: "",
+      stage: null,
+      createdAt: now + 1,
+      citations: { scope, pageId, sources: [] },
+    };
     let partial = "";
     let stored = false;
     let failure: Issue = "storage";
@@ -332,6 +341,7 @@ export function useLumen(ctx: LumenContext) {
       if (frame) return;
       const tick = () => {
         shown = Math.min(partial.length, shown + Math.max(2, Math.ceil((partial.length - shown) / 8)));
+        if (/[\uD800-\uDBFF]/.test(partial[shown - 1] ?? "") && shown < partial.length) shown++;
         setStream(partial.slice(0, shown));
         frame = shown < partial.length ? requestAnimationFrame(tick) : 0;
       };
@@ -339,11 +349,7 @@ export function useLumen(ctx: LumenContext) {
     };
     const persist = async (data: Partial<Message>, meta: Partial<Message["citations"]>) => {
       const reply: Message = {
-        id: crypto.randomUUID(),
-        sessionId: session.id,
-        role: "assistant",
-        content: "",
-        stage: null,
+        ...pending,
         createdAt: Math.max(now + 1, Date.now()),
         citations: { scope, pageId, sources: [], ...meta },
         ...data,
@@ -356,6 +362,9 @@ export function useLumen(ctx: LumenContext) {
         // atomic message append, which is no longer part of the stream.
         cancelAnimationFrame(frame);
         controller.current = null;
+        // Keep the exact same reply mounted across the write. No staging
+        // controls or citation links become active before the commit.
+        setMessages([...messages, user, { ...pending, content: reply.content }]);
         setStream(undefined);
         await appendTurn(updated, user, reply, !current);
         stored = true;
@@ -366,7 +375,7 @@ export function useLumen(ctx: LumenContext) {
     };
     // Show the question immediately, but keep this turn out of history
     // until both messages can be committed in a single write.
-    setMessages([...messages, user]);
+    setMessages([...messages, user, pending]);
     setStream("");
     dispatch({ type: "start" });
     try {

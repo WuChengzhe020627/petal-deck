@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { popoverMotion } from "@/lib/motion";
+import { observeSize } from "@/lib/observeSize";
 import type { SearchResult } from "@/lib/workspaceSearch";
 import { findInAsset } from "@/lib/assetSearch";
 import type { MediaItem } from "@/types/workspace";
@@ -143,9 +144,7 @@ export function WorkspaceSearch({
       view.style.overflow = view.offsetHeight < limit - 1 ? "visible" : "";
     };
     fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(view);
-    return () => observer.disconnect();
+    return observeSize(view, fit);
   }, [open]);
 
   // A local attachment may have returned before its excerpt mounts. Queue

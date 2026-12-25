@@ -295,6 +295,8 @@ export const zhCN = {
     slashCallout: "樱粉提示块",
     slashQuote: "引用",
     slashCode: "代码块",
+    formula: "LaTeX 公式",
+    formulaConflict: "原公式已更改或移动。请在关闭前复制你的修改。",
     toolbarBold: "加粗",
     toolbarItalic: "斜体",
     toolbarCode: "行内代码",

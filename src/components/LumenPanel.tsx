@@ -254,7 +254,7 @@ export function LumenPanel(props: LumenPanelProps) {
             )}
           </AnimatePresence>
           {(chat.messages.length > 0 || streaming) && (
-            <Transcript key={chat.current?.id} ctx={props} chat={chat} />
+            <Transcript key={chat.messages[0]?.sessionId} ctx={props} chat={chat} />
           )}
         </div>
 

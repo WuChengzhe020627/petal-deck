@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { observeSize } from "@/lib/observeSize";
 
 // Only animate the clip. The child lays out at its final width throughout,
 // so the row text, focus target and scroll position keep their natural size.
@@ -12,14 +13,13 @@ export function ContentHeight({ children, startClosed = false }: {
     const tray = content.parentElement!;
     const fit = () => { tray.style.height = content.offsetHeight + "px"; };
     if (!startClosed) fit();
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
+    let frame = startClosed ? requestAnimationFrame(fit) : 0;
+    const stopObserving = observeSize(content, () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(fit);
     });
-    observer.observe(content);
     return () => {
-      observer.disconnect();
+      stopObserving();
       cancelAnimationFrame(frame);
     };
   }, [startClosed]);

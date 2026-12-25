@@ -2721,6 +2721,7 @@ dependencies = [
  "calamine",
  "lopdf",
  "quick-xml",
+ "regex",
  "rfd",
  "rusqlite",
  "scraper",

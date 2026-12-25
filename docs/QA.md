@@ -44,6 +44,12 @@ Use [entryOrdering.mjs](../tests/entryOrdering.mjs) for drag, rollback and persi
 
 When independent reviewers are available and authorized, give one reviewer the motion pass and another the functional pass. Ask for reproduction steps, the failing frame or data assertion and the affected engine. The implementer owns fixes and reruns. Without reviewers, run both passes locally.
 
+## Lumen formatting
+
+- Split a streamed answer across UTF-8, JSON escapes, bold delimiters, numbered lists, table separators and equations. Check the same heading node and column widths across frames and on save. Stop halfway through an equation and reopen the session. Only received text may survive. See [streamMarkdown.mjs](../tests/streamMarkdown.mjs).
+- Compare heading sizes, marks, cell values and formula source in the preview, applied note and reloaded note. Edit a cell and a formula. Cancel an edit. Check narrow cards and the formula editor's keyboard controls. Verify keyword search finds the source once. See [richNotes.mjs](../tests/richNotes.mjs).
+- Attempt a forged stored plan, inline HTML, an image request and unsafe TeX. Confirm no external loads, raw HTML activation or phantom citations in math or code. Verify the original rich text survives a rejected edit. Open an old plan with literal Markdown and check its replay. Run native tests in isolated vaults.
+
 ## Delivery
 
 Record what passed, the actual test scope, unresolved risks, the pushed commit and the matching workflow run. Check both platform jobs. Retry genuine infrastructure failures on the same run. Investigate a code or test failure before retrying. Keep this review separate from publishing a release or changing signing credentials.

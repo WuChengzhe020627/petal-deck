@@ -12,6 +12,8 @@ const vite = await createServer({
 const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff, NoteMatchError } =
   await vite.ssrLoadModule("/src/lib/staging.ts");
 const { buildRequest } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
+const { markdownBlocks } = await vite.ssrLoadModule("/src/lib/markdown.ts");
+const { parseFragment } = await vite.ssrLoadModule("/src/lib/noteMarkup.ts");
 const { orderedTiles, setTileOrder } = await vite.ssrLoadModule("/src/lib/tiles.ts");
 const { columnOptions, dotColor, showsDots, tableStatus, withOptions } =
   await vite.ssrLoadModule("/src/lib/tableStatus.ts");
@@ -62,6 +64,61 @@ const note = (id, x) => ({
   h: 12,
   createdAt: 1,
   updatedAt: 2,
+});
+
+test("Markdown blocks round-trip through create, append and constrained rich edits", () => {
+  const source = [
+    "# Weekly **report**", "", "- *one*", "- two", "", "1. next", "", "> Result",
+    "", "|Item|Score|", "|---|---|", "|Sample|$x^2$|", "", "$$", "\\frac{1}{2}", "$$",
+  ].join("\n");
+  const html = markdownBlocks(source).join("");
+  assert.match(html, /^<h1>Weekly <strong>report<\/strong><\/h1><ul><li><p><em>one/);
+  assert.match(html, /<ol>.*<blockquote>.*<table><tbody><tr><th><p>Item/);
+  assert.ok(html.includes('<td><p><span data-petal-math="inline">x^2</span></p></td>'));
+  assert.ok(html.endsWith('<div data-petal-math="block">\\frac{1}{2}</div>'));
+  const old = note("a", 0);
+  const stage = plan([create("note", { text: source }), edit("a", { data: { append: source } })], [old]);
+  assert.ok(validStage(JSON.parse(JSON.stringify(stage))));
+  const [existing, created] = mergeStage(stage, [old]);
+  assert.equal(created.data.html, html);
+  assert.equal(existing.data.html, old.data.html + html);
+  const rewrite = edits => plan([edit("a", { data: { edits } })], [existing]);
+  const revision = rewrite([{ find: "Sample", replace: "**New** $z$" }]);
+  assert.ok(validStage(JSON.parse(JSON.stringify(revision))));
+  assert.equal(revision.changes[0].after.data.html, existing.data.html.replace("Sample",
+    '<strong>New</strong> <span data-petal-math="inline">z</span>'));
+  assert.throws(() => rewrite([{ find: "x^2", replace: "x" }]));
+  assert.throws(() => rewrite([{ find: "Sample", inlineHtml: "<em>spoof</em>" }]));
+  const legacy = rewrite([{ find: "Sample", replace: "Next" }]);
+  legacy.changes[0].noteEdits[0].replace = "**Next**";
+  legacy.changes[0].after.data.html = existing.data.html.replace("Sample", "**Next**");
+  assert.ok(validStage(legacy), "pre-Markdown plans still replay literally");
+  const mixed = "<p>1\u00a0kg &amp; 2&nbsp;kg Old!</p>";
+  const older = { ...old, data: { html: mixed } };
+  const patch = plan([edit("a", { data: { edits: [{ find: "Old", replace: "*New*" }] } })], [older]);
+  assert.equal(patch.changes[0].after.data.html, mixed.replace("Old", "<em>New</em>"));
+});
+
+test("Markdown preserves code, math boundaries and literal unsafe text without trusting model HTML", () => {
+  const html = markdownBlocks([
+    "$5 and $10. \\(a<b\\) and \\$7", "", "\\[u>v\\]", "",
+    "`**literal**`", "", "```html", "<script>bad()</script>", "```", "",
+    "![image](https://invalid.example/a) <img src=x> <svg onload=bad()>",
+  ].join("\n")).join("");
+  assert.match(html, /\$5 and \$10.*data-petal-math="inline">a&lt;b.*\$7/);
+  assert.ok(html.includes('<div data-petal-math="block">u&gt;v</div>'));
+  assert.ok(html.includes("<code>**literal**</code>"));
+  assert.ok(html.includes("<pre><code>&lt;script&gt;bad()&lt;/script&gt;</code></pre>"));
+  assert.doesNotMatch(html, /<(?:a |img|script|svg)/);
+  for (const bad of [
+    "<p onclick=x>Text</p>", "<p><a href=x>Link</a></p>", "<table><tbody></tbody></table>",
+    '<p><span data-petal-math="inline">\u200b</span></p>', "<p>&#60;</p>", "<p><em>x</p></em>",
+  ]) assert.throws(() => parseFragment(bad));
+  assert.doesNotThrow(() => markdownBlocks("\ud800\0\n\n**a**").forEach(b => parseFragment(b)));
+  for (const ambiguous of ["> ".repeat(14), "- ".repeat(8), "|a|b|\n|-|-|\n|$|x|$|"]) {
+    const content = markdownBlocks("# Heading\n\n" + ambiguous + "keep me").join("");
+    assert.ok(content.startsWith("<h1>Heading</h1>") && content.includes("keep me"));
+  }
 });
 
 test("Nine card schemas survive a chat round trip in clear grid cells", () => {

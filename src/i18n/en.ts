@@ -293,6 +293,8 @@ export const en = {
     slashCallout: "Rose Callout",
     slashQuote: "Quote",
     slashCode: "Code Block",
+    formula: "LaTeX formula",
+    formulaConflict: "The original formula changed or moved. Copy your edits before closing.",
     toolbarBold: "Bold",
     toolbarItalic: "Italic",
     toolbarCode: "Code",

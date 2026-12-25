@@ -1,18 +1,12 @@
 // Model patches address visible text, never bytes or DOM paths. Keep the
 // original serialization, including extension attributes, outside each edit.
 // The desktop validator independently replays these edits in db/chat/note.rs.
-export type NoteEdit = { find: string; replace: string } | { deleteParagraph: string };
+import { encodeText as encode, parseFragment, plainText } from "./noteMarkup";
+
+export type NoteEdit = { find: string; replace: string } | { find: string; inlineHtml: string } | { deleteParagraph: string };
 export type NoteDiff = { index: number; before: string; after: string | null };
 
-export function escapeText(text: string) {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
-
-function encode(text: string) {
-  return escapeText(text).replaceAll("\u00a0", "&nbsp;");
-}
-
-type Run = { offset: number; start: number; text: string };
+type Run = { offset: number; start: number; text: string; raw: string; code: boolean };
 type Block = { start: number; end: number; removable: boolean; text: string; runs: Run[] };
 const inline = new Set(["strong", "b", "em", "i", "s", "u", "a", "code", "span", "mark", "br"]);
 const tags = new Set([
@@ -30,6 +24,7 @@ const tags = new Set([
   "input",
   "pre",
   "hr",
+  "table", "thead", "tbody", "tr", "th", "td", "colgroup", "col",
 ]);
 
 // Only the balanced subset emitted by the editor is addressable. Ambiguous
@@ -38,7 +33,9 @@ function blocks(html: string) {
   const stack: string[] = [];
   const all: Block[] = [];
   let block: Block | undefined;
-  for (const match of html.matchAll(/<[^<>]*>|[^<]+|</g)) {
+  const tokens = /<[^<>]*>|[^<]+|</g;
+  let match: RegExpExecArray | null;
+  while ((match = tokens.exec(html))) {
     const token = match[0];
     const start = match.index;
     if (token[0] !== "<") {
@@ -48,14 +45,25 @@ function blocks(html: string) {
         .replaceAll("&gt;", ">")
         .replaceAll("&nbsp;", "\u00a0")
         .replaceAll("&amp;", "&");
-      if (encode(text) !== token) throw new TypeError();
-      block.runs.push({ offset: block.text.length, start, text });
+      if (encode(text) !== token.replaceAll("\u00a0", "&nbsp;")) throw new TypeError();
+      block.runs.push({ offset: block.text.length, start, text, raw: token, code: stack.includes("code") });
       block.text += text;
       continue;
     }
     const tag = /^<(\/?)([a-z0-9]+)(?: [^<>]*)?>$/.exec(token);
     if (!tag || !tags.has(tag[2]) || !balancedQuotes(token)) throw new TypeError();
     const [, close, name] = tag;
+    if (token === '<span data-petal-math="inline">' || token === '<div data-petal-math="block">') {
+      // Treat a formula as an atom. Never let a quote match its hidden
+      // source or span both sides of it.
+      if (block && name === "div") throw new TypeError();
+      if (block) block.text += "\n";
+      const closing = "</" + name + ">";
+      const end = html.indexOf("<", tokens.lastIndex);
+      if (end < 0 || !html.startsWith(closing, end)) throw new TypeError();
+      tokens.lastIndex = end + closing.length;
+      continue;
+    }
     const paragraph = name === "p" || /^h[123]$/.test(name);
     if (close) {
       if (stack.pop() !== name) throw new TypeError();
@@ -72,7 +80,7 @@ function blocks(html: string) {
         block = { start, end: 0, removable: name === "p" && !stack.length, text: "", runs: [] };
       }
       if (block && name === "br") block.text += "\n";
-      if (name !== "br" && name !== "input" && name !== "hr") stack.push(name);
+      if (!["br", "input", "hr", "col"].includes(name)) stack.push(name);
     }
   }
   if (stack.length) throw new TypeError();
@@ -107,10 +115,11 @@ function splice(source: string, patches: Patch[]) {
 
 // A phrase can include surrounding formatting, but the actual modification
 // must fit in a single text run. Never guess how to redistribute rich marks.
-function replaceRun(block: Block, at: number, find: string, replacement: string): Patch {
+function replaceRun(block: Block, at: number, find: string, replacement: string, rich: boolean): Patch {
   let start = at,
     end = at + find.length;
   let run = block.runs.find((r) => r.offset <= start && end <= r.offset + r.text.length);
+  if (rich && (!run || run.code)) throw new TypeError();
   if (!run) {
     const old = [...find],
       next = [...replacement];
@@ -126,8 +135,15 @@ function replaceRun(block: Block, at: number, find: string, replacement: string)
     if (possible.length !== 1) throw new TypeError();
     run = possible[0];
   }
-  const offset = (p: number) => run.start + encode(run.text.slice(0, p - run.offset)).length;
-  return { start: offset(start), end: offset(end), value: encode(replacement) };
+  // Older plans can mix literal NBSP with &nbsp;. Count actual source
+  // characters so an edit never shifts past its quoted text.
+  const offset = (p: number) => {
+    let end = p - run.offset;
+    for (let i = run.raw.indexOf("&"); i >= 0 && i < end; i = run.raw.indexOf("&", i + 1))
+      end += run.raw.indexOf(";", i) - i;
+    return run.start + end;
+  };
+  return { start: offset(start), end: offset(end), value: rich ? replacement : encode(replacement) };
 }
 
 export function editNote(html: string, edits: NoteEdit[]) {
@@ -156,10 +172,13 @@ export function editNote(html: string, edits: NoteEdit[]) {
       patches.push({ start: block.start, end: block.end, value: "" });
       changed.set(index, null);
     } else {
-      if (!validLine(edit.replace) || edit.replace === find) throw new TypeError();
-      patches.push(replaceRun(block, at, find, edit.replace));
+      const rich = "inlineHtml" in edit;
+      const value = rich ? edit.inlineHtml : edit.replace;
+      if (!validLine(value) || (!rich && value === find)) throw new TypeError();
+      const visible = rich ? plainText(parseFragment(value, true)) : value;
+      patches.push(replaceRun(block, at, find, value, rich));
       const display = changed.get(index) ?? [];
-      display.push({ start: at, end: at + find.length, value: edit.replace });
+      display.push({ start: at, end: at + find.length, value: visible });
       changed.set(index, display);
     }
   }
