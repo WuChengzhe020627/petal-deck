@@ -14,6 +14,7 @@ const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff
 const { buildRequest, planMode } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
 const { planFromResponse, canRevisePlan, validWorkspacePlan, planConflict, appendWorkspace, dropPlanPage } =
   await vite.ssrLoadModule("/src/lib/workspacePlan.ts");
+const { placementIndex, placementIssues } = await vite.ssrLoadModule("/src/lib/planFolders.ts");
 const { generatePages, pageRequest } = await vite.ssrLoadModule("/src/lib/planGeneration.ts");
 const { remainingMicros } = await vite.ssrLoadModule("/src/lib/planCost.ts");
 const { markdownBlocks } = await vite.ssrLoadModule("/src/lib/markdown.ts");
@@ -682,6 +683,50 @@ test("A partial plan may drop unfinished pages, never replace finished cards or 
   assert.equal(added.pages[0].folderId, first.id + "-f0");
   assert.equal(appendWorkspace(kept, added), undefined);
   assert.deepEqual(workspace, { spaces: [origin], pages: [], cards: [] });
+});
+
+test("Choosing a saved folder is local to review and never turns model paths into existing destinations", () => {
+  const plan = initialPlan();
+  const trail = [{ id: "alpha", name: "Lab/Primary" }, { id: "beta", name: "Field notes" }];
+  const space = { ...origin, folders: [trail[0], { ...trail[1], parentId: "alpha" }, { id: "gamma", name: "Library" }] };
+  const workspace = { spaces: [space], pages: [{ id: "p", spaceId: origin.id, title: "First", orderIndex: 1 }], cards: [] };
+  assert.equal(planConflict(plan, workspace), "planDuplicate");
+  const chosen = { ...plan.pages[0], path: [], existingFolder: trail };
+  for (const injected of [{ existingFolder: trail }, { folderId: "beta" }]) {
+    const pages = [{ ...outline.pages[0], path: [], ...injected }];
+    assert.throws(() => planFromResponse([{ ...outline, pages }], space, plan.model));
+  }
+  for (const existingFolder of [null, [], [...trail, trail[0]], [{ id: "", name: "Lab" }],
+    [{ ...trail[0], other: true }], [{ id: "a", name: "\0" }]]) {
+    assert.equal(validWorkspacePlan({ ...plan, pages: [{ ...chosen, existingFolder }] }), false);
+  }
+  assert.equal(validWorkspacePlan({ ...plan, pages: [{ ...chosen, path: ["Subfolder"] }] }), false);
+  assert.equal(validWorkspacePlan({ ...plan, target: { ...plan.target, id: crypto.randomUUID(), fresh: true },
+    pages: [chosen] }), false);
+  const reviewed = { ...plan, pages: [chosen] };
+  assert.equal(validWorkspacePlan(reviewed), true);
+  assert.equal(planConflict(reviewed, workspace), undefined);
+  const payload = JSON.stringify(pageRequest(reviewed.model, chosen, { web: [], sources: [] }));
+  assert.doesNotMatch(payload, /Lab\/Primary|Field notes|alpha|beta|existingFolder/);
+  for (const folders of [
+    [], [trail[0], { ...trail[1], id: "changed", parentId: "alpha" }],
+    [{ ...trail[0], name: "Moved" }, space.folders[1]], trail,
+  ]) {
+    assert.equal(planConflict(reviewed, { ...workspace, spaces: [{ ...space, folders }] }), "planFolderChanged");
+  }
+  assert.equal(placementIssues(reviewed, placementIndex(space, [{ ...workspace.pages[0], folderId: "beta" }])).get(chosen.id), "planTitleTaken");
+  const second = { ...chosen, id: crypto.randomUUID() };
+  assert.equal(validWorkspacePlan({ ...plan, pages: [chosen, second] }), false);
+  assert.equal(placementIssues({ ...plan, pages: [chosen, second] }, placementIndex(space, [])).size, 2);
+  second.existingFolder = [trail[0]];
+  assert.equal(validWorkspacePlan({ ...plan, pages: [chosen, second] }), true);
+  const built = { ...reviewed, attempts: 1, pages: [{ ...chosen,
+    cards: [makeStage([create("note", { text: "New content" })], space.id, chosen.id, []).changes[0].after] }] };
+  const added = appendWorkspace(built, workspace);
+  assert.equal(added.spaces, workspace.spaces);
+  assert.equal(added.pages[0], workspace.pages[0]);
+  assert.equal(added.pages[1].folderId, "beta");
+  assert.equal(workspace.pages.length, 1);
 });
 
 test("Page generation reserves before sending, checks remaining work and stops on a reported overrun", async t => {

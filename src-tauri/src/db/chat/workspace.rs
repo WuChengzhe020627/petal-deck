@@ -38,12 +38,21 @@ struct Target {
     created_at: i64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+struct FolderPart {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Page {
     id: String,
     title: String,
     path: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    existing_folder: Option<Vec<FolderPart>>,
     count: usize,
     brief: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +60,30 @@ struct Page {
 }
 
 impl Page {
+    fn folder_id(&self) -> Option<&str> {
+        self.existing_folder.as_ref()?.last().map(|p| p.id.as_str())
+    }
+
+    fn valid_destination(&self, fresh: bool) -> bool {
+        let Some(branch) = &self.existing_folder else {
+            return self.path.len() <= 4 && self.path.iter().all(|s| name(s) && !s.contains('/'));
+        };
+        if fresh
+            || !self.path.is_empty()
+            || !(1..=navigation::MAX_FOLDER_DEPTH).contains(&branch.len())
+        {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        branch.iter().all(|part| {
+            !part.id.trim().is_empty()
+                && !part.id.contains('\0')
+                && seen.insert(&part.id)
+                && !part.name.trim().is_empty()
+                && !part.name.contains('\0')
+        })
+    }
+
     // Construct additions ourselves. A saved draft cannot describe an edit
     // to an existing card, even if imported from an untrusted archive.
     fn additions(&self, space_id: &str) -> Option<Proposal> {
@@ -189,9 +222,8 @@ impl Plan {
             if !uuid(&page.id)
                 || !ids.insert(&page.id)
                 || !name(&page.title)
-                || !names.insert((&page.path, &page.title))
-                || page.path.len() > 4
-                || page.path.iter().any(|s| !name(s) || s.contains('/'))
+                || !page.valid_destination(plan.target.fresh)
+                || !names.insert((page.folder_id(), &page.path, &page.title))
                 || page.brief.trim().is_empty()
                 || page.brief.contains('\0')
                 || page.brief.chars().count() > 1200
@@ -312,8 +344,12 @@ pub(super) fn valid(value: &Value) -> bool {
 }
 
 pub(super) fn initial(value: &Value, origin: &str) -> bool {
-    Plan::parse(value)
-        .is_some_and(|plan| plan.attempts == 0 && (plan.target.fresh || plan.target.id == origin))
+    // Only a subsequent human review may bind a page to a saved folder.
+    Plan::parse(value).is_some_and(|plan| {
+        plan.attempts == 0
+            && (plan.target.fresh || plan.target.id == origin)
+            && plan.pages.iter().all(|p| p.existing_folder.is_none())
+    })
 }
 
 impl DbState {
@@ -335,6 +371,20 @@ impl DbState {
             };
             if (!key.is_empty() && contains_key(&next, key))
                 || !old.can_revise(&new, &stored, &next)
+            {
+                return Ok("conflict".into());
+            }
+            // Check new selections and the live tree before dispatch. A change
+            // during an in-flight call must still allow cards and cost to settle.
+            let selecting = new.pages.iter().any(|page| {
+                page.existing_folder.is_some()
+                    && !old.pages.iter().any(|prior| {
+                        prior.id == page.id && prior.existing_folder == page.existing_folder
+                    })
+            });
+            if !new.target.fresh
+                && (selecting || new.attempts > old.attempts)
+                && current_destinations(&tx, &new)?.is_none()
             {
                 return Ok("conflict".into());
             }
@@ -386,6 +436,63 @@ impl DbState {
     }
 }
 
+// A saved ID is scoped to its Space. Compare the complete selected branch
+// so a moved ancestor or a same-named replacement cannot redirect an insert.
+fn current_destinations(
+    db: &Connection,
+    plan: &Plan,
+) -> StorageResult<Option<(Vec<FolderRecord>, String)>> {
+    let target = &plan.target;
+    let Some((folders, original)) = db
+        .query_row(
+            "SELECT folders_json FROM spaces WHERE id=?1 AND name=?2 AND created_at=?3",
+            params![target.id, target.name, target.created_at],
+            |r| Ok((navigation::read(r, 0)?, r.get::<_, String>(0)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let by_id: HashMap<_, _> = folders.iter().map(|f| (f.id.as_str(), f)).collect();
+    let mut destinations = HashSet::new();
+    for page in &plan.pages {
+        if let Some(branch) = &page.existing_folder {
+            let mut parent = None;
+            for part in branch {
+                let Some(folder) = by_id.get(part.id.as_str()) else {
+                    return Ok(None);
+                };
+                if folder.name != part.name || folder.parent_id.as_deref() != parent {
+                    return Ok(None);
+                }
+                parent = Some(part.id.as_str());
+            }
+        }
+        if let Some(root) = page.path.first() {
+            if folders
+                .iter()
+                .any(|f| f.parent_id.is_none() && f.name.trim() == root)
+            {
+                return Ok(None);
+            }
+        } else {
+            destinations.insert((page.folder_id(), page.title.as_str()));
+        }
+    }
+    if !destinations.is_empty() {
+        let mut titles = db.prepare("SELECT folder_id,title FROM pages WHERE space_id=?1")?;
+        let mut rows = titles.query([&target.id])?;
+        while let Some(row) = rows.next()? {
+            let folder_id: Option<String> = row.get(0)?;
+            let title: String = row.get(1)?;
+            if destinations.contains(&(folder_id.as_deref(), title.trim())) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some((folders, original)))
+}
+
 // Called only inside an IMMEDIATE transaction. Read the current folder tree
 // and append to it so unrelated edits made during generation survive.
 fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
@@ -415,24 +522,11 @@ fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
         }
         (vec![], "[]".to_owned())
     } else {
-        let existing = db
-            .query_row(
-                "SELECT folders_json FROM spaces WHERE id=?1 AND name=?2 AND created_at=?3",
-                params![id, target.name, target.created_at],
-                |r| Ok((navigation::read(r, 0)?, r.get::<_, String>(0)?)),
-            )
-            .optional()?;
-        let Some(existing) = existing else {
+        let Some(existing) = current_destinations(db, plan)? else {
             return Ok(false);
         };
         existing
     };
-    let mut roots = HashSet::new();
-    let mut titles =
-        db.prepare("SELECT title FROM pages WHERE space_id=?1 AND folder_id IS NULL")?;
-    for title in titles.query_map([id], |r| r.get::<_, String>(0))? {
-        roots.insert(title?.trim().to_string());
-    }
     let mut order: i64 = db.query_row(
         "SELECT MAX(0, COALESCE(MAX(order_index),-1)+1) FROM pages WHERE space_id=?1",
         [id],
@@ -440,10 +534,7 @@ fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
     )?;
     let mut paths = HashMap::<&[String], String>::new();
     for page in &plan.pages {
-        if page.path.is_empty() && roots.contains(&page.title) {
-            return Ok(false);
-        }
-        let mut parent = None;
+        let mut parent = page.folder_id().map(str::to_owned);
         for (level, name) in page.path.iter().enumerate() {
             let path = &page.path[..=level];
             if let Some(existing) = paths.get(path) {
@@ -451,9 +542,7 @@ fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
                 continue;
             }
             let folder_id = format!("{}-f{level}", page.id);
-            if folders.iter().any(|f| {
-                f.id == folder_id || (f.parent_id.is_none() && level == 0 && f.name.trim() == name)
-            }) {
+            if folders.iter().any(|f| f.id == folder_id) {
                 return Ok(false);
             }
             folders.push(FolderRecord {

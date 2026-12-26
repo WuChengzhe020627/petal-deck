@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowUp, Folder, Minus, Plus, Trash2, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, Minus, Plus, Trash2, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { dropPlanPage, type PlanPage, type WorkspacePlan } from "@/lib/workspacePlan";
 import { PetalTooltip } from "./ui/PetalTooltip";
+import { PlanLocation, type folderChoices } from "./PlanLocation";
 
 export function PlanIcon({ label, icon: Icon, disabled, onClick }: {
   label: string;
@@ -18,10 +19,11 @@ export function PlanIcon({ label, icon: Icon, disabled, onClick }: {
   );
 }
 
-export function PlanEditor({ draft, page, total, onChange, select, locked }: {
+export function PlanEditor({ draft, page, total, choices, onChange, select, locked }: {
   draft: WorkspacePlan;
   page: PlanPage;
   total: number;
+  choices: ReturnType<typeof folderChoices>;
   onChange: (next: WorkspacePlan) => void;
   select: (pageId: string) => void;
   locked: boolean;
@@ -67,15 +69,7 @@ export function PlanEditor({ draft, page, total, onChange, select, locked }: {
           className="font-display text-[24px] text-(--ink-primary) font-medium"
           placeholder={t("canvas.untitledPage")} onChange={e => patch({ title: e.target.value })} />
       </div>
-      <label className="block mt-4">
-        <span className="block mb-1.5 text-(--ink-secondary)">{t("plan.path")}</span>
-        <span className="plan-input petal-field flex items-center gap-2 px-3 py-2">
-          <Folder className="size-4 shrink-0 text-(--accent)" strokeWidth={1.5} />
-          <input type="text" aria-label={t("plan.path")} value={page.path.join("/")} placeholder={t("sidebar.root")}
-            onChange={e => patch({ path: e.target.value ? e.target.value.split("/") : [] })} />
-        </span>
-        <span className="block mt-1.5 text-(--ink-muted) text-[11.5px]">{t("plan.pathHint")}</span>
-      </label>
+      <PlanLocation draft={draft} page={page} choices={choices} onChange={onChange} />
       <label className="block mt-4">
         <span className="block mb-1.5 text-(--ink-secondary)">{t("plan.brief")}</span>
         <textarea className="plan-input petal-field w-full block petal-scroll px-3 py-2 resize-none leading-relaxed"

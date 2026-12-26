@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
-import { motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { motion, useIsPresent, useReducedMotion, type MotionStyle } from "framer-motion";
 import { surfaceEasing, surfaceTransition } from "@/lib/motion";
 
 // Keep a result mounted under its record ID. Its ordinal DOM ID belongs
 // only to the active list, even while the previous result is fading.
-export function FilterOption({ ref, id, selected, shortTravel, className, onHover, onChoose, children }: {
+export function FilterOption({ ref, id, selected, shortTravel, row, className, onHover, onChoose, children }: {
   ref?: Ref<HTMLDivElement>;
   id: string;
   selected: boolean;
   shortTravel?: boolean;
+  row?: { index: number; total: number; windowed: boolean };
   className: string;
   onHover: () => void;
   onChoose: () => void;
@@ -44,6 +45,9 @@ export function FilterOption({ ref, id, selected, shortTravel, className, onHove
       ref={ref}
       id={present ? id : undefined}
       role="option"
+      aria-posinset={row && row.index + 1}
+      aria-setsize={row?.total}
+      style={row && { "--filter-row": row.index } as MotionStyle}
       tabIndex={-1}
       inert={!present}
       aria-hidden={!present}
@@ -52,9 +56,9 @@ export function FilterOption({ ref, id, selected, shortTravel, className, onHove
       onPointerMove={present ? onHover : undefined}
       onClick={present ? onChoose : undefined}
       className={`cursor-pointer shrink-0 ${className}`}
-      initial={reduced ? false : { opacity: 0, y: 5 }}
+      initial={reduced || row?.windowed ? false : { opacity: 0, y: 5 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, pointerEvents: "none", transition: { duration: reduced ? 0 : 0.1 } }}
+      exit={{ opacity: 0, pointerEvents: "none", transition: { duration: reduced || row?.windowed ? 0 : 0.1 } }}
       transition={reduced ? { duration: 0 } : { ...surfaceTransition, opacity: { duration: 0.16 } }}
     >
       {children}

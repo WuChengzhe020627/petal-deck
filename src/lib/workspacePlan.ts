@@ -1,10 +1,14 @@
 import type { CardRecord, FolderRecord, PageRecord, SpaceRecord } from "@/types/workspace";
 import { validStage } from "./staging";
+import { pageLocationKey, placementIndex, placementIssues, validTrail, type FolderTrail } from "./planFolders";
 
 export interface PlanPage {
   id: string;
   title: string;
   path: string[];
+  // User choice only. An existing destination directly receives the new
+  // page, so it cannot be combined with a model-suggested folder path.
+  existingFolder?: FolderTrail;
   count: number;
   brief: string;
   cards?: CardRecord[];
@@ -31,6 +35,7 @@ export const planningInstructions = `For an explicit request to build a Space or
 Return one operation only, with no IDs, costs, raw card data or existing page references:
 {"op":"plan_workspace","destination":"new","name":"Space name","pages":[{"title":"Overview","path":["Folder","Subfolder"],"count":2,"brief":"Two concrete facts, desired cards and layout in the user's language"}]}.
 Use "new" only for a new Space. Use "current" for additions to the current Space (name ignored). Only create new folders and new pages. A path is an array of new folder names or [] for top level. Reuse identical paths. No slash in folder names. Up to 4 levels. Distinct page titles per path. Trim names and titles to 80 characters.
+For an existing folder use "current" and path []. Ask the user to select the folder in Review plan. Do not name existing folders in path or try to select one yourself.
 Plan 1-8 pages, 1-6 cards each, 24 cards total or fewer. Default to a small set. Each brief must stand alone, at most 1200 characters. Include specific evidence, facts, original URLs supplied by the user if appropriate, and the desired composition. Only its brief, topic and relevant cited snippets will be available in the next step.
 Cite evidence used in the answer. Do not propose a plan when asked only for advice or ideas. Do not promise changes, background research, or a price. No changes until reviewed.`;
 
@@ -66,12 +71,14 @@ export function validWorkspacePlan(input: unknown): input is WorkspacePlan {
   let total = 0;
   let complete = 0;
   for (const page of pages) {
-    if (!fields(page, ["title", "id", "brief", "count", "path", "cards"]) ||
+    if (!fields(page, ["title", "id", "brief", "count", "path", "existingFolder", "cards"]) ||
         !uuid(page.id) || ids.has(page.id) || !label(page.title) ||
         !plain(page.brief, 1200) || !integer(page.count, 6) || !page.count ||
         !Array.isArray(page.path) || page.path.length > 4 ||
         !page.path.every(s => label(s) && !s.includes("/"))) return false;
-    const name = JSON.stringify([...page.path, page.title]);
+    const { existingFolder } = page;
+    if (existingFolder !== undefined && (target.fresh || page.path.length || !validTrail(existingFolder))) return false;
+    const name = pageLocationKey({ existingFolder, path: page.path, title: page.title });
     if (names.has(name)) return false;
     names.add(name);
     ids.add(page.id);
@@ -169,9 +176,8 @@ export function planConflict(plan: WorkspacePlan, workspace: Workspace) {
     if (workspace.spaces.some(s => s.name.trim() === target.name)) return "planDuplicate";
   } else {
     if (!original || original.createdAt !== target.createdAt || original.name !== target.name) return "planChanged";
-    const roots = new Set(original.folders?.filter(f => !f.parentId).map(f => f.name.trim()));
-    const titles = new Set(workspace.pages.filter(p => p.spaceId === target.id && !p.folderId).map(p => p.title.trim()));
-    if (plan.pages.some(p => p.path.length ? roots.has(p.path[0]) : titles.has(p.title))) return "planDuplicate";
+    const issues = placementIssues(plan, placementIndex(original, workspace.pages));
+    if (issues.size) return [...issues.values()].includes("planFolderChanged") ? "planFolderChanged" : "planDuplicate";
   }
   const pageIds = new Set(plan.pages.map(p => p.id));
   const cardIds = new Set(plan.pages.flatMap(p => p.cards?.map(c => c.id) ?? []));
@@ -192,7 +198,7 @@ export function appendWorkspace(plan: WorkspacePlan, workspace: Workspace): Work
   const cards = [...workspace.cards];
   let orderIndex = pages.reduce((n, p) => p.spaceId === target.id ? Math.max(n, p.orderIndex + 1) : n, 0);
   for (const page of plan.pages) {
-    let parentId: string | undefined;
+    let parentId = page.existingFolder?.at(-1)?.id;
     for (const [level, name] of page.path.entries()) {
       const key = page.path.slice(0, level + 1).join("/");
       let folderId = paths.get(key);
@@ -210,7 +216,7 @@ export function appendWorkspace(plan: WorkspacePlan, workspace: Workspace): Work
     cards.push(...page.cards!);
   }
   const spaces = original
-    ? workspace.spaces.map(s => s.id === original.id ? { ...s, folders } : s)
+    ? paths.size ? workspace.spaces.map(s => s.id === original.id ? { ...s, folders } : s) : workspace.spaces
     : workspace.spaces.concat({
         id: target.id, name: target.name, icon: "layers", accent: "rose", folders,
         orderIndex: workspace.spaces.reduce((n, s) => Math.max(n, s.orderIndex + 1), 0),

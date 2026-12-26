@@ -1,5 +1,7 @@
 import { testFlowSize } from "./flowSize.mjs";
-import { testWorkspacePlan, testPlanAppend, testPlanGuard, testPlanReplay } from "./workspacePlan.mjs";
+import {
+  testWorkspacePlan, testPlanAppend, testPlanGuard, testPlanReplay, testPlanFolderChoice, testPlanFolderRestore,
+} from "./workspacePlan.mjs";
 import { testMediaZoom } from "./mediaZoom.mjs";
 import { testPageFolders } from "./pageFolders.mjs";
 import { testMatrixSpan } from "./matrixSpan.mjs";
@@ -364,6 +366,25 @@ for (const engine of [chromium, webkit]) {
       testPlanGuard(await open(t, planningWorkspace())));
     test("Workspace plan honors an earlier application in another window", async (t) =>
       testPlanReplay(await open(t, planningWorkspace())));
+    function folderWorkspace() {
+      const data = planningWorkspace();
+      data.spaces[0].folders = [
+        { id: "lab", name: "Private / Lab" }, { id: "branch", parentId: "lab", name: "Spring" },
+        { id: "logs", name: "Logs" }, { id: "other-branch", parentId: "logs", name: "Spring" },
+        { id: "one", name: "Repeat" }, { id: "two", name: "Repeat" },
+        { id: "literal", name: "Repeat · 1" }, { id: "ambiguous", name: "Top level" },
+        { id: "archive", name: "Long notes on the history and principles of optics ".repeat(3).trim() },
+        { id: "leaf", name: "Lenses", parentId: "archive" },
+        ...Array.from({ length: 80 }, (_, n) => ({ id: "f-" + n, name: "Shelf " + n })),
+      ];
+      data.spaces[1].folders = [{ id: "foreign", name: "Other Space only" }];
+      data.pages.push({ id: "earlier", title: "Kept", folderId: "branch", spaceId: "s", orderIndex: 1 });
+      return data;
+    }
+    test("[motion] Workspace plan chooses a local folder, shares it and retargets without regenerating", async (t) =>
+      testPlanFolderChoice(await open(t, folderWorkspace())));
+    test("Workspace plan requires a fresh selection after a folder changes", async (t) =>
+      testPlanFolderRestore(await open(t, folderWorkspace())));
     test("Lumen Markdown notes preserve the preview through Apply, editing and reload", async (t) =>
       testRichNotes(await open(t, workspace())));
     test("[motion] Lumen stabilizes streaming Markdown, math and citations", async (t) =>

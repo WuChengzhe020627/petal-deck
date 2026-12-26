@@ -1,21 +1,26 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
-import { Check, CheckCircle2, FileText, FolderTree, LoaderCircle, Pencil, Square, X } from "lucide-react";
+import { Check, CheckCircle2, CircleAlert, FileText, FolderTree, LoaderCircle, Pencil, Square, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { panelSpring, selectionSpring, surfaceTransition } from "@/lib/motion";
 import { observePageFade } from "@/lib/cardFade";
 import { observeSize } from "@/lib/observeSize";
+import { placementIndex, placementIssues, sameTrail, type PlacementIssue } from "@/lib/planFolders";
+import type { PageRecord, SpaceRecord } from "@/types/workspace";
 import { maxAttempts, pageTokens, validWorkspacePlan, type PlanAction, type WorkspacePlan } from "@/lib/workspacePlan";
 import { remainingMicros, fetchPlanPrice, type PlanPrice } from "@/lib/planCost";
 import { ContentHeight } from "./ui/ContentHeight";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { PlanCanvas } from "./PlanCanvas";
 import { PlanEditor, PlanIcon } from "./PlanEditor";
+import { FolderLabel, folderChoices, locationName } from "./PlanLocation";
 import "./workspacePlan.css";
 
 interface Props {
   plan: WorkspacePlan;
+  spaces: SpaceRecord[];
+  pages: PageRecord[];
   busy: boolean;
   generating: boolean;
   issue?: string;
@@ -188,11 +193,12 @@ function modified(draft: WorkspacePlan, plan: WorkspacePlan) {
     draft.pages.length !== plan.pages.length || draft.pages.some((p, i) => {
       const saved = plan.pages[i];
       return p.id !== saved.id || p.title !== saved.title || p.count !== saved.count ||
-        p.brief !== saved.brief || p.path.join("/") !== saved.path.join("/");
+        p.brief !== saved.brief || p.path.join("/") !== saved.path.join("/") ||
+        !sameTrail(p.existingFolder, saved.existingFolder);
     });
 }
 
-export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun }: Props) {
+export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating, onStop, onRun }: Props) {
   const { t, locale } = useI18n();
   const unique = useId();
   const [open, setOpen] = useState(false);
@@ -203,6 +209,7 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
   const [confirm, setConfirm] = useState(false);
   const [price, setPrice] = useState<PlanPrice | null>();
   const [draft, setDraft] = useState(() => initial(plan));
+  const [submitted, setSubmitted] = useState<Draft>();
   useLayoutEffect(() => {
     if (open) return () => review.current?.focus({ preventScroll: true });
   }, [open]);
@@ -213,6 +220,19 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
   const normalized = useMemo(() => normalize(draft), [draft]);
   const dirty = modified(normalized, plan);
   const valid = useMemo(() => validWorkspacePlan(normalized), [normalized]);
+  const space = open && !plan.target.fresh ? spaces.find(s => s.id === plan.target.id &&
+    s.createdAt === plan.target.createdAt && s.name === plan.target.name) : undefined;
+  const rootLabel = t("sidebar.root");
+  const newLabel = t("plan.newPath");
+  const choices = useMemo(() => folderChoices(space?.folders, [rootLabel, newLabel]),
+    [space?.folders, rootLabel, newLabel]);
+  const destinations = useMemo(() => placementIndex(space, pages), [space, pages]);
+  const problems = useMemo(() => open && pending && !generating
+    ? placementIssues(normalized, destinations) : new Map<string, PlacementIssue>(),
+    [open, pending, generating, normalized, destinations]);
+  const blocked = open && pending && !plan.target.fresh && !space;
+  const problemPage = problems.has(page.id) ? page : value.pages.find(p => problems.has(p.id));
+  const problem = problemPage && problems.get(problemPage.id);
   const editingPage = pending && !generating && (!page.cards || editing);
   const next = value.pages.find(p => !p.cards);
   const ready = generating || plan.attempts > 0;
@@ -223,6 +243,8 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
   const used = plan.spentMicros + (plan.reservedMicros ?? 0);
   const estimate = open && showCost && price && valid ? remainingMicros(normalized, price) : undefined;
   const notice = !pending || generating ? "" :
+    blocked ? t("lumen.planChanged") :
+    problem ? t(`lumen.${problem}`) :
     normalized.limitMicros < 0 ? t("plan.limit") :
     !valid ? t("plan.invalid") :
     !showCost ? "" :
@@ -256,6 +278,13 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
 
   function update(value: WorkspacePlan) {
     setDraft({ ...draft, value });
+  }
+
+  function submit(action: PlanAction) {
+    // A rejected save leaves the local draft dirty. Keep its error visible
+    // until the user changes that draft, including on a failed preflight.
+    setSubmitted(draft);
+    onRun(action === "save" || action === "generate" ? normalized : plan, action);
   }
 
   const destination = t(plan.target.fresh ? "plan.newSpace" : "plan.existing");
@@ -349,13 +378,14 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
                               transition={reduced ? { duration: 0 } : selectionSpring}
                               className="absolute inset-0 rounded-[12px] -z-10 bg-white shadow-(--shadow-active-pill)" />}
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[11px] text-(--ink-secondary)">
-                                {p.path.join(" / ") || t("sidebar.root")}
+                              <span key={p.existingFolder?.at(-1)?.id ?? ""} className="block text-[11px] text-(--ink-secondary) petal-fade-in">
+                                <FolderLabel label={locationName(p, choices, rootLabel)} trail={p.existingFolder} />
                               </span>
                               <span className="block truncate font-medium">{p.title || t("canvas.untitledPage")}</span>
                             </span>
                             <span className="shrink-0 text-[11px] text-(--ink-muted) tabular-nums">
-                              {p.cards ? <CheckCircle2 className="size-3.5 petal-fade-in text-(--accent)" strokeWidth={1.5} /> :
+                              {problems.has(p.id) ? <CircleAlert className="size-3.5 petal-fade-in text-(--danger)" strokeWidth={1.5} /> :
+                                p.cards ? <CheckCircle2 className="size-3.5 petal-fade-in text-(--accent)" strokeWidth={1.5} /> :
                                 generating && next?.id === p.id ?
                                   <LoaderCircle strokeWidth={1.5} className="size-3.5 text-(--accent) motion-safe:animate-spin" /> :
                                   String(i + 1).padStart(2, "0")}
@@ -375,11 +405,11 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
                 <AnimatePresence initial={false} mode="wait">
                   <PagePanel id={page.id} reduced={reduced} key={page.id + (editingPage ? "-editor" : page.cards ? "-preview" : "-pending")}>
                     {editingPage ? (
-                      <PlanEditor page={page} total={total} draft={value}
+                      <PlanEditor page={page} total={total} draft={value} choices={choices}
                         onChange={update} select={select} locked={busy} />
                     ) : (
                       <div>
-                        <p className="text-[11.5px] text-(--ink-secondary)">{page.path.join(" / ") || t("sidebar.root")}</p>
+                        <p className="text-[11.5px] [overflow-wrap:anywhere] text-(--ink-secondary)">{locationName(page, choices, rootLabel)}</p>
                         <h3 className="mb-4 mt-1 text-[26px] font-display leading-tight font-medium text-(--ink-primary)">{page.title}</h3>
                         {page.cards ? <PlanCanvas cards={page.cards} /> : (
                           <div className="space-y-3">
@@ -428,9 +458,20 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
                       </div>
                     </div>
                   )}
-                  {pending && complete && <p className="petal-fade-in mt-1">{t("plan.safety")}</p>}
-                  {pending && (issue || notice) &&
-                    <p className="plan-alert mt-1 petal-fade-in" role="alert">{[issue, notice].filter(Boolean).join(" ")}</p>}
+                  {pending && complete && <p className="petal-fade-in mt-1">
+                    {t(!plan.target.fresh && value.pages.every(p => !p.path.length) ? "plan.pagesOnly" : "plan.safety")}
+                  </p>}
+                  {pending && (notice || (issue && (!dirty || submitted === draft))) && (
+                    <p className="plan-alert mt-1 petal-fade-in" role="alert">
+                      {notice || issue}
+                      {problemPage && !blocked && (!editingPage || problemPage.id !== page.id) && (
+                        <button className="plan-share ml-2 underline underline-offset-2" type="button"
+                          onClick={() => { select(problemPage.id); setEditing(!!problemPage.cards); }}>
+                          {t("plan.reviewPage")}
+                        </button>
+                      )}
+                    </p>
+                  )}
                   {pending && (
                     <div className="plan-actions">
                       {confirm ? (
@@ -440,7 +481,7 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
                             {t("sidebar.cancel")}
                           </button>
                           <button type="button" className="plan-button plan-danger" disabled={busy}
-                            onClick={() => { setConfirm(false); onRun(plan, "discard"); }}>
+                            onClick={() => { setConfirm(false); submit("discard"); }}>
                             {t("plan.discard")}
                           </button>
                         </>
@@ -461,18 +502,18 @@ export function WorkspacePlanView({ plan, issue, busy, generating, onStop, onRun
                             </button>
                           )}
                           {(!complete || editing || dirty) && (
-                            <button type="button" className="plan-button" disabled={busy || !dirty || !valid}
-                              onClick={() => onRun(normalized, "save")}>{t("plan.save")}</button>
+                            <button type="button" className="plan-button" disabled={busy || !dirty || !valid || !!problem || blocked}
+                              onClick={() => submit("save")}>{t("plan.save")}</button>
                           )}
                           {complete ? (
                             <button type="button" className="plan-button plan-primary"
-                              disabled={busy || dirty || editing || !valid} onClick={() => onRun(plan, "apply")}>
+                              disabled={busy || dirty || editing || !valid || !!notice} onClick={() => submit("apply")}>
                               {t("plan.commit")}
                             </button>
                           ) : (
                             <button type="button" className="plan-button plan-primary"
                               disabled={busy || !!notice || !valid || (limited && !price)}
-                              onClick={() => { setEditing(false); onRun(normalized, "generate"); }}>
+                              onClick={() => { setEditing(false); submit("generate"); }}>
                               {t(ready ? "plan.resume" : "plan.start")}
                             </button>
                           )}

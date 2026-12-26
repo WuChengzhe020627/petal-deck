@@ -5,6 +5,8 @@ use rusqlite::{params, types::Type, Error};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+pub(super) const MAX_FOLDER_DEPTH: usize = 64;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderRecord {
@@ -68,7 +70,7 @@ fn validate_tree(folders: &[FolderRecord]) -> rusqlite::Result<()> {
         while let Some(id) = parent {
             depth += 1;
             // This bound rejects cycles without recursive traversal.
-            if depth > 64 {
+            if depth > MAX_FOLDER_DEPTH {
                 return Err(Error::InvalidQuery);
             }
             parent = *parents.get(id).ok_or(Error::InvalidQuery)?;

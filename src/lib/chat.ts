@@ -4,7 +4,8 @@ import { readLocalSnapshot, writeLocalSnapshot } from "./storage";
 import { deletionCount, mergeStage, stageMatches, validStage, type Stage } from "./staging";
 import { webSource, type WebSource } from "./lumenWeb";
 import { markdownBlocks } from "./markdown";
-import { appendWorkspace, canRevisePlan, validWorkspacePlan, type WorkspacePlan } from "./workspacePlan";
+import { appendWorkspace, canRevisePlan, planConflict, validWorkspacePlan, type WorkspacePlan } from "./workspacePlan";
+import { sameTrail } from "./planFolders";
 
 export type Scope = "page" | "global";
 export interface Session {
@@ -153,6 +154,9 @@ export async function loadChat(session: Session) {
 }
 
 export async function appendTurn(session: Session, user: Message, reply: Message, create: boolean) {
+  if (reply.stage && "kind" in reply.stage && (!validWorkspacePlan(reply.stage) ||
+      reply.stage.attempts || (!reply.stage.target.fresh && reply.stage.target.id !== session.spaceId) ||
+      reply.stage.pages.some(p => p.existingFolder))) throw new Error();
   if (isTauriRuntime()) return invoke<void>("append_turn", { session, user, reply, create });
   const { snap, chat } = history();
   const existing = chat.sessions.find((s) => s.id === session.id);
@@ -188,6 +192,9 @@ export async function reviseWorkspacePlan(messageId: string, expected: Workspace
   const { snap, chat } = history();
   const message = chat.messages.find(m => m.id === messageId && m.role === "assistant");
   if (!message || JSON.stringify(message.stage) !== JSON.stringify(expected)) return "conflict";
+  const selecting = next.pages.some(p => p.existingFolder && !expected.pages.some(prior =>
+    prior.id === p.id && sameTrail(prior.existingFolder, p.existingFolder)));
+  if ((selecting || next.attempts > expected.attempts) && planConflict(next, snap)) return "conflict";
   message.stage = next;
   writeLocalSnapshot({ ...snap, chat });
   return "saved";

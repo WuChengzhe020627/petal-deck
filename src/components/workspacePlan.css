@@ -125,6 +125,60 @@
 .plan-editor textarea:focus { background-color: white; }
 .plan-input:disabled { opacity: .48; }
 .plan-input:focus { outline: none; }
+.plan-location { overflow: clip; }
+.plan-choose, .plan-chosen, .plan-folder-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+}
+.plan-choose, .plan-share {
+  font-size: 12px;
+  color: var(--accent-hover);
+  font-weight: 500;
+  border-radius: 8px;
+  transition: color 160ms;
+}
+.plan-choose { flex: 0 0 auto; max-width: 100%; min-height: 32px; gap: 5px; }
+.plan-choose:has(.plan-chosen) { flex: 1; }
+/* One rounded focus ring for the entire field, even after Enter selects a folder. */
+.plan-location .plan-choose[aria-expanded]:focus-visible { outline: none; }
+.plan-location:has(.plan-choose:focus-visible) { border-color: var(--accent); }
+.plan-choose > svg { transition: transform 200ms ease-out; }
+.plan-choose[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.plan-choose:hover, .plan-share:hover { color: var(--ink-primary); }
+.plan-chosen { flex: 1; color: var(--ink-body); font-size: 13px; font-weight: 400; }
+.plan-folder-options.petal-scroll {
+  position: relative;
+  height: min(clamp(110px, 22vh, 180px), max(42px, 100cqh - 96px));
+  padding: var(--plan-option-inset);
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+.plan-folder-option {
+  height: var(--plan-option-height);
+  width: 100%;
+  border-radius: 8px;
+  padding-inline: 9px;
+  transition: background-color 150ms, color 150ms;
+}
+/* Fixed rows can fade in place without injecting a style sheet for every
+   exiting item. Repeated rule changes restyle a large sidebar in WebKit. */
+.plan-folder-option[inert] {
+  position: absolute;
+  top: calc(var(--plan-option-inset) + var(--filter-row) * var(--plan-option-height));
+  inset-inline: var(--plan-option-inset);
+  width: auto;
+  pointer-events: none;
+}
+.plan-folder-option > svg { color: var(--ink-secondary); }
+.plan-folder-option[aria-selected="true"] { color: var(--accent-hover); }
+.plan-folder-option.is-highlighted { background-color: var(--accent-soft); }
+.plan-folder-option[aria-selected="true"] > svg { color: var(--accent); }
+.plan-folder-option > span, .plan-chosen > span { flex: 1; }
+.plan-pane:has(.plan-location) { container-type: size; }
 .plan-footer {
   margin: 0 20px;
   padding-block: 12px 14px;

@@ -61,6 +61,268 @@ fn ready(db: &DbState, initial: Value) -> StorageResult<Value> {
     Ok(done)
 }
 
+const TREE: &str = r#"[{"id":"root","name":"Lab/2026","extra":42},{"id":"chosen","parentId":"root","name":"Field"},{"id":"other","name":"Field"}]"#;
+
+fn bind_folder(plan: &Value) -> Value {
+    let mut bound = plan.clone();
+    for page in bound["pages"].as_array_mut().unwrap() {
+        page["path"] = json!([]);
+        page["existingFolder"] =
+            json!([{"id":"root","name":"Lab/2026"},{"id":"chosen","name":"Field"}]);
+    }
+    bound
+}
+
+fn start_in_folder(db: &DbState) -> StorageResult<Value> {
+    db.conn
+        .lock()
+        .unwrap()
+        .execute("UPDATE spaces SET folders_json=?1 WHERE id='s'", [TREE])?;
+    let initial = draft(false);
+    let bound = bind_folder(&initial);
+    // A model cannot preselect even a real folder. Only a reviewed revision
+    // of an existing conversation can set this field.
+    assert!(db
+        .append_turn(
+            session(),
+            question("q"),
+            message("a", Some(bound.clone())),
+            true
+        )
+        .is_err());
+    db.append_turn(
+        session(),
+        question("q"),
+        message("a", Some(initial.clone())),
+        true,
+    )?;
+    checkpoint(db, &initial, &bound)?;
+    Ok(bound)
+}
+
+#[test]
+fn selected_branch_survives_backup_and_inserts_without_updating_old_records() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("UPDATE pages SET folder_id='chosen', order_index=8 WHERE id='p';")?;
+    db.upsert_card(&serde_json::from_value(note("preserved", 0))?)?;
+    let first = generated(&selected);
+    checkpoint(&db, &selected, &first)?;
+    let archive = db.export_vault(false)?;
+    let restore = tempdir()?;
+    let db = DbState::initialize(restore.path().into())?;
+    db.import_vault_bytes(&std::fs::read(root.path().join("backups").join(archive))?)?;
+    assert_eq!(db.chat_messages("thread")?[1].stage.as_ref(), Some(&first));
+    let done = generated(&first);
+    checkpoint(&db, &first, &done)?;
+    // Leave a same-named page in another directory. Appending to an
+    // existing folder must not reserialize any existing record.
+    db.conn.lock().unwrap().execute_batch(
+        "INSERT INTO pages(id,space_id,title,folder_id,created_at,updated_at,order_index)
+         VALUES('elsewhere','s','Intro','other',1,1,9);
+         CREATE TRIGGER untouched_space BEFORE UPDATE ON spaces BEGIN SELECT RAISE(ABORT, 'space'); END;
+         CREATE TRIGGER untouched_page BEFORE UPDATE ON pages BEGIN SELECT RAISE(ABORT, 'page'); END;
+         CREATE TRIGGER untouched_card BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'card'); END;"
+    )?;
+    for _ in 0..2 {
+        assert_eq!(
+            db.resolve_workspace_plan("a", done.clone(), true)?,
+            "applied"
+        );
+    }
+    let snap = db.load_workspace()?;
+    assert_eq!((snap.pages.len(), snap.cards.len()), (4, 3));
+    for n in 2..=3 {
+        let page = snap.pages.iter().find(|p| p.id == id(n)).unwrap();
+        assert_eq!(page.folder_id.as_deref(), Some("chosen"));
+        assert_eq!(page.order_index, 8 + n as i64);
+    }
+    let tree: String = db.conn.lock().unwrap().query_row(
+        "SELECT folders_json FROM spaces WHERE id='s'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(tree, TREE);
+    assert_eq!(db.search_cards("Source")?, ["preserved"]);
+    assert_eq!(db.search_cards("PetalLens")?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn mixed_destinations_keep_old_metadata_and_roll_back_together() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    let mut mixed = selected.clone();
+    mixed["pages"][1] = draft(false)["pages"][1].clone();
+    // Identical titles belong to different folders.
+    mixed["pages"][1]["title"] = json!("Intro");
+    checkpoint(&db, &selected, &mixed)?;
+    let first = generated(&mixed);
+    checkpoint(&db, &mixed, &first)?;
+    let done = generated(&first);
+    checkpoint(&db, &first, &done)?;
+    // An unrelated edit arrived after generation. Fail at the final folder
+    // append, after the two page and card inserts have already run.
+    let mut current: Vec<Value> = serde_json::from_str(TREE)?;
+    current.push(json!({"id":"late","name":"Later","unknown":{"kept":true}}));
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE spaces SET folders_json=?1 WHERE id='s'",
+            [serde_json::to_string(&current)?],
+        )?;
+        conn.execute_batch(
+            "CREATE TRIGGER no_tree_write BEFORE UPDATE OF folders_json ON spaces
+             BEGIN SELECT RAISE(ABORT,'test'); END;",
+        )?;
+    }
+    let apply = || db.resolve_workspace_plan("a", done.clone(), true);
+    assert!(apply().is_err());
+    assert_eq!(db.load_workspace()?.pages.len(), 1);
+    assert!(db.search_cards("PetalLens")?.is_empty());
+    assert_eq!(db.chat_messages("thread")?[1].stage.as_ref(), Some(&done));
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER no_tree_write")?;
+    assert_eq!(apply()?, "applied");
+    let snap = db.load_workspace()?;
+    assert_eq!(snap.pages[1].folder_id.as_deref(), Some("chosen"));
+    let raw: String = db.conn.lock().unwrap().query_row(
+        "SELECT folders_json FROM spaces WHERE id='s'",
+        [],
+        |r| r.get(0),
+    )?;
+    let folders: Vec<Value> = serde_json::from_str(&raw)?;
+    assert_eq!(&folders[..current.len()], &current);
+    assert_eq!(folders.len(), current.len() + 2);
+    assert_eq!(folders[4]["name"], "Basics");
+    assert!(folders[4]["parentId"].is_null());
+    assert_eq!(folders[5]["parentId"], folders[4]["id"]);
+    assert_eq!(
+        snap.pages[2].folder_id.as_deref(),
+        folders[5]["id"].as_str()
+    );
+    assert_eq!(db.search_cards("PetalLens")?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_changed_branch_blocks_spending_and_apply_but_allows_reselection() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    let tree = |value: &str| {
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE spaces SET folders_json=?1 WHERE id='s'", [value])
+    };
+    let mut reservation = selected.clone();
+    reservation["attempts"] = json!(1);
+    reservation["reservedMicros"] = json!(17);
+    let changed = TREE.replace("Lab/2026", "Lab/2027");
+    tree(&changed)?;
+    assert_eq!(
+        db.revise_workspace_plan("a", selected.clone(), reservation.clone())?,
+        "conflict"
+    );
+    tree(TREE)?;
+    checkpoint(&db, &selected, &reservation)?;
+    // Changing a destination after dispatch must not lose the billed page.
+    tree(&changed)?;
+    let first = generated(&reservation);
+    checkpoint(&db, &reservation, &first)?;
+    let done = generated(&first);
+    assert_eq!(
+        db.revise_workspace_plan("a", first.clone(), done.clone())?,
+        "conflict"
+    );
+    tree(TREE)?;
+    checkpoint(&db, &first, &done)?;
+    for stale in [
+        changed,
+        TREE.replace("chosen", "recreated"),
+        TREE.replace("\"parentId\":\"root\"", "\"parentId\":\"other\""),
+        TREE.replace("Field", "Sketches"),
+        "[]".to_string(),
+    ] {
+        tree(&stale)?;
+        assert_eq!(
+            db.resolve_workspace_plan("a", done.clone(), true)?,
+            "conflict"
+        );
+        assert_eq!(db.load_workspace()?.pages.len(), 1);
+        assert!(db.search_cards("PetalLens")?.is_empty());
+    }
+    tree(TREE)?;
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("UPDATE pages SET folder_id='chosen',title=' Details ' WHERE id='p';")?;
+    assert_eq!(
+        db.resolve_workspace_plan("a", done.clone(), true)?,
+        "conflict"
+    );
+    assert_eq!(db.chat_messages("thread")?[1].stage.as_ref(), Some(&done));
+    // Relocate only the conflicting page. No extra attempt or card rewrite.
+    let mut fixed = done.clone();
+    fixed["pages"][1]["existingFolder"] = json!([{"id":"other","name":"Field"}]);
+    fixed["pages"][1]["title"] = json!("Intro");
+    checkpoint(&db, &done, &fixed)?;
+    assert_eq!(db.resolve_workspace_plan("a", done, true)?, "conflict");
+    assert_eq!(db.resolve_workspace_plan("a", fixed, true)?, "applied");
+    let snap = db.load_workspace()?;
+    assert_eq!(snap.pages.len(), 3);
+    assert_eq!(snap.pages[1].folder_id.as_deref(), Some("chosen"));
+    assert_eq!(snap.pages[2].folder_id.as_deref(), Some("other"));
+    Ok(())
+}
+
+#[test]
+fn forged_or_ambiguous_folder_metadata_cannot_authorize_new_pages() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    db.conn.lock().unwrap().execute_batch(
+        r#"INSERT INTO spaces(id,name,created_at,updated_at,folders_json)
+           VALUES('t','Elsewhere',1,1,'[{"id":"foreign","name":"Field"}]');"#,
+    )?;
+    let reject = |bad| -> StorageResult<()> {
+        assert_eq!(
+            db.revise_workspace_plan("a", selected.clone(), bad)?,
+            "conflict"
+        );
+        Ok(())
+    };
+    for invalid in [
+        Value::Null,
+        json!([]),
+        json!([{"id":"chosen","name":"Field"}]),
+        json!([{"id":"foreign","name":"Field"}]),
+        json!([{"id":"root","name":"Lab/2026","spaceId":"s"}]),
+        json!([{"id":"root","name":"Lab/2026"},{"id":"root","name":"Lab/2026"}]),
+    ] {
+        let mut bad = selected.clone();
+        bad["pages"][0]["existingFolder"] = invalid;
+        reject(bad)?;
+    }
+    let mut mixed = selected.clone();
+    mixed["pages"][0]["path"] = json!(["Cannot create here"]);
+    reject(mixed)?;
+    let mut same_title = selected.clone();
+    same_title["pages"][1]["title"] = json!("Intro");
+    reject(same_title)?;
+    assert!(!super::super::workspace::valid(&bind_folder(&draft(true))));
+    assert_eq!(db.load_workspace()?.pages.len(), 1);
+    Ok(())
+}
+
 #[test]
 fn a_partial_plan_can_drop_only_unfinished_pages_and_keep_legacy_names() -> StorageResult<()> {
     let root = tempdir()?;

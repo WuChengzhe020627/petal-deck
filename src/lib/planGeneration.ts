@@ -7,7 +7,7 @@ import { cardFormats, makeStage } from "./staging";
 import { maxAttempts, pageTokens, type PlanPage, type WorkspacePlan } from "./workspacePlan";
 import { estimatePageMicros, fetchPlanPrice, remainingMicros } from "./planCost";
 
-export type PlanIssue = StreamIssue | "needKey" | "storage" | "planChanged" | "planDuplicate" |
+export type PlanIssue = StreamIssue | "needKey" | "storage" | "planChanged" | "planDuplicate" | "planFolderChanged" |
   "planInvalid" | "planInvalidPage" | "planLimit" | "planPrice" | "planAttempts" | "planModel" | "planPaused";
 
 export class PlanError extends Error {
@@ -47,6 +47,8 @@ Use JSON escaping. IDs within a list must be unique. Edge endpoints and table ke
 ` + cardFormats;
 
 export function pageRequest(model: string, page: PlanPage, evidence: Evidence) {
+  // The existing folder and its ancestors are a local routing choice.
+  // Only a proposed new path is ever included in the generation request.
   const { title, path, count, brief } = page;
   const references = pageEvidence(page, evidence);
   return {

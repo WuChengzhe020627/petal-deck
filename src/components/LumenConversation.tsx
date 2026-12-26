@@ -459,6 +459,8 @@ const MessageRow = memo(
         {stage && ("kind" in stage ? (
           <WorkspacePlanView
             plan={stage}
+            spaces={ctx.spaces}
+            pages={ctx.pages}
             busy={chat.busy}
             generating={chat.generating === message.id}
             issue={chat.planFailure?.id === message.id ? t(`lumen.${chat.planFailure.issue}`) : undefined}
