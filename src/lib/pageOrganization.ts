@@ -1,5 +1,6 @@
 import type { CardRecord, FolderRecord, PageRecord, SpaceRecord } from "@/types/workspace";
 import { MAX_FOLDER_DEPTH, validFolders } from "./folders";
+import { checkedGroups } from "./pageGroups";
 import {
   availableLevels, branchMatches, placementIndex, placementIssues, sameTrail, validFolderPart, validTrail,
   type Destination, type FolderTrail, type PlacementIssue,
@@ -39,8 +40,8 @@ export function organizeIntent(text: string) {
     || /(?:页面|pages\b)[^。\n！？]{0,28}(?:归类|分类|归档|分组|整理到|整理进|(?:分到|移到|放进|放入|移入)[^。\n！？]{0,10}文件夹)/i.test(query);
 }
 
-// Paths, stable IDs and timestamps remain local. Only the explicitly
-// selected, bounded labels in the picker are sent to the model.
+// Paths, stable IDs and timestamps remain local. Optional similarity hints
+// reference the selected labels by their temporary 1-based numbers.
 export function organizationSources(space: SpaceRecord, pages: PageRecord[]) {
   const folders = new Map(space.folders?.map(f => [f.id, f]));
   const sources: Source[] = [];
@@ -80,6 +81,7 @@ export interface OrganizationInput {
   target: Target;
   pages: Source[];
   hints?: Map<string, string[]>;
+  similarPages?: number[][];
 }
 
 const instructions = [
@@ -94,14 +96,23 @@ const instructions = [
   "Never claim you moved anything. Use the language of the request, or the fallback language when unspecified.",
 ].join("\n");
 
+const similarityInstructions = [
+  "similarPages contains sets of temporary page numbers with similar content, computed locally.",
+  "Use these as soft topic hints, respecting the user's rule. A page absent from a set has no grouping hint.",
+  "Infer folder names from the supplied titles. Do not invent facts or claim you read page contents.",
+].join("\n");
+
 export function organizationRequest(input: OrganizationInput, model: string, query: string, locale: string) {
+  const groups = input.similarPages === undefined ? undefined : checkedGroups(input.similarPages, input.pages.length);
+  if (groups && input.hints) throw new Error();
+  const similarPages = groups?.length ? groups : undefined;
   return {
     model, stream: true, max_tokens: organizationTokens, response_format: { type: "json_object" },
     plugins: [{ id: "web", enabled: false }],
     messages: [
-      { role: "system", content: instructions },
+      { role: "system", content: similarPages ? instructions + "\n" + similarityInstructions : instructions },
       { role: "user", content: JSON.stringify({
-        request: query.replace(/^\/organize(?:\s+|$)/i, ""), language: locale,
+        request: query.replace(/^\/organize(?:\s+|$)/i, ""), language: locale, similarPages,
         pages: input.pages.map(({ id, title }, i) => ({
           number: i + 1, title: label(title, 120), headings: input.hints?.get(id),
         })),

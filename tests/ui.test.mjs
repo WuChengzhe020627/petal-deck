@@ -1,6 +1,7 @@
 import { testFlowSize } from "./flowSize.mjs";
 import {
   organizationFixture, testOrganization, testOrganizationConflict, testOrganizationNavigation, testOrganizationPrivacy,
+  testSemanticGrouping, testGroupingRace, testGroupingOff,
 } from "./organization.mjs";
 import {
   testWorkspacePlan, testPlanAppend, testPlanGuard, testPlanReplay, testPlanFolderChoice, testPlanFolderRestore,
@@ -364,6 +365,17 @@ for (const engine of [chromium, webkit]) {
       data.spaces = data.spaces.map(s => ({ ...s, createdAt: 1, updatedAt: 1 }));
       return data;
     }
+    function groupingWorkspace() {
+      const data = organizationFixture(planningWorkspace());
+      data.config = { semanticSearch: true, embeddingModel: "private/embedding" };
+      return data;
+    }
+    test("[motion] Semantic grouping previews local coverage and shares only titles and group numbers", async (t) =>
+      testSemanticGrouping(await open(t, groupingWorkspace(), true)));
+    test("Semantic grouping ignores stale reads, falls back without groups and checks consent again before sending", async (t) =>
+      testGroupingRace(await open(t, groupingWorkspace(), true)));
+    test("Semantic grouping respects disabled indexing without changing the title-only request", async (t) =>
+      testGroupingOff(await open(t, organizationFixture(planningWorkspace()), true)));
     test("[motion] Workspace organization reviews individual and group destinations before moving existing pages", async (t) =>
       testOrganization(await open(t, organizationFixture(planningWorkspace()))));
     test("Workspace organization catches live and stored conflicts, preserves edits and discards", async (t) =>

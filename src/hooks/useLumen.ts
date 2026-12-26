@@ -28,6 +28,7 @@ import {
 } from "@/lib/knowledge";
 import { buildRequest, errorFor, planMode, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
 import { planConflict, planFromResponse, type PlanAction, type WorkspacePlan } from "@/lib/workspacePlan";
+import { cachedPageGroups } from "@/lib/pageGroups";
 import {
   organizationFromResponse, organizationRequest, organizeIntent, sameTarget,
   type Organization, type OrganizationAction, type OrganizationInput,
@@ -60,6 +61,7 @@ type Issue =
   | "planTopic"
   | "organizePrivate"
   | "organizeInvalid"
+  | "organizeChanged"
   | "organizeLong"
   | "planChanged"
   | FileIssue
@@ -173,6 +175,7 @@ export function useLumen(ctx: LumenContext) {
       !config.embeddingModel ||
       !key ||
       vaultBusy ||
+      picking ||
       busy ||
       !pageId
     )
@@ -203,6 +206,7 @@ export function useLumen(ctx: LumenContext) {
     filter,
     pageId,
     vaultBusy,
+    picking,
     busy,
     cards,
     saves,
@@ -434,8 +438,17 @@ export function useLumen(ctx: LumenContext) {
       if (organization) {
         await saves.flush();
         signal.throwIfAborted();
-        const request = organizationRequest(organization, config.llmModel, query, config.locale);
+        if (organization.similarPages?.length) {
+          // Only send relationships the user actually saw. The local index
+          // may have changed in another window since the picker opened.
+          failure = "organizeChanged";
+          if (!config.semanticSearch || !isTauriRuntime()) throw new Error();
+          const live = await cachedPageGroups(organization.target.id, config.embeddingModel, organization.pages);
+          signal.throwIfAborted();
+          if (JSON.stringify(live.groups) !== JSON.stringify(organization.similarPages)) throw new Error();
+        }
         failure = "organizeInvalid";
+        const request = organizationRequest(organization, config.llmModel, query, config.locale);
         if (JSON.stringify(organization).includes(key) || JSON.stringify(request).includes(key)) throw new Error();
         failure = "network";
         const { answer, operations } = await streamAnswer(request, key, signal, progress);

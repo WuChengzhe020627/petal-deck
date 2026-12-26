@@ -45,6 +45,14 @@
   transition: color 160ms, background-color 160ms;
 }
 .org-hints:enabled:hover { color: var(--accent-hover); background: var(--accent-soft); }
+.org-hints:disabled { color: var(--ink-muted); }
+.org-coverage [role="status"] {
+  margin-top: 9px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  line-height: 1.55;
+}
 .org-picker {
   display: flex;
   flex-direction: column;
@@ -68,6 +76,7 @@
 .org-results { flex: 1; min-height: 0; overflow-anchor: none; }
 .org-results ul { position: relative; padding: 3px; }
 .org-page {
+  position: relative;
   width: 100%;
   gap: 12px;
   padding: 8px 11px;

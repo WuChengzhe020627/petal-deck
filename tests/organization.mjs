@@ -44,28 +44,175 @@ async function choose(page, prompt, all = false) {
   await page.waitForFunction(() => window.sendPart !== undefined);
 }
 
-async function drawerMotion(page, opening) {
-  await page.evaluate(() => {
+async function drawerMotion(page, opening, action = check(review(page), "Move this page"), selector = ".org-target") {
+  await page.evaluate(selector => {
     window.orgFrames = [];
     const tick = () => {
-      const target = document.querySelector(".org-target");
+      const target = document.querySelector(selector);
       window.orgFrames.push(target ? target.getBoundingClientRect().height : 0);
       if (window.orgSampling) requestAnimationFrame(tick);
     };
     window.orgSampling = true;
     tick();
-  });
-  await check(review(page), "Move this page").click();
-  await review(page).locator(".org-target").waitFor({ state: opening ? "visible" : "detached" });
-  const frames = await page.evaluate(async () => {
-    await Promise.all(document.querySelector(".org-target")?.getAnimations().map(a => a.finished) ?? []);
+  }, selector);
+  await action.click();
+  await page.locator(selector).waitFor({ state: opening ? "visible" : "detached" });
+  const frames = await page.evaluate(async selector => {
+    await Promise.all(document.querySelector(selector)?.getAnimations().map(a => a.finished) ?? []);
     await new Promise(requestAnimationFrame);
     window.orgSampling = false;
     return window.orgFrames;
-  });
+  }, selector);
   const large = Math.max(...frames);
-  assert.ok(large > 52 && frames.some(h => h > 1 && h < large - 1), JSON.stringify(frames));
+  assert.ok(large > (selector === ".org-target" ? 52 : 20) &&
+    frames.some(h => h > 1 && h < large - 1), JSON.stringify(frames));
   assert.equal(frames.at(-1) > frames[0], opening);
+}
+
+async function startGrouping(page) {
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const orig = api.invoke;
+    window.groupCalls = [];
+    window.turns = [];
+    window.unexpected = [];
+    window.mockGroup = { indexed: [1, 2], groups: [[1, 2]], extra: "private cache" };
+    api.invoke = async (cmd, args, opts) => {
+      if (cmd === "save_config") return args.config;
+      if (cmd === "chat_sessions") return [];
+      if (cmd === "append_turn") { window.turns.push(args); return; }
+      if (cmd === "pending_chunks" && !document.querySelector(".org-pick")) return [];
+      if (["pending_chunks", "store_embeddings", "retrieve"].includes(cmd)) {
+        window.unexpected.push(cmd);
+        return [];
+      }
+      if (cmd === "page_groups") {
+        window.groupCalls.push(args);
+        const result = window.mockGroup;
+        if (window.hold) return new Promise(resolve => { window.releaseGroup = () => resolve(result); });
+        return result;
+      }
+      return orig(cmd, args, opts);
+    };
+  });
+  await start(page);
+  await page.setViewportSize({ width: 980, height: 640 });
+  await editor(page).fill("/organize By topic");
+  await editor(page).press("Enter");
+  await select(page).waitFor();
+  return select(page);
+}
+
+export async function testSemanticGrouping(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await page.locator(".petal-splash").waitFor({ state: "detached" });
+  const root = await startGrouping(page);
+  const semantic = check(root, "Semantic grouping");
+  const titles = check(root, "Include card titles");
+  assert.equal(await semantic.getAttribute("aria-checked"), "false");
+  await titles.click();
+  await root.getByText("Optical notes").waitFor();
+  assert.equal(await page.evaluate(() => window.groupCalls.length), 0);
+  await drawerMotion(page, true, semantic, ".org-coverage");
+  await root.getByText("2 of 3 pages indexed").waitFor();
+  assert.equal(await titles.getAttribute("aria-checked"), "false");
+  await check(root, "Board").getByText("Group 1").waitFor();
+  await check(root, "Orbit").getByText("Group 1").waitFor();
+  await check(root, "Local only").getByText("Title only").waitFor();
+  await drawerMotion(page, false, semantic, ".org-coverage");
+  await semantic.press("Space");
+  await root.getByText("2 of 3 pages indexed").waitFor();
+  const search = field(root, "Find pages or folders");
+  await search.fill("Local");
+  await button(root, "Selected outside this view · 2").click();
+  await check(root, "Board").getByText("Group 1").waitFor();
+  assert.equal(await request(page), undefined);
+  const local = {
+    spaceId: "s", model: "private/embedding",
+    pages: [{ id: "p", createdAt: 1 }, { id: "orbit", createdAt: 3 }, { id: "local-only", createdAt: 4 }],
+  };
+  assert.deepEqual(await page.evaluate(() => window.groupCalls), [local, local]);
+  await button(root, "Suggest folders").click();
+  await page.waitForFunction(() => !!window.sendPart);
+  assert.deepEqual(await page.evaluate(() => window.groupCalls), [local, local, local]);
+  const sent = await request(page);
+  assert.deepEqual(JSON.parse(sent.messages.at(-1).content), {
+    request: "By topic", language: "en", similarPages: [[1, 2]],
+    pages: [{ number: 1, title: "Board" }, { number: 2, title: "Orbit" }, { number: 3, title: "Local only" }],
+  });
+  assert.equal(sent.messages.length, 2);
+  assert.equal(sent.max_tokens, 4096);
+  assert.deepEqual(sent.plugins, [{ id: "web", enabled: false }]);
+  assert.doesNotMatch(JSON.stringify(sent), /indexed|embedding|private|mock-only|Optical notes|Confidential|Remote|Old note/);
+  await answer(page, suggestion(group(["Nature"], 1, 2)));
+  await button(page, "Review moves").click();
+  await review(page).getByText(/Move 2 · Keep 1 · New folders 1/).waitFor();
+  const turns = await page.evaluate(() => window.turns);
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].reply.stage.status, "pending");
+  assert.doesNotMatch(JSON.stringify(turns), /similarPages|indexed|private cache|mock-only|Confidential/);
+  assert.deepEqual(await page.evaluate(() => window.unexpected), []);
+}
+
+export async function testGroupingRace(page) {
+  const root = await startGrouping(page);
+  const semantic = check(root, "Semantic grouping");
+  await check(root, "Orbit").click();
+  await check(root, "Local only").click();
+  await semantic.click();
+  await root.getByText(/Select at least two pages/).waitFor();
+  assert.ok(await button(root, "Suggest folders").isDisabled());
+  assert.deepEqual(await page.evaluate(() => window.groupCalls), []);
+  await page.evaluate(() => { window.hold = true; });
+  await button(root, "Top-level pages only").click();
+  await page.waitForFunction(() => !!window.releaseGroup);
+  assert.ok(await button(root, "Suggest folders").isDisabled());
+  await check(root, "Board").click();
+  await page.evaluate(() => {
+    window.hold = false;
+    window.mockGroup = { indexed: [1, 2], groups: [] };
+    window.releaseGroup();
+  });
+  await root.getByText("2 of 2 pages indexed").waitFor();
+  assert.equal(await root.locator(".org-tag").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.groupCalls.at(-1).pages.map(p => p.id)), ["orbit", "local-only"]);
+  await button(root, "Suggest from titles").click();
+  await page.waitForFunction(() => !!window.sendPart);
+  assert.deepEqual(JSON.parse((await request(page)).messages.at(-1).content), {
+    request: "By topic", language: "en", pages: [{ number: 1, title: "Orbit" }, { number: 2, title: "Local only" }],
+  });
+  await answer(page, suggestion(group(["Reading"], 1, 2)));
+  await editor(page).fill("/organize Again");
+  await editor(page).press("Enter");
+  assert.equal(await semantic.getAttribute("aria-checked"), "false");
+  await page.evaluate(() => { window.mockGroup = { indexed: [1], groups: [[1, 2]] }; });
+  await semantic.click();
+  await root.getByText(/read the index/).waitFor();
+  assert.ok(await button(root, "Suggest folders").isDisabled());
+  await check(root, "Include card titles").click();
+  assert.equal(await semantic.getAttribute("aria-checked"), "false");
+  await page.evaluate(() => { window.mockGroup = { indexed: [1, 2, 3], groups: [[1, 2]] }; });
+  await semantic.click();
+  await root.getByText("3 of 3 pages indexed").waitFor();
+  await page.evaluate(() => { window.mockGroup = { indexed: [1, 2, 3], groups: [[1, 3]] }; });
+  await button(root, "Suggest folders").click();
+  await page.getByText(/local groups changed/).waitFor();
+  assert.equal(await editor(page).inputValue(), "/organize Again");
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
+  assert.equal(await page.evaluate(() => window.turns.length), 1);
+  assert.deepEqual(await page.evaluate(() => window.unexpected), []);
+}
+
+export async function testGroupingOff(page) {
+  const root = await startGrouping(page);
+  assert.ok(await check(root, "Semantic grouping").isDisabled());
+  await root.getByText("Semantic search is off").waitFor();
+  await button(root, "Suggest folders").click();
+  await page.waitForFunction(() => !!window.sendPart);
+  assert.doesNotMatch(JSON.stringify(await request(page)), /similarPages|Optical notes|Confidential/);
+  await answer(page, suggestion(group(["Reading"], 1, 2)));
+  assert.deepEqual(await page.evaluate(() => [window.groupCalls, window.unexpected]), [[], []]);
 }
 
 export async function testOrganization(page) {
@@ -83,6 +230,7 @@ export async function testOrganization(page) {
   await editor(page).press("Enter");
   const picker = select(page);
   await picker.waitFor();
+  assert.equal(await check(picker, "Semantic grouping").count(), 0);
   assert.equal(await check(picker, "Board").getAttribute("aria-checked"), "true");
   assert.equal(await check(picker, "Old note").getAttribute("aria-checked"), "false");
   assert.equal(await check(picker, "Remote").count(), 0);

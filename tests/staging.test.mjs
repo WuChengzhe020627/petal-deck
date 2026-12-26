@@ -76,6 +76,33 @@ test("Organizing pages requires a separate, bounded title selection without fold
   assert.doesNotMatch(JSON.stringify(payload), /Notebook|Album|Lab|Private|createdAt|first/);
 });
 
+test("Semantic page hints contain only disjoint selection numbers and never leak into the saved proposal", () => {
+  const { input, op, plan } = organizeSetup();
+  const send = similarPages => organizationRequest({ ...input, similarPages }, "router/test", "/organize", "en");
+  assert.deepEqual(send([]), send(undefined));
+  const similarPages = [[1, 3]];
+  const body = send(similarPages);
+  assert.deepEqual(JSON.parse(body.messages[1].content), {
+    request: "", language: "en", similarPages,
+    pages: [{ number: 1, title: "Group A" }, { number: 2, title: "Group B" }, { number: 3, title: "Group A" }],
+  });
+  assert.equal(body.max_tokens, 4096);
+  assert.equal(body.messages.length, 2);
+  assert.match(body.messages[0].content, /soft topic hints/);
+  assert.deepEqual(organizationFromResponse({ ...input, similarPages }, "router/test", [op]), plan);
+  for (const injected of [
+    null, false, "", 0, Array(1), [Array(2)], [[0, 1]], [[1, 4]], [[1, 2.5]], [[1, 1]], [[1]], [1, 2], [["p", 2]], [[]],
+    [[1, 2], [2, 3]], [{ group: 1, text: "leak" }], [[1, 2, { extra: "leak" }]], { headings: [] },
+  ]) assert.throws(() => send(injected));
+  assert.throws(() => organizationRequest({ ...input, similarPages, hints: new Map([["first", ["Secret"]]]) },
+    "router/test", "/organize", "en"));
+  const full = { ...input, pages: Array.from({ length: 100 }, (_, i) => ({ ...input.pages[0], id: String(i) })) };
+  const pairs = Array.from({ length: 50 }, (_, i) => [2 * i + 1, 2 * i + 2]);
+  const large = groups => organizationRequest({ ...full, similarPages: groups }, "router/test", "/organize", "en");
+  assert.equal(JSON.parse(large(pairs).messages[1].content).similarPages.length, 50);
+  assert.throws(() => large([[1, 2], [1, 4]]));
+});
+
 test("The organizer rejects mixed, duplicate, foreign and malformed references before creating a preview", () => {
   const { input, op, plan } = organizeSetup();
   const group = op.groups[0];

@@ -407,6 +407,7 @@ pub fn run() {
             lumen::revise_workspace_plan,
             lumen::resolve_workspace_plan,
             lumen::decide_organization,
+            lumen::page_groups,
             lumen::pending_chunks,
             lumen::store_embeddings,
             lumen::retrieve,

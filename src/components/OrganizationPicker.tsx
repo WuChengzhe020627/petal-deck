@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { Check, ChevronLeft, ChevronRight, FolderTree, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { usePageGroups } from "@/hooks/usePageGroups";
 import { observePageFade } from "@/lib/cardFade";
+import type { SaveQueue } from "@/lib/saveQueue";
 import {
   cardHints, maxPageBatch, organizationSources, organizationTokens, type OrganizationInput,
 } from "@/lib/pageOrganization";
@@ -14,6 +16,7 @@ import { folderChoices, locationName } from "./PlanLocation";
 import { Sheet, usePlanMotion } from "./PlanSheet";
 import { SettingsDrawer } from "./ui/SettingsDrawer";
 import { PetalTooltip } from "./ui/PetalTooltip";
+import { ContentHeight } from "./ui/ContentHeight";
 import "./organization.css";
 
 interface Props {
@@ -21,6 +24,9 @@ interface Props {
   pages: PageRecord[];
   cards: CardRecord[];
   model: string;
+  semanticModel?: string;
+  saves: SaveQueue;
+  indexVersion: number;
   onFinish: (selection?: OrganizationInput) => void;
 }
 
@@ -84,12 +90,15 @@ export function OrganizationRow({ children, index, reduced, className }: {
   return <div className={className} ref={ref} inert={!present} aria-hidden={!present}>{children}</div>;
 }
 
-function Picker({ space, pages, cards, model, reduced, onFinish }: Props & { space: SpaceRecord; reduced: boolean }) {
+function Picker({ space, pages, cards, model, semanticModel, saves, indexVersion, reduced, onFinish }:
+  Props & { space: SpaceRecord; reduced: boolean }) {
   const { t, locale } = useI18n();
   const [query, setQuery] = useState("");
   const [batch, setBatch] = useState(0);
   const [selectedOnly, setSelectedOnly] = useState(false);
-  const [include, setInclude] = useState(false);
+  const [mode, setMode] = useState<"titles" | "cards" | "semantic">("titles");
+  const include = mode === "cards";
+  const semantic = mode === "semantic" && !!semanticModel;
   const list = useRef<HTMLDivElement>(null);
   const root = t("sidebar.root");
   const rows = useMemo(() => {
@@ -103,6 +112,10 @@ function Picker({ space, pages, cards, model, reduced, onFinish }: Props & { spa
   const unfiled = rows.filter(r => !r.page.source);
   const [selected, select] = useState(() =>
     new Set((unfiled.length ? unfiled : rows).slice(0, maxPageBatch).map(r => r.page.id)));
+  const picked = useMemo(() => rows.filter(r => selected.has(r.page.id)).map(r => r.page), [rows, selected]);
+  const local = usePageGroups(space.id, semantic ? semanticModel : undefined, picked, cards, indexVersion, saves);
+  const blocked = !picked.length || (semantic && !local.data);
+  const titleFallback = semantic && local.data?.groups.length === 0;
   const text = query.trim().toLowerCase();
   const matched = rows.filter(r => (!selectedOnly || selected.has(r.page.id)) &&
     (!text || (r.page.title + " " + r.from).toLowerCase().includes(text)));
@@ -124,9 +137,12 @@ function Picker({ space, pages, cards, model, reduced, onFinish }: Props & { spa
 
   function submit() {
     const { id, name, createdAt } = space;
-    const picked = rows.filter(row => selected.has(row.page.id)).map(row => row.page);
-    if (picked.length && picked.length <= maxPageBatch)
-      onFinish({ target: { id, name, createdAt }, pages: picked, hints: include ? cardHints(picked, cards) : undefined });
+    if (blocked || picked.length > maxPageBatch) return;
+    onFinish({
+      target: { id, name, createdAt }, pages: picked,
+      hints: include ? cardHints(picked, cards) : undefined,
+      similarPages: semantic ? local.data?.groups : undefined,
+    });
   }
 
   return (
@@ -163,12 +179,43 @@ function Picker({ space, pages, cards, model, reduced, onFinish }: Props & { spa
               onClick={() => { if (selectedOnly) show(false); select(new Set()); }}>{t("organize.clear")}</button>
           </div>
           {rows.length > maxPageBatch && <p className="org-detail">{t("organize.limit", { n: maxPageBatch })}</p>}
-          <div className="petal-divider my-4" />
+          <div className="petal-divider my-3" />
           <button type="button" role="checkbox" aria-checked={include} aria-label={t("organize.include")}
-            className="org-hints" onClick={() => setInclude(!include)}>
+            className="org-hints" onClick={() => setMode(include ? "titles" : "cards")}>
             <Tick checked={include} />
             <span>{t("organize.include")}<span className="org-detail block">{t("organize.hint")}</span></span>
           </button>
+          {semanticModel !== undefined && (
+            <button type="button" role="checkbox" aria-checked={semantic} aria-label={t("organize.semantic")}
+              aria-description={t(semanticModel ? "organize.cache" : "organize.off")}
+              disabled={!semanticModel} className="org-hints mt-1.5"
+              onClick={() => setMode(semantic ? "titles" : "semantic")}>
+              <Tick checked={semantic} />
+              <span>{t("organize.semantic")}<span className="org-detail block">
+                {t(semanticModel ? "organize.cache" : "organize.off")}
+              </span></span>
+            </button>
+          )}
+          <AnimatePresence initial={false}>
+            {semantic && (
+              <SettingsDrawer className="org-coverage">
+                <ContentHeight>
+                  <div role="status" className="org-detail">
+                    {local.data ? <>
+                      <span className="font-medium tabular-nums text-(--ink-body)">
+                        {t("organize.coverage", { n: local.data.indexed.length, total: picked.length })}
+                      </span>
+                      <p className="petal-fade-in" key={local.data.groups.length}>
+                        {t(titleFallback ? "organize.noGroups" : "organize.groups", { n: local.data.groups.length })}
+                      </p>
+                    </> : <span className="petal-fade-in">
+                      {t(local.failed ? "organize.failed" : local.pending ? "organize.checking" : "organize.pair")}
+                    </span>}
+                  </div>
+                </ContentHeight>
+              </SettingsDrawer>
+            )}
+          </AnimatePresence>
         </aside>
         <div className="plan-pane org-picker">
           <PageFilter label={t("organize.search")} query={query} onChange={query => { setQuery(query); setBatch(0); }} />
@@ -178,13 +225,15 @@ function Picker({ space, pages, cards, model, reduced, onFinish }: Props & { spa
                 {visible.map(({ page, from }, index) => {
                   const checked = selected.has(page.id);
                   const names = hints?.get(page.id);
+                  const n = local.byId.get(page.id);
+                  const badge = checked && local.data && (n ? t("organize.groupBadge", { n }) : t("organize.titleOnly"));
                   return (
                     <motion.li key={page.id}
                       initial={reduced ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, pointerEvents: "none", transition: { duration: reduced ? 0 : 0.1 } }}
                       transition={reduced ? { duration: 0 } : surfaceTransition}>
                       <OrganizationRow index={index} reduced={reduced}>
-                        <button type="button" role="checkbox" aria-checked={checked} aria-description={from}
+                        <button type="button" role="checkbox" aria-checked={checked} aria-description={badge ? from + " · " + badge : from}
                           aria-label={page.title || t("canvas.untitledPage")} className="org-page"
                           disabled={!checked && full} onClick={() => {
                             const next = new Set(selected);
@@ -202,6 +251,13 @@ function Picker({ space, pages, cards, model, reduced, onFinish }: Props & { spa
                               </SettingsDrawer>}
                             </AnimatePresence>
                           </div>
+                          <AnimatePresence initial={false} mode="popLayout">
+                            {badge && <motion.span key={badge} aria-hidden className={n ? "org-tag" : "org-detail"}
+                              initial={reduced ? false : { opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.15 }}>
+                              {badge}
+                            </motion.span>}
+                          </AnimatePresence>
                         </button>
                       </OrganizationRow>
                     </motion.li>
@@ -232,10 +288,14 @@ function Picker({ space, pages, cards, model, reduced, onFinish }: Props & { spa
             onClick={() => show(true)}>{t("organize.hidden", { n: hidden })}</button>}
         </div>
         <div className="plan-actions">
-          <span className="flex-1 min-w-[190px]">{t("organize.private")}</span>
+          <span className="flex-1 min-w-[190px]">
+            <span className="petal-fade-in" key={String(semantic && !titleFallback)}>
+              {t(semantic && !titleFallback ? "organize.shareGroups" : "organize.private")}
+            </span>
+          </span>
           <button type="button" className="plan-button" onClick={() => onFinish()}>{t("sidebar.cancel")}</button>
-          <button type="button" className="plan-button plan-primary" disabled={!selected.size}
-            onClick={submit}>{t("organize.suggest")}</button>
+          <button type="button" className="plan-button plan-primary" disabled={blocked}
+            onClick={submit}>{t(titleFallback ? "organize.fromTitles" : "organize.suggest")}</button>
         </div>
       </footer>
     </>

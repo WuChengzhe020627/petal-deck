@@ -11,6 +11,9 @@ use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+mod groups;
+pub(crate) use groups::{GroupPage, PageGroups};
+
 const PASSAGE: usize = 1000;
 const OVERLAP: usize = 100;
 const BATCH: usize = 16;

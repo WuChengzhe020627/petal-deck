@@ -97,12 +97,20 @@ To use public sources, enable the globe before sending the initial request. Veri
 
 Open the Space you want to tidy. In Lumen choose **Plan pages → Organize pages**, or type `/organize Group by topic. Use at most two levels. Leave ambiguous pages where they are.`
 
-1. **Choose pages.** Send the draft to open the local picker. It starts with top-level pages, or the first batch if every page is already filed. Search by title or folder, select up to 100 pages and check **Show selected**. For generic page names, **Include card titles** adds up to three visible card titles per page.
-2. **Suggest folders.** Only this button sends a request. Lumen sends your instruction, numbered page titles (up to 120 characters each) and any opted-in card titles (48 characters each). This uses one chat request with at most 4,096 output tokens. The organizer skips web search, retrieval, attachments, paths, identifiers, page bodies and chat history. Turn off the globe and remove attachments first. Separate background indexing still follows your semantic search settings.
+1. **Choose pages.** Send the draft to open the local picker. It starts with top-level pages, or the first batch if every page is already filed. Search by title or folder, select up to 100 pages and check **Show selected**. Each new selection starts with page titles only. Optionally choose **Include card titles** (up to three visible titles per page, 48 characters each) or **Semantic grouping** (desktop). Choosing either clears the other.
+2. **Suggest folders.** This button sends your instruction, numbered page titles (up to 120 characters each) and the optional hints you reviewed. The organizer makes one chat request with at most 4,096 output tokens. It excludes attachments, paths, permanent IDs, page bodies, vectors, retrieval excerpts and chat history. Turn off the globe and remove attachments first.
 3. **Review moves.** Compare each original location with its proposed destination. The tree shows only checked pages. Uncheck anything you want to keep in place. Select a page to edit its path, point it at an existing folder or add up to four new levels beneath one. **Use for group** redirects the checked pages that shared its saved destination. Undo the group change or **Save changes** to keep a revised plan in **Recent**. All these edits are local.
 4. **Move pages.** Check the count on the button and confirm. This creates only the needed folders and moves the checked pages together, preserving page IDs, titles, order, cards and attachments. The open page stays open and old citations follow the new paths. **Discard** leaves your workspace unchanged.
 
 The proposal stays tied to the original Space even if you switch Spaces or use **Global**. If a page or its original path changed, uncheck it or request a new plan. If a folder name is already taken, select the existing folder explicitly or choose a different name. A conflict blocks the entire batch. No existing folder is merged or removed. Moving pages does not regenerate their contents or embeddings.
+
+#### Use existing embeddings
+
+With **Semantic search** already enabled, select at least two pages and check **Semantic grouping**. Lumen compares saved vectors for the selected pages on your computer. The picker shows coverage and marks similar pages with the same group number. A blank page, an incomplete index or a page without a clear match gets **Title only**. If no groups are found, **Suggest from titles** still works. If the reviewed groups change before sending, reopen the picker to check them.
+
+Group membership reveals which pages appear related. For example, `[[1,3],[2,4]]` suggests pairing pages 1 and 3, and pages 2 and 4. OpenRouter receives these temporary relationships with the titles. The model can follow your instructions over these hints. Descriptive titles still help it name folders, especially for pages covering several topics.
+
+The comparison needs no new embedding requests. The group numbers and a short explanation add some chat input tokens. Regular background indexing pauses in the picker and can resume separately in the current search scope. It can send unindexed text to OpenRouter and incur charges. Leave **Semantic search** and the embedding model unchanged to keep your cache.
 
 ## Local data
 

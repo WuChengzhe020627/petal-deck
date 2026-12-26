@@ -252,6 +252,8 @@ export function LumenPanel(props: LumenPanelProps) {
               resume();
             }} />
             <OrganizationPicker space={chat.picking} pages={props.pages} cards={props.cards}
+              saves={props.saves} indexVersion={props.indexVersion}
+              semanticModel={isTauriRuntime() ? (config.semanticSearch ? config.embeddingModel : "") : undefined}
               model={config.llmModel} onFinish={selection => {
                 chat.finishPicking(selection);
                 resume();

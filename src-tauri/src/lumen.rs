@@ -103,6 +103,16 @@ pub async fn decide_organization(
 }
 
 #[tauri::command]
+pub async fn page_groups(
+    app: AppHandle,
+    space_id: String,
+    model: String,
+    pages: Vec<rag::GroupPage>,
+) -> Result<rag::PageGroups, String> {
+    run_db(app, move |db| db.page_groups(&space_id, &model, &pages)).await
+}
+
+#[tauri::command]
 pub async fn pending_chunks(
     app: AppHandle,
     page_id: Option<String>,

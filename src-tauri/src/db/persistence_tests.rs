@@ -7,6 +7,8 @@ use std::{
 use tempfile::tempdir;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
+mod page_groups;
+
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 fn fixture(root: &Path) -> DbState {
