@@ -12,7 +12,7 @@ interface RailResizeOptions {
 export function useRailResize({
   side, width, collapsed, onWidthChange, onWidthCommit,
 }: RailResizeOptions) {
-  const [drag, setDrag] = useState<{ x: number; width: number } | null>(null);
+  const [drag, setDrag] = useState<{ x: number; width: number; limit: number } | null>(null);
   const preview = useEffectEvent(onWidthChange);
   const commit = useEffectEvent(onWidthCommit);
 
@@ -23,9 +23,13 @@ export function useRailResize({
       return;
     }
     let latest = drag.width;
+    const visible = Math.min(drag.limit, drag.width);
     const move = (event: MouseEvent) => {
       const dx = (event.clientX - drag.x) * (side === "left" ? 1 : -1);
-      const next = railWidth(side, drag.width + dx);
+      // Drag from the rendered edge. Pushing against the window limit or
+      // returning to the starting point preserves the wider preference.
+      const size = Math.min(drag.limit, railWidth(side, visible + dx));
+      const next = size === visible ? drag.width : size;
       if (latest === next) return;
       latest = next;
       preview(next);
@@ -46,10 +50,11 @@ export function useRailResize({
     return cleanup;
   }, [drag, side, collapsed]);
 
-  const startResize = (event: React.MouseEvent) => {
+  const startResize = (event: React.MouseEvent, available?: number) => {
     if (event.button !== 0 || collapsed || drag) return;
     event.preventDefault();
-    setDrag({ x: event.clientX, width });
+    const limit = available === undefined ? Infinity : railWidth(side, available);
+    setDrag({ x: event.clientX, width, limit });
   };
 
   return { resizing: !!drag && !collapsed, startResize };

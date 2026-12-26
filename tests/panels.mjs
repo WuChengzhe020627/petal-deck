@@ -138,6 +138,15 @@ export async function testPanels(page) {
 
   const handles = page.getByRole("separator");
   await resize(page, handles.first(), 340, 320);
+  // At 1000 px the right rail temporarily fits the available space. Its
+  // rounded preference must survive a resize of the other rail.
+  assert.equal((await page.locator("main").boundingBox()).width, 300);
+  assert.ok((await page.getByRole("region", { name: "Lumen" }).boundingBox()).width < 361);
+  await page.waitForFunction(() => {
+    const { config } = JSON.parse(localStorage.getItem("petaldeck.workspace.v1"));
+    return config.sidebarWidth === 320 && config.aiPanelWidth === 361;
+  });
+  await page.setViewportSize({ width: 1120, height: 640 });
   await resize(page, handles.last(), 361, 381);
   await page.waitForFunction(() => {
     const { config } = JSON.parse(localStorage.getItem("petaldeck.workspace.v1"));

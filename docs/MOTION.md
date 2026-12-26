@@ -25,7 +25,7 @@ Motion should make it clear what changed and where to continue working. An uncha
 | Edit a Note table | Let displaced cells settle over 200 ms. Keep input and column dragging synchronous. For a large grid fade the table once. | `noteTable.ts`, `NoteTableTools` |
 | Adjust a node or photograph | Follow the pointer without tweening during a drag. Keep diagram connections attached. Ease a reset and anchor image zoom to the pointer. | `FlowchartSize`, `useImageZoom` |
 | Switch a page or Space | Fade the previous page over 105 ms. Introduce the destination from 11 px below over 320 ms, slowing into place. | `MainCanvas` |
-| Change a panel or the canvas | Synchronize rails and grid over 260 ms. Track a resize directly, settling to the grid over 130 ms. Fade a removed card for 180 ms before contracting the grid over 290 ms. | `railTransition`, `BentoGrid` |
+| Change a panel or the canvas | Synchronize rails and grid over 260 ms. Fit the Lumen width to the live space beside the sidebar. Clip the panel during its own reveal so the text stays still. Track a resize directly, settling to the grid over 130 ms. Fade a removed card for 180 ms before contracting the grid over 290 ms. | `railTransition`, `BentoGrid` |
 | Drag at a canvas edge | Follow the card's bottom when it fits. Keep the grip visible on taller cards. After release, ease away spare height over 130–430 ms according to distance. A new grip freezes the current height. | `gridScroll` in `BentoGrid` |
 
 Use the constants in [motion.ts](../src/lib/motion.ts) for the shared springs and surface easing. Keep timing in one place for each pattern. Add a pattern here when a new interaction has different constraints.

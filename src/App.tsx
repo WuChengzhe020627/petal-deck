@@ -769,63 +769,65 @@ export function App() {
                 onOpenSettings={() => setSettingsOpen(true)}
               />
 
-              <MainCanvas
-                page={activePage}
-                cards={pageCards}
-                editMode={editMode}
-                matchedCardIds={matchedCardIds}
-                searchJump={searchJump}
-                findQuery={term}
-                fileMatches={files}
-                onFind={reportFind}
-                uploads={uploads}
-                onUpload={handleUpload}
-                onRenamePage={handleRenamePage}
-                onAddCard={(type) => void handleAddCard(type)}
-                onUpdateCard={handleUpdateCard}
-                onDuplicateCard={(id) => void handleDuplicateCard(id)}
-                onDeleteCard={(id) => void handleDeleteCard(id)}
-                onCommitLayout={handleCommitLayout}
-                onOpenLightbox={(items, index) =>
-                  setLightboxState({ items, index })
-                }
-              />
+              <div className="petal-work-area flex min-w-0 flex-1 [container-type:inline-size]">
+                <MainCanvas
+                  page={activePage}
+                  cards={pageCards}
+                  editMode={editMode}
+                  matchedCardIds={matchedCardIds}
+                  searchJump={searchJump}
+                  findQuery={term}
+                  fileMatches={files}
+                  onFind={reportFind}
+                  uploads={uploads}
+                  onUpload={handleUpload}
+                  onRenamePage={handleRenamePage}
+                  onAddCard={(type) => void handleAddCard(type)}
+                  onUpdateCard={handleUpdateCard}
+                  onDuplicateCard={(id) => void handleDuplicateCard(id)}
+                  onDeleteCard={(id) => void handleDeleteCard(id)}
+                  onCommitLayout={handleCommitLayout}
+                  onOpenLightbox={(items, index) =>
+                    setLightboxState({ items, index })
+                  }
+                />
 
-              <LumenPanel
-                config={config}
-                cards={cards}
-                pages={pages}
-                spaces={spaces}
-                pageId={activePage?.id ?? ""}
-                saves={saves}
-                vaultBusy={vaultBusy}
-                onUnfinished={setLumenUnfinished}
-                indexVersion={indexVersion}
-                onResolve={decideStage}
-                onWorkspaceDecision={decideWorkspace}
-                onJump={hit => {
-                  const card = liveCards.current.find(c => c.id === hit.cardId);
-                  if (!card) return;
-                  const mediaId = card.type === "media" ? (card.data as MediaCardData).items
-                    .find(item => (item.assetId ?? item.id) === hit.assetId)?.id : undefined;
-                  revealCard(hit.spaceId, hit.pageId, hit.cardId, mediaId);
-                }}
-                onWidthChange={(aiPanelWidth) =>
-                  setConfig((prev) => ({ ...prev, aiPanelWidth }))
-                }
-                onWidthCommit={(aiPanelWidth) =>
-                  updateConfig({ ...config, aiPanelWidth })
-                }
-                onSelectChatModel={(id) => {
-                  const chosen = config.chatModels.find((m) => m.id === id);
-                  updateConfig({
-                    ...config,
-                    activeChatModelId: id,
-                    llmModel: chosen?.modelId ?? config.llmModel,
-                  });
-                }}
-                onOpenSettings={() => setSettingsOpen(true)}
-              />
+                <LumenPanel
+                  config={config}
+                  cards={cards}
+                  pages={pages}
+                  spaces={spaces}
+                  pageId={activePage?.id ?? ""}
+                  saves={saves}
+                  vaultBusy={vaultBusy}
+                  onUnfinished={setLumenUnfinished}
+                  indexVersion={indexVersion}
+                  onResolve={decideStage}
+                  onWorkspaceDecision={decideWorkspace}
+                  onJump={hit => {
+                    const card = liveCards.current.find(c => c.id === hit.cardId);
+                    if (!card) return;
+                    const mediaId = card.type === "media" ? (card.data as MediaCardData).items
+                      .find(item => (item.assetId ?? item.id) === hit.assetId)?.id : undefined;
+                    revealCard(hit.spaceId, hit.pageId, hit.cardId, mediaId);
+                  }}
+                  onWidthChange={(aiPanelWidth) =>
+                    setConfig((prev) => ({ ...prev, aiPanelWidth }))
+                  }
+                  onWidthCommit={(aiPanelWidth) =>
+                    updateConfig({ ...config, aiPanelWidth })
+                  }
+                  onSelectChatModel={(id) => {
+                    const chosen = config.chatModels.find((m) => m.id === id);
+                    updateConfig({
+                      ...config,
+                      activeChatModelId: id,
+                      llmModel: chosen?.modelId ?? config.llmModel,
+                    });
+                  }}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                />
+              </div>
             </>
           )}
         </div>

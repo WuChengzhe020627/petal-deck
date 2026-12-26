@@ -14,7 +14,7 @@ import { after, before, describe, test } from "node:test";
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
 import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
-import { testRails } from "./rails.mjs";
+import { testRails, testNarrowCanvas } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
 import { testDesktopStartup, testDesktopExitFailures, testStaleModule } from "./desktopStartup.mjs";
@@ -428,6 +428,8 @@ for (const engine of [chromium, webkit]) {
     test("[motion] corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
     test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));
     test("[motion] sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
+    test("[motion] wide saved panels leave room for the page at minimum window size", async (t) =>
+      testNarrowCanvas(await open(t)));
     test("[motion] keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));
     test("pink presets and preserved legacy Space and card colors", async (t) => testPalette(await open(t)));
     test("caret menu, external note changes and undo", async (t) => testNote(await open(t)));

@@ -67,6 +67,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - **Main Canvas Island**: Flexible center area hosting the 12-column Bento grid for the active page. Maintain a 640 px minimum grid width when cards are present. Allow horizontal scrolling inside the canvas at narrower sizes. Keep card positions synchronized with rail resizing. Fade only edges with more content above or below, tapering from 32 px to zero at the boundary. Keep scrollbars clear. Fade out the previous page over 105 ms, then ease the incoming page up 11 px over 320 ms.
 - **Right Lumen AI Island (`360px` default, resizable `300px-540px`, collapsible with unified animation)**:
   - Fully enclosed rounded frosted white island matching the main canvas height, featuring the luminous lightbulb mark (`Lumen`).
+- At supported window sizes, reserve at least 300 px for the main canvas when both rails are open. Temporarily fit Lumen to the remaining width, restore the saved width as space returns and start drags at the visible edge.
 - Round and clamp rail widths before saving. End resizing on mouse release or window blur. Delay configuration writes by 340 ms and run database and configuration writes off the UI thread.
 - The Card and Lumen model menus use wrapping arrow navigation, Home, End and Enter. Escape returns focus to the trigger.
 - **Desktop Background & Tray Lifecycle**:

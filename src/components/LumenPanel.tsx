@@ -20,6 +20,7 @@ import { useButtonMenu } from "@/hooks/useButtonMenu";
 import { useRailResize } from "@/hooks/useRailResize";
 import { useI18n } from "@/i18n";
 import { railTransition, popoverMotion, selectionSpring } from "@/lib/motion";
+import { railSizes } from "@/lib/railWidth";
 import { useLumen, type LumenContext } from "@/hooks/useLumen";
 import { acceptedAttachments } from "@/lib/knowledge";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
@@ -35,6 +36,10 @@ interface LumenPanelProps extends LumenContext {
   onSelectChatModel: (id: string) => void;
   onOpenSettings: () => void;
 }
+
+// Reserve a readable strip of canvas and its 8 px divider. The container
+// excludes the sidebar, so the limit follows its animation on the same frame.
+const canvasAndGap = 300 + 8;
 
 // Measure a hidden copy of the text at the actual panel width. Never reset
 // the live textarea's height while typing, which loses the caret scroll.
@@ -146,6 +151,7 @@ function PlanMenu({ disabled, choose }: { disabled: boolean; choose: (prefix: st
 export function LumenPanel(props: LumenPanelProps) {
   const { config, onWidthChange, onWidthCommit, onSelectChatModel, onOpenSettings } = props;
   const { aiPanelCollapsed: collapsed, aiPanelWidth: width, chatModels, activeChatModelId } = config;
+  const fitted = `clamp(${railSizes.right.min}px, 100cqw - ${canvasAndGap}px, ${width}px)`;
   const { t } = useI18n();
   const prefersReduced = useReducedMotion();
   const chat = useLumen(props);
@@ -203,9 +209,10 @@ export function LumenPanel(props: LumenPanelProps) {
     <motion.div
       initial={false}
       animate={{
-        width: collapsed ? 0 : width + 8,
+        "--lumen-open": collapsed ? 0 : 1,
         opacity: collapsed ? 0 : 1,
       }}
+      style={{ width: `calc((${fitted} + 8px) * var(--lumen-open))` }}
       transition={resizing || prefersReduced ? { duration: 0 } : railTransition}
       inert={collapsed}
       className="h-full shrink-0 overflow-clip flex items-stretch"
@@ -213,7 +220,10 @@ export function LumenPanel(props: LumenPanelProps) {
     >
       {/* 8px concentric gap drag handle between Main Canvas and Lumen Island */}
       <div
-        onMouseDown={startResize}
+        onMouseDown={event => {
+          const area = event.currentTarget.closest<HTMLElement>(".petal-work-area");
+          startResize(event, area ? area.clientWidth - canvasAndGap : undefined);
+        }}
         role="separator"
         aria-orientation="vertical"
         className="w-[8px] shrink-0 cursor-col-resize flex items-center justify-center group"
@@ -223,7 +233,7 @@ export function LumenPanel(props: LumenPanelProps) {
 
       {/* Right Floating Frosted White Island */}
       <section
-        style={{ width }}
+        style={{ width: fitted }}
         aria-label={t("lumen.title")}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {

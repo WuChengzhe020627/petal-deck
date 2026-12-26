@@ -1,5 +1,76 @@
 import assert from "node:assert/strict";
 
+export async function testNarrowCanvas(page) {
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const snapshot = JSON.parse(localStorage.getItem(key));
+    Object.assign(snapshot.config, { sidebarWidth: 340, aiPanelWidth: 540, sidebarCollapsed: false });
+    localStorage.setItem(key, JSON.stringify(snapshot));
+  });
+  await page.setViewportSize({ width: 980, height: 640 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await page.locator(".petal-splash").waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Toggle Lumen" }).click();
+  const panel = page.getByRole("region", { name: "Lumen" });
+  await panel.waitFor();
+  await page.waitForFunction(() => document.querySelector("main").offsetWidth === 300);
+  assert.ok((await page.locator("main h1").boundingBox()).width >= 240);
+  const narrow = (await panel.boundingBox()).width;
+  assert.ok(narrow >= 300 && narrow < 340);
+
+  // Follow both dividers on every frame, including the point at which the
+  // saved width fits again. Closing Lumen should clip, not squeeze, its body.
+  for (const [name, open] of [["Toggle sidebar", false], ["Toggle sidebar", true],
+    ["Toggle Lumen", false], ["Toggle Lumen", true]]) {
+    const frames = await page.getByRole("button", { name, exact: true }).evaluate(async button => {
+      const main = document.querySelector("main");
+      const drawer = main.nextElementSibling;
+      const panel = drawer.querySelector("section");
+      const sample = () => [main, drawer, panel].map(el => el.getBoundingClientRect().width);
+      const frames = [sample()];
+      button.click();
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        frames.push(sample());
+      } while (performance.now() - start < 500);
+      return frames;
+    });
+    assert.ok(frames.every(([canvas]) => canvas >= 299), "canvas squeezed during motion");
+    const [from, to] = [frames[0][1], frames.at(-1)[1]].sort((a, b) => a - b);
+    assert.ok(frames.some(([, drawer]) => drawer > from + 1 && drawer < to - 1), name);
+    if (name === "Toggle Lumen") {
+      assert.ok(frames.every(([, , width]) => width === narrow));
+      assert.equal(frames.at(-1)[1], open ? narrow + 8 : 0);
+    } else {
+      assert.ok(frames.every(([, drawer, width]) => Math.abs(drawer - width - 8) < 1));
+      assert.equal(frames.at(-1)[2], open ? narrow : 540);
+    }
+  }
+
+  // A drag starts at the visible edge, even if the preferred width is much
+  // larger. Dragging into the limit alone must not rewrite that preference.
+  await page.setViewportSize({ width: 1040, height: 640 });
+  const handle = panel.locator("..").getByRole("separator");
+  const drag = async dx => {
+    const box = await handle.boundingBox();
+    await page.mouse.move(box.x + 4, 150);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 4 + dx, 150);
+    await page.mouse.up();
+  };
+  const width = (await panel.boundingBox()).width;
+  await drag(-30);
+  await page.setViewportSize({ width: 1360, height: 860 });
+  assert.equal((await panel.boundingBox()).width, 540);
+  await page.setViewportSize({ width: 1040, height: 640 });
+  await drag(24);
+  await page.waitForFunction(expected =>
+    JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).config.aiPanelWidth === expected, width - 24);
+  assert.equal((await panel.boundingBox()).width, width - 24);
+}
+
 // Sampling only the end state misses the browser clamping a nonzero scrollLeft
 // back to zero during the last few pixels of expansion.
 async function toggleDrawer(page, opening) {
