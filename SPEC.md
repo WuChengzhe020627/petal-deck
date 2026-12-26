@@ -226,6 +226,14 @@ In Edit, offer insertion between links, metrics, timeline events, directory entr
 - Show the model, request count, output token limit, remaining estimate and spent or reserved amount. Default to a $0.20 estimate for page generation alone. Require an explicit opt-out to proceed without dollar checks. Preflight all remaining pages, limit provider rates, persist a reservation before dispatch and account for reported costs or outstanding estimates. Keep completed pages after interruption. Never retry automatically.
 - Only **Apply plan** may publish the new structure. Serialize it with pending saves. Verify the persisted proposal and destination again in SQLite, insert new content, index cards and record the decision in one transaction. Never merge a conflicting folder or overwrite an existing card. Reject incomplete or stale proposals. A replay must neither duplicate data nor replace subsequent edits.
 
+### 6.6 Organizing existing pages
+
+- Route `/organize` and clear requests to classify existing pages to a local picker, including queued requests. Bind the selection to the active Space independently of retrieval scope. Require explicit consent for up to 100 page titles and a separate opt-in for up to three visible card titles per page.
+- Limit the instruction to 1,200 characters, page labels to 120 and card labels to 48. Send one isolated request with a 4,096 token output cap. Use temporary ordinals. Exclude stable IDs, folder paths, previous turns, content, attachments, retrieval and web tools. Exclude organizing turns from future chat context.
+- Accept one `organize_pages` operation with unique, in-range integer ordinals and paths of one to four new levels. Treat omitted pages as skipped. Keep source identities, creation times and full source branches immutable throughout review. Allow local inclusion changes, manual folder selection, reversible destination changes by group, and an explicit saved revision.
+- Show original and proposed paths, a tree of checked pages, new and existing destinations, counts and actionable conflicts. Never infer an existing folder from a name. Preserve the current Space, page and live editor on confirmation. Keep recorded decisions readable without replay.
+- Serialize confirmation with pending writes. Recheck the stored proposal, original Space, selected pages and branches, destination ancestry, name collisions and depth limits in one SQLite transaction. Update only folder membership, any newly required folder records and the chat decision. Preserve order, content, timestamps, indexes and attachments. Fail the entire batch on conflict or write error. Discard must remain possible after a source disappears.
+
 ---
 
 ## 7. CI/CD & Auto-Updater

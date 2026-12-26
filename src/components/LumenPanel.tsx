@@ -25,6 +25,7 @@ import { useLumen, type LumenContext } from "@/hooks/useLumen";
 import { acceptedAttachments } from "@/lib/knowledge";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import { RecentChats, Transcript, WorkspaceFiles } from "./LumenConversation";
+import { OrganizationPicker } from "./OrganizationPicker";
 import { ContentHeight } from "./ui/ContentHeight";
 import { LumenMark } from "./LumenMark";
 import { PetalTooltip } from "./ui/PetalTooltip";
@@ -130,13 +131,13 @@ function PlanMenu({ disabled, choose }: { disabled: boolean; choose: (prefix: st
       <AnimatePresence>
         {menu.open && !disabled && (
           <motion.div {...popoverMotion(reduced)} style={{ transformOrigin: "top right" }}
-            className="absolute right-0 top-9 z-40 w-[212px] petal-popover rounded-[14px] p-1.5">
+            className="absolute right-0 top-9 z-40 w-[226px] petal-popover rounded-[14px] p-1.5">
             <div {...menu.listProps}>
-              {["/space", "/pages"].map(prefix => (
+              {["/space", "/pages", "/organize"].map(prefix => (
                 <button key={prefix} {...menu.itemProps} type="button" role="menuitem"
                   className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[12px] text-(--ink-primary) hover:bg-(--accent-soft) focus:bg-(--accent-soft) transition-colors"
                   onClick={() => { menu.dismiss(); choose(prefix); }}>
-                  {t(prefix === "/space" ? "lumen.planNew" : "lumen.planHere")}
+                  {t(prefix === "/space" ? "lumen.planNew" : prefix === "/pages" ? "lumen.planHere" : "organize.heading")}
                   <span aria-hidden className="text-[11px] text-(--ink-muted)">{prefix}</span>
                 </button>
               ))}
@@ -247,9 +248,14 @@ export function LumenPanel(props: LumenPanelProps) {
           <div className="h-11 px-3.5 flex items-center justify-between">
             <RecentChats key={String(collapsed)} chat={chat} />
             <PlanMenu key={"plan-" + collapsed} disabled={busy} choose={prefix => {
-              setDraft(prefix + " " + draft.trimStart().replace(/^\/(?:space|pages)(?:\s+|$)/i, ""));
+              setDraft(prefix + " " + draft.trimStart().replace(/^\/(?:space|pages|organize)(?:\s+|$)/i, ""));
               resume();
             }} />
+            <OrganizationPicker space={chat.picking} pages={props.pages} cards={props.cards}
+              model={config.llmModel} onFinish={selection => {
+                chat.finishPicking(selection);
+                resume();
+              }} />
             <PetalTooltip label={t("lumen.newChat")}>
               <button
                 type="button"

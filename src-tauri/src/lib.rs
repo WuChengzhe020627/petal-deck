@@ -406,6 +406,7 @@ pub fn run() {
             lumen::resolve_stage,
             lumen::revise_workspace_plan,
             lumen::resolve_workspace_plan,
+            lumen::decide_organization,
             lumen::pending_chunks,
             lumen::store_embeddings,
             lumen::retrieve,

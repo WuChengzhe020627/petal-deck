@@ -522,51 +522,8 @@ impl DbState {
             .lock()
             .map_err(|_| "Database lock poisoned".to_string())?;
 
-        let mut spaces_stmt = conn
-            .prepare(
-                "SELECT id, name, icon, accent, order_index, created_at, updated_at, folders_json
-                 FROM spaces ORDER BY order_index ASC, created_at ASC",
-            )
-            .map_err(|e| e.to_string())?;
-        let spaces = spaces_stmt
-            .query_map([], |row| {
-                Ok(SpaceRecord {
-                    folders: navigation::read(row, 7)?,
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    icon: row.get(2)?,
-                    accent: row.get(3)?,
-                    order_index: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            })
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-
-        let mut pages_stmt = conn
-            .prepare(
-                "SELECT id, space_id, title, icon, order_index, created_at, updated_at, folder_id
-                 FROM pages ORDER BY order_index ASC, created_at ASC",
-            )
-            .map_err(|e| e.to_string())?;
-        let pages = pages_stmt
-            .query_map([], |row| {
-                Ok(PageRecord {
-                    folder_id: row.get(7)?,
-                    id: row.get(0)?,
-                    space_id: row.get(1)?,
-                    title: row.get(2)?,
-                    icon: row.get(3)?,
-                    order_index: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            })
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
+        let navigation::Snapshot { spaces, pages } =
+            navigation::snapshot(&conn).map_err(|e| e.to_string())?;
 
         let mut cards_stmt = conn
             .prepare(

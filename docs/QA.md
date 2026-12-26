@@ -68,6 +68,12 @@ When independent reviewers are available and authorized, give one reviewer the m
 - Test an unavailable price, an insufficient budget, a stopped request, a missing cost and a failed page. Count calls and inspect their payloads. Verify that retries require an action, completed pages survive reload and no raw attachment, unrelated history or second search reaches page generation. Check that removing all unfinished pages still permits review of the completed subset.
 - Confirm that the preview cannot edit data or follow a link. Discard and reload. Try a forged operation, a deleted destination, concurrent edits, duplicate Apply and a simulated write failure. Inspect the actual database, full-text hits, chunks, chat decision and ZIP round-trip in an isolated directory. See [workspacePlan.mjs](../tests/workspacePlan.mjs), [staging.test.mjs](../tests/staging.test.mjs) and [native tests](../src-tauri/src/db/chat/tests/workspace.rs).
 
+## Organizing existing pages
+
+- Try `/organize` directly, from **Plan pages** and as a queued follow-up. Filter across batches, clear the filter with Escape and review hidden selections. Check request count before and after **Suggest folders**. Inspect the numbered labels and optional headings. Exercise Stop, retry, malformed groups, repeated ordinals and mixed operations.
+- Compare the tree and both paths. Sample intermediate frames while checking and unchecking a row, showing and hiding the destination editor, and switching between details and overview. Test reduced motion. Edit one path, redirect a group under a selected parent, undo, save and reopen. A hidden selection in filtered details must be reviewable before confirmation.
+- Switch Spaces while waiting, follow an earlier citation after moving and check the original editor stays mounted when its page moves. Rename a source, change an ancestor, collide with a saved page, remove a destination and edit a note in the debounce window. Verify the whole batch, replay, rollback and restored ZIP in [browser tests](../tests/organization.mjs) and [isolated native tests](../src-tauri/src/db/chat/tests/organization.rs).
+
 ## Delivery
 
 Record what passed, the actual test scope, unresolved risks, the pushed commit and the matching workflow run. Check both platform jobs. Retry genuine infrastructure failures on the same run. Investigate a code or test failure before retrying. Keep this review separate from publishing a release or changing signing credentials.

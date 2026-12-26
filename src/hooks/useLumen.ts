@@ -10,6 +10,7 @@ import {
   reviseWorkspacePlan,
   type Message,
   type Decision,
+  type OrganizationResult,
   type Session,
   type Scope,
   type Citation,
@@ -27,6 +28,10 @@ import {
 } from "@/lib/knowledge";
 import { buildRequest, errorFor, planMode, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
 import { planConflict, planFromResponse, type PlanAction, type WorkspacePlan } from "@/lib/workspacePlan";
+import {
+  organizationFromResponse, organizationRequest, organizeIntent, sameTarget,
+  type Organization, type OrganizationAction, type OrganizationInput,
+} from "@/lib/pageOrganization";
 import { generatePages, PlanError, type PlanIssue } from "@/lib/planGeneration";
 import { composer, emptyComposer } from "@/lib/lumenComposer";
 import { searchWeb, WebSearchError, type WebResult } from "@/lib/lumenWeb";
@@ -44,12 +49,19 @@ export interface LumenContext {
   vaultBusy: boolean;
   indexVersion: number;
   onJump: (hit: Citation) => void;
+  onOpenPage: (spaceId: string, pageId: string) => void;
   onResolve: (message: Message, apply: boolean, confirmedDeletions: number) => Promise<Decision>;
   onWorkspaceDecision: (id: string, plan: WorkspacePlan, apply: boolean) => Promise<Decision>;
+  onOrganizationDecision: (id: string, expected: Organization, next: Organization,
+    action: OrganizationAction) => Promise<OrganizationResult>;
 }
 
 type Issue =
   | "planTopic"
+  | "organizePrivate"
+  | "organizeInvalid"
+  | "organizeLong"
+  | "planChanged"
   | FileIssue
   | StreamIssue
   | "storage"
@@ -79,6 +91,7 @@ export function useLumen(ctx: LumenContext) {
   const [error, setError] = useState<Issue>();
   const [conflict, setConflict] = useState("");
   const [generating, setGenerating] = useState("");
+  const [picking, setPicking] = useState<SpaceRecord>();
   const [planFailure, setPlanFailure] = useState<{ id: string; issue: PlanIssue }>();
   const [busy, setBusy] = useState(false);
   const [stream, setStream] = useState<string>();
@@ -213,6 +226,7 @@ export function useLumen(ctx: LumenContext) {
     dispatch({ type: "clear" });
     setError(undefined);
     setConflict("");
+    setPicking(undefined);
     setPlanFailure(undefined);
     changeScope(session?.scope === "global" ? "global" : "page");
   }
@@ -295,7 +309,7 @@ export function useLumen(ctx: LumenContext) {
     } else void send();
   }
 
-  async function send() {
+  async function send(organization?: OrganizationInput) {
     const query = redact(draft.trim(), key);
     const mode = planMode(query);
     if (mode && !/\s/.test(query)) {
@@ -309,6 +323,30 @@ export function useLumen(ctx: LumenContext) {
       if (!key) setError("needKey");
       else if (page && query) setError("onlineModel");
       return;
+    }
+    const origin = ctx.spaces.find(s => s.id === page.spaceId);
+    const organize = organizeIntent(query);
+    if (organize || organization) {
+      // The send button opens a local preflight first, even for queued
+      // requests. Never carry regular retrieval or web scope into this call.
+      dispatch({ type: "pause" });
+      if (!organize || !origin || (organization && !sameTarget(origin, organization.target))) {
+        setError("planChanged");
+        return;
+      }
+      if (files.length || web) {
+        setError("organizePrivate");
+        return;
+      }
+      if ([...query].length > 1200) {
+        setError("organizeLong");
+        return;
+      }
+      if (!organization) {
+        setError(undefined);
+        setPicking(origin);
+        return;
+      }
     }
     if (!lock()) return;
     const task = new AbortController();
@@ -334,7 +372,7 @@ export function useLumen(ctx: LumenContext) {
       content: query,
       stage: null,
       createdAt: now,
-      citations: { scope, pageId, sources: [], files: files.map((f) => redact(f.name, key)), searched: web },
+      citations: { scope, pageId, sources: [], organization: organize, files: files.map((f) => redact(f.name, key)), searched: web },
     };
     const pending: Message = {
       id: crypto.randomUUID(),
@@ -343,7 +381,7 @@ export function useLumen(ctx: LumenContext) {
       content: "",
       stage: null,
       createdAt: now + 1,
-      citations: { scope, pageId, sources: [] },
+      citations: { scope, pageId, sources: [], organization: organize },
     };
     let partial = "";
     let stored = false;
@@ -365,7 +403,7 @@ export function useLumen(ctx: LumenContext) {
       const reply: Message = {
         ...pending,
         createdAt: Math.max(now + 1, Date.now()),
-        citations: { scope, pageId, sources: [], ...meta },
+        citations: { ...pending.citations, ...meta },
         ...data,
       };
       const updated = { ...session, updatedAt: reply.createdAt };
@@ -393,6 +431,23 @@ export function useLumen(ctx: LumenContext) {
     setStream("");
     dispatch({ type: "start" });
     try {
+      if (organization) {
+        await saves.flush();
+        signal.throwIfAborted();
+        const request = organizationRequest(organization, config.llmModel, query, config.locale);
+        failure = "organizeInvalid";
+        if (JSON.stringify(organization).includes(key) || JSON.stringify(request).includes(key)) throw new Error();
+        failure = "network";
+        const { answer, operations } = await streamAnswer(request, key, signal, progress);
+        signal.throwIfAborted();
+        failure = "organizeInvalid";
+        const stage = organizationFromResponse(organization, config.llmModel, operations);
+        if (JSON.stringify(stage).includes(key)) throw new Error();
+        failure = "storage";
+        await persist({ content: answer, stage }, {});
+        dispatch({ type: "pause" });
+        return;
+      }
       const attached: Citation[] = [];
       for (const f of files) {
         if (!f.cardId) continue;
@@ -473,7 +528,6 @@ export function useLumen(ctx: LumenContext) {
       const { answer, operations } = await streamAnswer(request.body, key, signal, progress);
       signal.throwIfAborted();
       failure = "invalidStage";
-      const origin = ctx.spaces.find(s => s.id === page.spaceId);
       const plan = origin && planFromResponse(operations, origin, config.llmModel);
       if (mode && operations.length && (!plan || plan.target.fresh !== (mode === "new"))) throw new Error();
       const stage = plan ?? (operations.length
@@ -567,8 +621,27 @@ export function useLumen(ctx: LumenContext) {
     }
   }
 
+  async function reviewMoves(message: Message, draft: Organization, action: OrganizationAction) {
+    const expected = message.stage;
+    if (!expected || !("kind" in expected) || expected.kind !== "organization" ||
+        expected.status !== "pending" || !lock()) return;
+    setPlanFailure(undefined);
+    try {
+      if (action !== "discard" && key && JSON.stringify(draft).includes(key)) throw new PlanError("planInvalid");
+      const status = await ctx.onOrganizationDecision(message.id, expected, draft, action);
+      if (status === "conflict") throw new PlanError("planChanged");
+      const stage = status === "saved" ? draft : { ...draft, status };
+      setMessages(prev => prev.map(m => m.id === message.id ? { ...m, stage } : m));
+    } catch (error) {
+      setPlanFailure({ id: message.id, issue: error instanceof PlanError ? error.issue : "storage" });
+    } finally {
+      unlock();
+    }
+  }
+
   async function runPlan(message: Message, draft: WorkspacePlan, action: PlanAction) {
-    if (!message.stage || !("kind" in message.stage) || message.stage.status !== "pending" || !lock()) return;
+    if (!message.stage || !("kind" in message.stage) || message.stage.kind !== "workspace" ||
+        message.stage.status !== "pending" || !lock()) return;
     let stored = message.stage;
     const id = message.id;
     const task = new AbortController();
@@ -686,6 +759,12 @@ export function useLumen(ctx: LumenContext) {
     jump,
     decide,
     generating,
+    picking,
+    finishPicking: (input?: OrganizationInput) => {
+      setPicking(undefined);
+      if (input) void send(input);
+    },
+    reviewMoves,
     runPlan,
     planFailure,
     conflict,

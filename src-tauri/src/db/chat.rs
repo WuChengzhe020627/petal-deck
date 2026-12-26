@@ -8,7 +8,10 @@ use std::collections::{HashMap, HashSet};
 
 mod markdown;
 mod note;
+mod organization;
+mod paths;
 mod workspace;
+pub(crate) use organization::OrganizationDecision;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,7 +119,10 @@ impl DbState {
                     .get::<_, Option<String>>(4)?
                     .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
                     .filter(|v| {
-                        role == "assistant" && (proposal(v).is_some() || workspace::valid(v))
+                        role == "assistant"
+                            && (proposal(v).is_some()
+                                || workspace::valid(v)
+                                || organization::valid(v))
                     });
                 Ok(Message {
                     id: r.get(0)?,
@@ -169,7 +175,8 @@ impl DbState {
             if let Some(stage) = &reply.stage {
                 let target_matches = proposal(stage).is_some_and(|plan|
                     plan.page_id == session.page_id && plan.space_id == session.space_id)
-                    || workspace::initial(stage, &session.space_id);
+                    || workspace::initial(stage, &session.space_id)
+                    || organization::initial(stage, &session.space_id);
                 if stage["status"] != "pending" || reply.citations["stopped"] == true
                     || !target_matches
                 {
@@ -687,6 +694,7 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
+    mod organization;
     mod workspace;
 
     fn session() -> Session {

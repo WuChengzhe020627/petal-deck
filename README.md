@@ -12,6 +12,8 @@ Drag a page onto a folder to put it there, above or below a sibling to reorder i
 
 Search results and Lumen citations show the current path. Selecting one reveals the page even inside a collapsed branch. Folders organize a Space locally. **Current Page** still addresses one page, and **Global** searches across Spaces.
 
+To group many pages at once, try [Organize pages in Lumen](#organize-existing-pages). Review the proposed folder tree before moving anything.
+
 ## Working with cards
 
 Choose **Card** to add a rich note, matrix, media vault, directory, flowchart, timeline, accordion handbook, metric or bookmark. Use **Edit** to arrange and change cards. **Done** returns to reading. In a flowchart, double-click open space to add a node, drag between handles to connect nodes, and select a node or connection to edit it.
@@ -90,6 +92,17 @@ The picker works locally. Neither the folder list nor a selected branch and its 
 Each plan allows up to 8 pages, 4 new folder levels, 1–6 cards per page, 24 cards total and 16 page generation attempts including retries. The default $0.20 budget covers estimated page generation only. The initial planning turn, optional web search and semantic indexing are billed separately. The app checks the estimated cost of all remaining pages before each request. It reserves the estimate until reported usage arrives. An interrupted request may still cost money. Actual charges can differ. If prices are unavailable, try again later or explicitly choose **Use request limit only** to proceed without a dollar limit.
 
 To use public sources, enable the globe before sending the initial request. Verify the domains and facts in the outline. Each page request uses its title, path, card count, brief and up to three relevant citation excerpts or web source labels. It does not repeat the search, upload the attachments again or include the full conversation. Treat briefs as data that will be sent to the selected model.
+
+### Organize existing pages
+
+Open the Space you want to tidy. In Lumen choose **Plan pages → Organize pages**, or type `/organize Group by topic. Use at most two levels. Leave ambiguous pages where they are.`
+
+1. **Choose pages.** Send the draft to open the local picker. It starts with top-level pages, or the first batch if every page is already filed. Search by title or folder, select up to 100 pages and check **Show selected**. For generic page names, **Include card titles** adds up to three visible card titles per page.
+2. **Suggest folders.** Only this button sends a request. Lumen sends your instruction, numbered page titles (up to 120 characters each) and any opted-in card titles (48 characters each). This uses one chat request with at most 4,096 output tokens. The organizer skips web search, retrieval, attachments, paths, identifiers, page bodies and chat history. Turn off the globe and remove attachments first. Separate background indexing still follows your semantic search settings.
+3. **Review moves.** Compare each original location with its proposed destination. The tree shows only checked pages. Uncheck anything you want to keep in place. Select a page to edit its path, point it at an existing folder or add up to four new levels beneath one. **Use for group** redirects the checked pages that shared its saved destination. Undo the group change or **Save changes** to keep a revised plan in **Recent**. All these edits are local.
+4. **Move pages.** Check the count on the button and confirm. This creates only the needed folders and moves the checked pages together, preserving page IDs, titles, order, cards and attachments. The open page stays open and old citations follow the new paths. **Discard** leaves your workspace unchanged.
+
+The proposal stays tied to the original Space even if you switch Spaces or use **Global**. If a page or its original path changed, uncheck it or request a new plan. If a folder name is already taken, select the existing folder explicitly or choose a different name. A conflict blocks the entire batch. No existing folder is merged or removed. Moving pages does not regenerate their contents or embeddings.
 
 ## Local data
 

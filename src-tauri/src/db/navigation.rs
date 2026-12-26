@@ -1,9 +1,59 @@
 //! Folder trees are small per-space metadata. Never change page IDs or move
 //! content between spaces as a side effect of arranging the sidebar.
-use super::{Connection, DbState};
+use super::{Connection, DbState, PageRecord, SpaceRecord};
 use rusqlite::{params, types::Type, Error};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+
+// A page move returns only the committed sidebar. Leave card editors, assets
+// and the full-text index alone, including on a large workspace.
+#[derive(Serialize)]
+pub(crate) struct Snapshot {
+    pub spaces: Vec<SpaceRecord>,
+    pub pages: Vec<PageRecord>,
+}
+
+pub(super) fn snapshot(conn: &Connection) -> rusqlite::Result<Snapshot> {
+    let mut spaces_stmt = conn.prepare(
+        "SELECT id, name, icon, accent, order_index, created_at, updated_at, folders_json
+                 FROM spaces ORDER BY order_index ASC, created_at ASC",
+    )?;
+    let spaces = spaces_stmt
+        .query_map([], |row| {
+            Ok(SpaceRecord {
+                folders: read(row, 7)?,
+                id: row.get(0)?,
+                name: row.get(1)?,
+                icon: row.get(2)?,
+                accent: row.get(3)?,
+                order_index: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut pages_stmt = conn.prepare(
+        "SELECT id, space_id, title, icon, order_index, created_at, updated_at, folder_id
+                 FROM pages ORDER BY order_index ASC, created_at ASC",
+    )?;
+    let pages = pages_stmt
+        .query_map([], |row| {
+            Ok(PageRecord {
+                folder_id: row.get(7)?,
+                id: row.get(0)?,
+                space_id: row.get(1)?,
+                title: row.get(2)?,
+                icon: row.get(3)?,
+                order_index: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(Snapshot { spaces, pages })
+}
 
 pub(super) const MAX_FOLDER_DEPTH: usize = 64;
 

@@ -18,6 +18,7 @@ PetalDeck is a local-first Tauri desktop workspace for Windows and macOS. The th
 | Editing and search | `NoteCard.tsx`, `usePageFind.ts`, `workspaceSearch.ts`, `revealSearchResult.ts`, `assetSearch.ts`. Protect the caret, IME, rich marks and selection. Keep the displayed order and find targets consistent. |
 | Lumen and models | `useLumen.ts`, `LumenPanel.tsx`, `LumenConversation.tsx`, `MorphingModelPicker.tsx`, `FilterOption.tsx`. Keep private context scoped, model search local until requested, and web search opt-in. Test stop, restore, queued follow-ups and switching sessions. |
 | Proposals and retrieval | `staging.ts`, `StagingPreview.tsx`, `src-tauri/src/db/{chat,index,rag}.rs`. Validate live baselines and stored state. Require explicit Apply. Preserve nested IDs and unknown fields, use a transaction and invalidate stale citations. |
+| Existing page organization | `pageOrganization.ts`, `OrganizationPicker.tsx`, `OrganizationView.tsx`, `db/chat/{organization,paths}.rs`. Scope the picker to one Space. Keep source identities local, review paths before moving, and commit only new folders, page locations and the decision. See [QA](QA.md#organizing-existing-pages). |
 | Files and backup | `src-tauri/src/vault.rs`, `src-tauri/src/db/{extract,media}.rs`, `src/lib/assetTypes.json`. Keep the seven snapshot tables backward compatible. Use temporary test folders. Protect the API key and preserve binary IPC, asset previews and worker search. |
 
 ## Operating notes

@@ -1,14 +1,14 @@
 //! Workspace drafts live only on their assistant turn. A generation checkpoint
 //! updates that one row. Only the final, reviewed snapshot can create records.
+use super::paths::{name, valid_path, FolderPart, FolderTree};
 use super::{
     apply_changes, contains_key, matching_stage, same_json, validate_proposal, CardRecord, Change,
     DbState, Proposal, StorageResult,
 };
-use crate::db::{navigation, FolderRecord};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -38,13 +38,6 @@ struct Target {
     created_at: i64,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct FolderPart {
-    id: String,
-    name: String,
-}
-
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Page {
@@ -62,29 +55,6 @@ struct Page {
 impl Page {
     fn folder_id(&self) -> Option<&str> {
         self.existing_folder.as_ref()?.last().map(|p| p.id.as_str())
-    }
-
-    fn valid_destination(&self, fresh: bool) -> bool {
-        if self.path.len() > 4 || !self.path.iter().all(|s| name(s) && !s.contains('/')) {
-            return false;
-        }
-        let Some(branch) = &self.existing_folder else {
-            return true;
-        };
-        if fresh
-            || branch.is_empty()
-            || branch.len() + self.path.len() > navigation::MAX_FOLDER_DEPTH
-        {
-            return false;
-        }
-        let mut seen = HashSet::new();
-        branch.iter().all(|part| {
-            !part.id.trim().is_empty()
-                && !part.id.contains('\0')
-                && seen.insert(&part.id)
-                && !part.name.trim().is_empty()
-                && !part.name.contains('\0')
-        })
     }
 
     // Construct additions ourselves. A saved draft cannot describe an edit
@@ -113,14 +83,6 @@ fn uuid(id: &str) -> bool {
     Uuid::parse_str(id).is_ok_and(|u| {
         u.get_version_num() == 4 && u.get_variant() == uuid::Variant::RFC4122 && u.to_string() == id
     })
-}
-
-fn name(s: &str) -> bool {
-    !s.is_empty()
-        && s.trim() == s
-        && s.chars().count() <= 80
-        && !s.contains(char::is_control)
-        && !s.contains(['\u{2028}', '\u{2029}'])
 }
 
 fn safe(n: i64) -> bool {
@@ -225,7 +187,8 @@ impl Plan {
             if !uuid(&page.id)
                 || !ids.insert(&page.id)
                 || !name(&page.title)
-                || !page.valid_destination(plan.target.fresh)
+                || (plan.target.fresh && page.existing_folder.is_some())
+                || !valid_path(page.existing_folder.as_deref(), &page.path)
                 || !names.insert((page.folder_id(), &page.path, &page.title))
                 || page.brief.trim().is_empty()
                 || page.brief.contains('\0')
@@ -443,46 +406,17 @@ impl DbState {
 
 // A saved ID is scoped to its Space. Compare the complete selected branch
 // so a moved ancestor or a same-named replacement cannot redirect an insert.
-fn current_destinations(
-    db: &Connection,
-    plan: &Plan,
-) -> StorageResult<Option<(Vec<FolderRecord>, String)>> {
+fn current_destinations(db: &Connection, plan: &Plan) -> StorageResult<Option<FolderTree>> {
     let target = &plan.target;
-    let Some((folders, original)) = db
-        .query_row(
-            "SELECT folders_json FROM spaces WHERE id=?1 AND name=?2 AND created_at=?3",
-            params![target.id, target.name, target.created_at],
-            |r| Ok((navigation::read(r, 0)?, r.get::<_, String>(0)?)),
-        )
-        .optional()?
-    else {
+    let Some(tree) = FolderTree::read(db, &target.id, &target.name, target.created_at)? else {
         return Ok(None);
     };
-    let by_id: HashMap<_, _> = folders.iter().map(|f| (f.id.as_str(), f)).collect();
     let mut destinations = HashSet::new();
     for page in &plan.pages {
-        if let Some(branch) = &page.existing_folder {
-            let mut parent = None;
-            for part in branch {
-                let Some(folder) = by_id.get(part.id.as_str()) else {
-                    return Ok(None);
-                };
-                if folder.name != part.name || folder.parent_id.as_deref() != parent {
-                    return Ok(None);
-                }
-                parent = Some(part.id.as_str());
-            }
+        if !tree.matches(page.existing_folder.as_deref(), &page.path) {
+            return Ok(None);
         }
-        if let Some(first) = page.path.first() {
-            // All subsequent segments will have brand-new parents. Never
-            // resolve the first one by name against a pre-existing child.
-            if folders
-                .iter()
-                .any(|f| f.parent_id.as_deref() == page.folder_id() && f.name.trim() == first)
-            {
-                return Ok(None);
-            }
-        } else {
+        if page.path.is_empty() {
             destinations.insert((page.folder_id(), page.title.as_str()));
         }
     }
@@ -497,7 +431,7 @@ fn current_destinations(
             }
         }
     }
-    Ok(Some((folders, original)))
+    Ok(Some(tree))
 }
 
 // Called only inside an IMMEDIATE transaction. Read the current folder tree
@@ -505,7 +439,7 @@ fn current_destinations(
 fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
     let target = &plan.target;
     let id = &target.id;
-    let (mut folders, original) = if target.fresh {
+    let mut tree = if target.fresh {
         let mut names = db.prepare("SELECT name FROM spaces")?;
         let names = names.query_map([], |r| r.get::<_, String>(0))?;
         for name in names {
@@ -527,40 +461,27 @@ fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
         {
             return Ok(false);
         }
-        (vec![], "[]".to_owned())
+        FolderTree::empty()
     } else {
         let Some(existing) = current_destinations(db, plan)? else {
             return Ok(false);
         };
         existing
     };
-    let mut order: i64 = db.query_row(
+    let first_index: i64 = db.query_row(
         "SELECT MAX(0, COALESCE(MAX(order_index),-1)+1) FROM pages WHERE space_id=?1",
         [id],
         |r| r.get(0),
     )?;
-    // Key every new edge by parent identity. The same suffix under different
-    // selected folders must create independent branches.
-    let mut paths = HashMap::<(Option<String>, &str), String>::new();
-    for page in &plan.pages {
+    if !safe(first_index) {
+        return Ok(false);
+    }
+    for (order, page) in (first_index..).zip(&plan.pages) {
         let mut parent = page.folder_id().map(str::to_owned);
-        for (level, name) in page.path.iter().enumerate() {
-            let path = (parent.clone(), name.as_str());
-            if let Some(existing) = paths.get(&path) {
-                parent = Some(existing.clone());
-                continue;
-            }
-            let folder_id = format!("{}-f{level}", page.id);
-            if folders.iter().any(|f| f.id == folder_id) {
-                return Ok(false);
-            }
-            folders.push(FolderRecord {
-                id: folder_id.clone(),
-                name: name.clone(),
-                parent_id: parent,
-            });
-            paths.insert(path, folder_id.clone());
-            parent = Some(folder_id);
+        if !tree.extend(&mut parent, &page.path, |level| {
+            format!("{}-f{level}", page.id)
+        }) {
+            return Ok(false);
         }
         let Some(created) = page
             .cards
@@ -577,22 +498,9 @@ fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
         )? != 1 {
             return Ok(false);
         }
-        order += 1;
         if !apply_changes(db, page.additions(id).ok_or("Missing cards")?)? {
             return Ok(false);
         }
     }
-    if !paths.is_empty() {
-        // Preserve unknown fields on previously saved folders. Only the new
-        // roots and their descendants belong to this draft.
-        let mut saved: Vec<Value> = serde_json::from_str(&original)?;
-        for folder in &folders[saved.len()..] {
-            saved.push(serde_json::to_value(folder)?);
-        }
-        db.execute(
-            "UPDATE spaces SET folders_json=?1 WHERE id=?2",
-            params![serde_json::to_string(&saved)?, id],
-        )?;
-    }
-    Ok(true)
+    tree.save(db, id)
 }

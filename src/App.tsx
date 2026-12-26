@@ -2,7 +2,8 @@ import { firstPageId, neighborPage, validFolders } from "@/lib/folders";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
-import { resolveStage, resolveWorkspacePlan, type Decision, type Message } from "@/lib/chat";
+import { decideOrganization, resolveStage, resolveWorkspacePlan, type Decision, type Message, type OrganizationResult } from "@/lib/chat";
+import { organizationIssues, type Organization, type OrganizationAction } from "@/lib/pageOrganization";
 import { planConflict, type WorkspacePlan } from "@/lib/workspacePlan";
 import { deletionCount, mergeStage, stageMatches } from "@/lib/staging";
 import { CloseBehaviorModal, type CloseChoice, type CloseMode } from "@/components/CloseBehaviorModal";
@@ -590,6 +591,33 @@ export function App() {
     } finally { setApplying(false); }
   }
 
+  async function organizeExisting(id: string, expected: Organization, next: Organization,
+    action: OrganizationAction): Promise<OrganizationResult> {
+    if (busy || closingNow.current) return "conflict";
+    const applying = action === "apply";
+    if (applying) flushSync(() => setApplying(true));
+    try {
+      return await saves.transaction(async () => {
+        if (action !== "discard") {
+          const { space, moved, issues } = organizationIssues(next, {
+            spaces: liveSpaces.current, pages: livePages.current,
+          });
+          if (!space || issues.size || (applying && !moved.length)) return "conflict";
+        }
+        const { status, navigation } = await decideOrganization(id, expected, next, action);
+        if (status === "applied" && navigation) {
+          // Keep selection, scroll, editor history and in-memory cards. The
+          // sidebar reveals the active page when its ancestor chain changes.
+          setSpaces(navigation.spaces);
+          setPages(navigation.pages);
+        }
+        return status;
+      });
+    } finally {
+      if (applying) setApplying(false);
+    }
+  }
+
   async function decideWorkspace(id: string, plan: WorkspacePlan, apply: boolean): Promise<Decision> {
     if (busy || closingNow.current || plan.status !== "pending") return "conflict";
     if (!apply) return saves.transaction(() => resolveWorkspacePlan(id, plan, false));
@@ -804,6 +832,13 @@ export function App() {
                   indexVersion={indexVersion}
                   onResolve={decideStage}
                   onWorkspaceDecision={decideWorkspace}
+                  onOrganizationDecision={organizeExisting}
+                  onOpenPage={(spaceId, pageId) => {
+                    if (!livePages.current.some(p => p.spaceId === spaceId && p.id === pageId)) return;
+                    changeSearch("");
+                    setActiveSpaceId(spaceId);
+                    setActivePageId(pageId);
+                  }}
                   onJump={hit => {
                     const card = liveCards.current.find(c => c.id === hit.cardId);
                     if (!card) return;

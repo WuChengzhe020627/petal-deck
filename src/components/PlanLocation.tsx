@@ -5,9 +5,8 @@ import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
 import { observeSize } from "@/lib/observeSize";
 import {
-  availableLevels, sameDestination, sameTrail, validFolderPart, type FolderTrail, type PlacementIssue,
+  availableLevels, sameDestination, sameTrail, validFolderPart, type Destination, type FolderTrail, type PlacementIssue,
 } from "@/lib/planFolders";
-import type { PlanPage, WorkspacePlan } from "@/lib/workspacePlan";
 import type { FolderRecord } from "@/types/workspace";
 import { orderedTree } from "./pageOrder";
 import { FilterOption, revealOption } from "./ui/FilterOption";
@@ -59,7 +58,7 @@ function parentName(trail: FolderTrail, choices: Map<string, Choice>) {
   return choice && sameTrail(choice.trail, trail) ? choice.label : trailName(trail);
 }
 
-export function locationName(page: PlanPage, choices: Map<string, Choice>, root: string) {
+export function locationName(page: Destination, choices: Map<string, Choice>, root: string) {
   return page.existingFolder
     ? [parentName(page.existingFolder, choices), ...page.path].join(" › ")
     : page.path.join(" / ") || root;
@@ -80,7 +79,7 @@ export function FolderLabel({ label, trail, path }: { label: string; trail?: Fol
   );
 }
 
-type Location = Pick<PlanPage, "path" | "existingFolder">;
+type Located = Destination & { id: string };
 
 function SubfolderField({ path, previous, invalid, onChange, onFinish }: {
   path: string[];
@@ -131,15 +130,17 @@ function SubfolderField({ path, previous, invalid, onChange, onFinish }: {
   );
 }
 
-interface Props {
-  page: PlanPage;
-  draft: WorkspacePlan;
+interface Props<T extends Located> {
+  page: T;
+  pages: T[];
+  fresh?: boolean;
+  group?: boolean;
   choices: Map<string, Choice>;
   issue?: PlacementIssue;
-  onChange: (plan: WorkspacePlan) => void;
+  onChange: (pages: T[]) => void;
 }
 
-export function PlanLocation({ page, draft, choices, issue, onChange }: Props) {
+export function PlanLocation<T extends Located>({ page, pages, fresh, group, choices, issue, onChange }: Props<T>) {
   const { t } = useI18n();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -152,16 +153,16 @@ export function PlanLocation({ page, draft, choices, issue, onChange }: Props) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(-1);
   const [start, setStart] = useState(0);
-  const [undo, setUndo] = useState<Map<string, Location>>();
+  const [undo, setUndo] = useState<Map<string, Destination>>();
   const [previous, setPrevious] = useState<string[]>([]);
   const existing = page.existingFolder;
   const levels = availableLevels(existing);
   const showChild = !!existing && (levels > 0 || page.path.length > 0);
-  const canChoose = !draft.target.fresh && (choices.size > 0 || !!existing);
+  const canChoose = !fresh && (choices.size > 0 || !!existing);
   const current = existing ? parentName(existing, choices) : "";
   const selected = existing && choices.get(existing.at(-1)!.id);
-  const canShare = existing && sameTrail(selected?.trail, existing) &&
-    draft.pages.some(p => !sameDestination(p, page));
+  const canShare = (existing ? sameTrail(selected?.trail, existing) : group) &&
+    pages.some(p => !sameDestination(p, page));
   const invalid = issue === "planFolderTaken" || issue === "planPathDepth" || issue === "planPathInvalid";
   const results = useMemo(() => {
     if (!open) return [];
@@ -241,18 +242,18 @@ export function PlanLocation({ page, draft, choices, issue, onChange }: Props) {
     reveal(index, true);
   }, [open, query, results, reveal, selectedKey]);
 
-  function change(location: Location) {
+  function change(location: Destination) {
     setUndo(undefined);
-    onChange({ ...draft, pages: draft.pages.map(p => p.id === page.id ? { ...p, ...location } : p) });
+    onChange(pages.map(p => p.id === page.id ? { ...p, ...location } : p));
   }
 
   function share() {
     if (undo) {
-      onChange({ ...draft, pages: draft.pages.map(p => ({ ...p, ...undo.get(p.id) })) });
+      onChange(pages.map(p => ({ ...p, ...undo.get(p.id) })));
       setUndo(undefined);
     } else if (canShare) {
-      setUndo(new Map(draft.pages.map(p => [p.id, { path: p.path, existingFolder: p.existingFolder }])));
-      onChange({ ...draft, pages: draft.pages.map(p => ({ ...p, existingFolder: existing, path: page.path })) });
+      setUndo(new Map(pages.map(p => [p.id, { path: p.path, existingFolder: p.existingFolder }])));
+      onChange(pages.map(p => ({ ...p, existingFolder: existing, path: page.path })));
     }
   }
 
@@ -307,7 +308,7 @@ export function PlanLocation({ page, draft, choices, issue, onChange }: Props) {
         <span className="text-(--ink-secondary)">{t(canChoose ? "plan.location" : "plan.path")}</span>
         {(canShare || undo) && (
           <button type="button" className="plan-share petal-fade-in" disabled={!undo && invalid} onClick={share}>
-            <span key={String(!!undo)} className="petal-fade-in">{t(undo ? "plan.undoAll" : "plan.allHere")}</span>
+            <span key={String(!!undo)} className="petal-fade-in">{undo ? t("plan.undoAll") : group ? t("organize.group", { n: pages.length }) : t("plan.allHere")}</span>
           </button>
         )}
       </div>

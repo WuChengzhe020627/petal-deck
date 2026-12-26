@@ -71,7 +71,8 @@ export function PlanEditor({ draft, page, total, choices, issue, onChange, selec
           className="font-display text-[24px] text-(--ink-primary) font-medium"
           placeholder={t("canvas.untitledPage")} onChange={e => patch({ title: e.target.value })} />
       </div>
-      <PlanLocation draft={draft} page={page} choices={choices} issue={issue} onChange={onChange} />
+      <PlanLocation pages={pages} fresh={draft.target.fresh} page={page} choices={choices} issue={issue}
+        onChange={pages => onChange({ ...draft, pages })} />
       <label className="block mt-4">
         <span className="block mb-1.5 text-(--ink-secondary)">{t("plan.brief")}</span>
         <textarea className="plan-input petal-field w-full block petal-scroll px-3 py-2 resize-none leading-relaxed"

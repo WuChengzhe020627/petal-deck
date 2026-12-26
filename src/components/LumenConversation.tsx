@@ -15,6 +15,7 @@ import { ContentHeight } from "./ui/ContentHeight";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { StagingPreview } from "./StagingPreview";
 import { WorkspacePlanView } from "./WorkspacePlanView";
+import { OrganizationView } from "./OrganizationView";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 
 type Chat = ReturnType<typeof useLumen>;
@@ -381,7 +382,7 @@ const MessageRow = memo(
         <div className="max-w-[88%] w-fit ml-auto">
           <div className="mb-1 text-right text-[11px] text-(--ink-muted)">
             {citations.searched && <span>{t("lumen.web")} · </span>}
-            {citations.scope === "global"
+            {citations.organization ? t("organize.heading") : citations.scope === "global"
               ? t("lumen.all")
               : location(ctx, citations.pageId) || t("lumen.missing")}
           </div>
@@ -456,7 +457,12 @@ const MessageRow = memo(
               </p>
             ),
         )}
-        {stage && ("kind" in stage ? (
+        {stage && ("kind" in stage && stage.kind === "organization" ? (
+          <OrganizationView plan={stage} spaces={ctx.spaces} pages={ctx.pages} busy={chat.busy}
+            issue={chat.planFailure?.id === message.id ? t(`lumen.${chat.planFailure.issue}`) : undefined}
+            onOpenPage={ctx.onOpenPage}
+            onRun={(draft, action) => void chat.reviewMoves(message, draft, action)} />
+        ) : "kind" in stage ? (
           <WorkspacePlanView
             plan={stage}
             spaces={ctx.spaces}

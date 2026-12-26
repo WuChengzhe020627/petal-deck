@@ -1,11 +1,10 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { Check, CheckCircle2, CircleAlert, FileText, FolderTree, LoaderCircle, Pencil, Square, X } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { panelSpring, selectionSpring, surfaceTransition } from "@/lib/motion";
+import { selectionSpring, surfaceTransition } from "@/lib/motion";
 import { observePageFade } from "@/lib/cardFade";
-import { observeSize } from "@/lib/observeSize";
 import { newFolderCount, placementIndex, placementIssues, sameDestination, type PlacementIssue } from "@/lib/planFolders";
 import type { PageRecord, SpaceRecord } from "@/types/workspace";
 import { maxAttempts, pageTokens, validWorkspacePlan, type PlanAction, type WorkspacePlan } from "@/lib/workspacePlan";
@@ -15,7 +14,7 @@ import { PetalTooltip } from "./ui/PetalTooltip";
 import { PlanCanvas } from "./PlanCanvas";
 import { PlanEditor, PlanIcon } from "./PlanEditor";
 import { FolderLabel, folderChoices, locationName } from "./PlanLocation";
-import "./workspacePlan.css";
+import { OutlineRow, PagePanel, Sheet, usePlanMotion } from "./PlanSheet";
 
 interface Props {
   plan: WorkspacePlan;
@@ -43,125 +42,6 @@ function PlanCounts({ plan }: { plan: WorkspacePlan }) {
       {" · "}
       {t(total === 1 ? "plan.oneCard" : "plan.cards", { n: total })}
     </span>
-  );
-}
-
-// Generation may span an OS motion preference change. Subscribe only while
-// the sheet is open and share one live setting across the rail and preview.
-const motionPreference = typeof window === "undefined" ? null : window.matchMedia("(prefers-reduced-motion: reduce)");
-function watchMotion(update: () => void) {
-  motionPreference?.addEventListener("change", update);
-  return () => motionPreference?.removeEventListener("change", update);
-}
-const noWatch = () => () => {};
-const readMotion = () => motionPreference?.matches ?? true;
-
-function Sheet({ children, close, reduced }: { children: ReactNode; close: () => void; reduced: boolean }) {
-  const { t } = useI18n();
-  const present = useIsPresent();
-  const dialog = useRef<HTMLDivElement>(null);
-  const dismiss = useEffectEvent(close);
-  useLayoutEffect(() => {
-    if (!present) return;
-    const el = dialog.current!;
-    el.focus({ preventScroll: true });
-    function keys(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (!el.contains(e.target as Node) && e.target !== document.body) return;
-      // A just-disabled submit button can leave focus on the document.
-      if (e.key === "Escape" && e.target === document.body) {
-        e.preventDefault();
-        dismiss();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && ["f", "[", "]"].includes(e.key.toLowerCase())) {
-        e.preventDefault();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const controls = el.querySelectorAll<HTMLElement>(
-        'button:enabled:not([tabindex="-1"], [inert] *), input:enabled:not([inert] *), textarea:enabled:not([inert] *)',
-      );
-      if (e.target === el || e.target === document.body ||
-        e.target === controls[e.shiftKey ? 0 : controls.length - 1]) {
-        e.preventDefault();
-        controls[e.shiftKey ? controls.length - 1 : 0]?.focus();
-      }
-    }
-    window.addEventListener("keydown", keys, true);
-    return () => window.removeEventListener("keydown", keys, true);
-  }, [present]);
-
-  return (
-    <motion.div
-      inert={!present}
-      aria-hidden={!present}
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      transition={{ duration: reduced ? 0 : 0.16 }}
-      className="fixed inset-0 z-50 grid place-items-center bg-[#231C20]/20 backdrop-blur-[5px] aria-hidden:pointer-events-none"
-      onMouseDown={e => { if (e.target === e.currentTarget) close(); }}
-      onDrop={e => { e.preventDefault(); e.stopPropagation(); }}
-    >
-      <motion.div ref={dialog} role="dialog" aria-modal="true" aria-label={t("plan.heading")} tabIndex={-1}
-        onKeyDown={e => {
-          if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-            e.preventDefault();
-            close();
-          }
-        }}
-        initial={reduced ? false : { opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: reduced ? 0 : 5, transition: { duration: reduced ? 0 : 0.15 } }}
-        transition={reduced ? { duration: 0 } : { ...panelSpring, opacity: { duration: 0.16 } }}
-        className="plan-dialog petal-island outline-none">
-        {children}
-      </motion.div>
-    </motion.div>
-  );
-}
-
-function OutlineRow({ title, active, index, onSelect, children }: {
-  title: string;
-  active: boolean;
-  index: number;
-  onSelect: () => void;
-  children: ReactNode;
-}) {
-  const present = useIsPresent();
-  const row = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const item = row.current?.closest("li");
-    const list = item?.parentElement;
-    if (!present || !active || !list || !item) return;
-    // Use layout offsets, independent of the painted reorder animation.
-    const reveal = () => {
-      const { offsetTop, offsetHeight, offsetLeft, offsetWidth } = item;
-      list.scrollTop = Math.max(offsetTop + offsetHeight - list.clientHeight, Math.min(offsetTop, list.scrollTop));
-      list.scrollLeft = Math.max(offsetLeft + offsetWidth - list.clientWidth, Math.min(offsetLeft, list.scrollLeft));
-    };
-    reveal();
-    return observeSize(list, reveal);
-  }, [active, present, index]);
-  return (
-    <button ref={row} type="button" inert={!present} aria-hidden={!present} aria-label={title}
-      aria-current={active ? "page" : undefined} className="plan-row" onClick={onSelect}>
-      {children}
-    </button>
-  );
-}
-
-function PagePanel({ id, children, reduced }: { id: string; children: ReactNode; reduced: boolean }) {
-  const present = useIsPresent();
-  return (
-    <motion.div ref={observePageFade} inert={!present} aria-hidden={!present}
-      data-plan-page={id}
-      initial={reduced ? false : { opacity: 0, y: 11 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: reduced ? 0 : 0.32, ease: [0.22, 0.52, 0.32, 1] }}
-      exit={{ opacity: 0, transition: { duration: reduced ? 0 : 0.105 } }}
-      className="petal-scroll petal-stage-contents plan-pane">
-      {children}
-    </motion.div>
   );
 }
 
@@ -201,7 +81,7 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
   const { t, locale } = useI18n();
   const unique = useId();
   const [open, setOpen] = useState(false);
-  const reduced = useSyncExternalStore(open ? watchMotion : noWatch, readMotion);
+  const reduced = usePlanMotion(open);
   const review = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
   const [selected, select] = useState(plan.pages[0].id);
@@ -331,7 +211,7 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
       {createPortal(
         <AnimatePresence>
           {open && (
-            <Sheet close={close} reduced={reduced}>
+            <Sheet label={t("plan.heading")} close={close} reduced={reduced}>
               <header className="plan-header">
                 <h2 className="font-display text-[22px] leading-tight text-(--ink-primary) font-medium">
                   {t("plan.heading")}

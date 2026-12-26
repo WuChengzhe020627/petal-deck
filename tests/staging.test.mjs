@@ -15,6 +15,10 @@ const { buildRequest, planMode } = await vite.ssrLoadModule("/src/lib/lumenStrea
 const { planFromResponse, canRevisePlan, validWorkspacePlan, planConflict, appendWorkspace, dropPlanPage } =
   await vite.ssrLoadModule("/src/lib/workspacePlan.ts");
 const { newFolderCount, placementIndex, placementIssues } = await vite.ssrLoadModule("/src/lib/planFolders.ts");
+const {
+  organizeIntent, organizationRequest, organizationSources, organizationFromResponse, validOrganization,
+  canReviewOrganization, organizationIssues, movePages, cardHints,
+} = await vite.ssrLoadModule("/src/lib/pageOrganization.ts");
 const { generatePages, pageRequest } = await vite.ssrLoadModule("/src/lib/planGeneration.ts");
 const { remainingMicros } = await vite.ssrLoadModule("/src/lib/planCost.ts");
 const { markdownBlocks } = await vite.ssrLoadModule("/src/lib/markdown.ts");
@@ -24,6 +28,119 @@ const { columnOptions, dotColor, showsDots, tableStatus, withOptions } =
   await vite.ssrLoadModule("/src/lib/tableStatus.ts");
 const { createDefaultCardPayload, buildCardsFromTemplate } = await vite.ssrLoadModule("/src/data/seed.ts");
 const { SaveQueue } = await vite.ssrLoadModule("/src/lib/saveQueue.ts").finally(() => vite.close());
+
+function organizeSetup() {
+  const target = { id: "origin", name: "Notebook", createdAt: 1 };
+  const folders = [
+    { id: "a", name: "Album", extension: { retained: true } },
+    { id: "b", name: "Lab / Notes", parentId: "a" },
+    { id: "c", name: "Album" },
+  ];
+  const space = { ...target, folders };
+  const pages = [
+    { id: "first", spaceId: target.id, title: "Group A", createdAt: 5, updatedAt: 7, orderIndex: 11 },
+    { id: "second", spaceId: target.id, title: "Group B", createdAt: 6, orderIndex: 21, folderId: "b" },
+    { id: "third", spaceId: target.id, title: "Group A", createdAt: 8, orderIndex: 24, folderId: "c" },
+    { id: "other", spaceId: "s2", title: "Private", createdAt: 9 },
+  ];
+  const input = { target, pages: organizationSources(space, pages) };
+  const op = { op: "organize_pages", groups: [{ path: ["Science", "Light"], pages: [2, 1] }] };
+  const plan = organizationFromResponse(input, "router/test", [op]);
+  return { input, op, plan, workspace: { spaces: [space], pages } };
+}
+
+test("Organizing pages requires a separate, bounded title selection without folder IDs or chat history", () => {
+  for (const text of ["/organize", "/ORGANIZE by topic", "把已有页面进行分组", "帮我整理已有的页面",
+    "整理散乱的 pages 到子文件夹", "把已有页面移入各个子文件夹", "新建文件夹把已有页面分类", "Group these pages",
+    "Organize all of my pages", "Move my pages into folders"]) {
+    assert.ok(organizeIntent(text), text);
+  }
+  for (const text of ["/pages Organize pages", "/space Reorganize existing pages", "/organizer",
+    "Organize these cards", "整理当前页面里的卡片", "把这个页面的内容分类整理",
+    "整理这份资料并生成多个页面", "把这份文档整理成三个页面", "How can I organize pages?"]) {
+    assert.ok(!organizeIntent(text), text);
+  }
+  const { input } = organizeSetup();
+  assert.deepEqual(input.pages.map(p => p.id), ["first", "second", "third"]);
+  const cards = Array.from({ length: 6 }, (_, i) => ({
+    pageId: "first", title: i + "文".repeat(70), showTitle: !!i, data: { content: "Private" },
+  }));
+  const send = hints => organizationRequest({ ...input, hints }, "router/test", "/organize 按主题", "zh-CN");
+  const first = send();
+  assert.equal(first.max_tokens, 4096);
+  assert.equal(first.messages.length, 2);
+  assert.doesNotMatch(first.messages.at(-1).content, /Notebook|Album|Lab|Private|文|createdAt|first/);
+  const payload = JSON.parse(send(cardHints(input.pages, cards)).messages[1].content);
+  assert.equal(payload.request, "按主题");
+  assert.deepEqual(payload.pages[0].headings, ["1", "2", "3"].map(n => n + "文".repeat(47)));
+  assert.doesNotMatch(JSON.stringify(payload), /Notebook|Album|Lab|Private|createdAt|first/);
+});
+
+test("The organizer rejects mixed, duplicate, foreign and malformed references before creating a preview", () => {
+  const { input, op, plan } = organizeSetup();
+  const group = op.groups[0];
+  for (const bad of [
+    [], [op, { op: "update_card" }], [{ ...op, op: "plan_workspace" }], [{ ...op, target: "x" }],
+    ...[[1, 1], ["first"], [0], [1.5], [], [4]].map(pages => [{ ...op, groups: [{ ...group, pages }] }]),
+    ...[[], [" "], ["A/B"], ["A", "B", "C", "D", "E"], ["a".repeat(81)]]
+      .map(path => [{ ...op, groups: [{ ...group, path }] }]),
+    [{ ...op, groups: [{ ...group, existingFolder: [{ id: "c", name: "Album" }] }] }],
+    [{ ...op, groups: [group, { path: ["A"], pages: [2] }] }],
+  ]) assert.throws(() => organizationFromResponse(input, "router/test", bad));
+  assert.equal(validOrganization(plan), true);
+  assert.deepEqual(plan.pages.map(p => [p.id, p.move]), [["second", true], ["first", true], ["third", false]]);
+  for (const patch of [
+    { model: "bad:online" }, { pages: [] }, { pages: [...plan.pages, plan.pages[0]] },
+    { pages: plan.pages.map(p => ({ ...p, overwrite: true })) }, { cards: [] },
+    { pages: Array.from({ length: 101 }, (_, n) => ({ ...plan.pages[0], id: String(n) })) },
+  ]) assert.ok(!validOrganization({ ...plan, ...patch }));
+  for (const field of [{ title: "changed" }, { createdAt: 77 }, { source: undefined }, { id: "other" }]) {
+    const copy = structuredClone(plan);
+    Object.assign(copy.pages[0], field);
+    assert.ok(!canReviewOrganization(plan, copy));
+  }
+});
+
+test("A page move checks occupied titles, preserves unrelated records and scopes new branches by parent ID", () => {
+  const { plan, workspace } = organizeSetup();
+  const original = structuredClone(workspace);
+  const { folders } = workspace.spaces[0];
+  const edits = structuredClone(plan);
+  const [second, first, third] = edits.pages;
+  first.existingFolder = [{ id: "c", name: "Album" }];
+  second.existingFolder = [{ id: "a", name: "Album" }];
+  assert.ok(canReviewOrganization(plan, edits));
+  const next = movePages(edits, workspace);
+  assert.deepEqual(next.spaces[0].folders.slice(0, 3), folders);
+  assert.deepEqual(next.spaces[0].folders.slice(3).map(f => f.name), ["Science", "Light", "Science", "Light"]);
+  assert.equal(next.spaces[0].folders[3].parentId, "a");
+  assert.equal(next.spaces[0].folders[5].parentId, "c");
+  assert.equal(next.pages[0].folderId, next.spaces[0].folders[6].id);
+  assert.equal(next.pages[0].updatedAt, 7);
+  assert.equal(next.pages[1].orderIndex, 21);
+  assert.equal(next.pages[2], workspace.pages[2]);
+  assert.equal(next.pages[3], workspace.pages[3]);
+  assert.deepEqual(workspace, original);
+  first.path = [];
+  assert.equal(organizationIssues(edits, workspace).issues.get(first.id), "planTitleTaken");
+  assert.equal(movePages(edits, workspace), undefined);
+  third.move = true;
+  third.path = ["New"];
+  assert.ok(movePages(edits, workspace), "Only an actual move can free a title");
+  third.path = ["Light"];
+  first.path = ["Light"];
+  delete first.existingFolder;
+  assert.equal(organizationIssues(edits, workspace).issues.get(first.id), "planTitleRepeated");
+  third.move = false;
+  first.path = [];
+  assert.equal(organizationIssues(edits, workspace).issues.get(first.id), "sameFolder");
+  first.move = false;
+  assert.equal(newFolderCount(edits.pages.filter(p => p.move)), 2);
+  folders[0].name = "Changed";
+  assert.equal(organizationIssues(edits, workspace).issues.get(second.id), "pageChanged");
+  assert.equal(movePages(edits, workspace), undefined);
+  assert.equal(movePages({ ...plan, status: "discarded" }, original), undefined);
+});
 
 test("Retry of an unrelated failed write cannot silently replay an Apply", async () => {
   const queue = new SaveQueue(() => {});

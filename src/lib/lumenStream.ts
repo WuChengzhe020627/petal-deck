@@ -59,6 +59,7 @@ function historyForRequest(history: Message[], session: Session, key: string) {
       user.role !== "user" ||
       reply.role !== "assistant" ||
       reply.citations.stopped ||
+      reply.citations.organization || user.citations.organization ||
       !reply.content.trim() ||
       user.citations.stopped ||
       user.citations.scope !== reply.citations.scope ||

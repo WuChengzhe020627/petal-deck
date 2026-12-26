@@ -6,6 +6,11 @@ import { webSource, type WebSource } from "./lumenWeb";
 import { markdownBlocks } from "./markdown";
 import { appendWorkspace, canRevisePlan, planConflict, validWorkspacePlan, type WorkspacePlan } from "./workspacePlan";
 import { sameDestination } from "./planFolders";
+import {
+  canReviewOrganization, movePages, organizationIssues, validOrganization,
+  type Organization, type OrganizationAction,
+} from "./pageOrganization";
+import type { PageRecord, SpaceRecord } from "@/types/workspace";
 
 export type Scope = "page" | "global";
 export interface Session {
@@ -48,8 +53,9 @@ export interface Message {
     empty?: boolean;
     fallback?: boolean;
     partial?: boolean;
+    organization?: boolean;
   };
-  stage: Stage | WorkspacePlan | null;
+  stage: Stage | WorkspacePlan | Organization | null;
   createdAt: number;
 }
 export interface ChatHistory {
@@ -146,17 +152,24 @@ export async function loadChat(session: Session) {
           empty: meta?.empty === true,
           fallback: meta?.fallback === true,
           partial: meta?.partial === true,
+          organization: meta?.organization === true,
         },
-        stage: m.role === "assistant" && !meta?.stopped && (validStage(m.stage) || validWorkspacePlan(m.stage))
+        stage: m.role === "assistant" && !meta?.stopped && (validStage(m.stage) || validWorkspacePlan(m.stage) || validOrganization(m.stage))
           ? m.stage : null,
       };
     });
 }
 
 export async function appendTurn(session: Session, user: Message, reply: Message, create: boolean) {
-  if (reply.stage && "kind" in reply.stage && (!validWorkspacePlan(reply.stage) ||
-      reply.stage.attempts || (!reply.stage.target.fresh && reply.stage.target.id !== session.spaceId) ||
-      reply.stage.pages.some(p => p.existingFolder))) throw new Error();
+  const stage = reply.stage;
+  if (stage && "kind" in stage) {
+    if (stage.status !== "pending" || reply.citations.stopped) throw new Error();
+    if (stage.kind === "organization") {
+      if (!validOrganization(stage) || stage.target.id !== session.spaceId ||
+          stage.pages.some(p => p.existingFolder || p.move !== !!p.path.length)) throw new Error();
+    } else if (!validWorkspacePlan(stage) || stage.attempts || (!stage.target.fresh && stage.target.id !== session.spaceId) ||
+        stage.pages.some(p => p.existingFolder)) throw new Error();
+  }
   if (isTauriRuntime()) return invoke<void>("append_turn", { session, user, reply, create });
   const { snap, chat } = history();
   const existing = chat.sessions.find((s) => s.id === session.id);
@@ -185,6 +198,40 @@ export async function changeChat(sessionId: string, title?: string) {
 }
 
 export type Decision = "applied" | "discarded" | "conflict";
+
+export type OrganizationResult = Decision | "saved";
+interface OrganizationDecision {
+  status: OrganizationResult;
+  navigation?: { spaces: SpaceRecord[]; pages: PageRecord[] };
+}
+
+export async function decideOrganization(messageId: string, expected: Organization, next: Organization,
+  action: OrganizationAction): Promise<OrganizationDecision> {
+  const conflict = { status: "conflict" } as const;
+  if (!validOrganization(expected) || !canReviewOrganization(expected, next) ||
+      !["apply", "save", "discard"].includes(action) ||
+      (action === "discard" && JSON.stringify(expected) !== JSON.stringify(next))) return conflict;
+  if (isTauriRuntime()) return invoke("decide_organization", { messageId, expected, next, action });
+  const { snap, chat } = history();
+  const message = chat.messages.find(m => m.id === messageId && m.role === "assistant");
+  const stored = message?.stage;
+  if (!message || !validOrganization(stored)) return conflict;
+  if (stored.status !== "pending") {
+    if (JSON.stringify(stored) !== JSON.stringify({ ...next, status: stored.status })) return conflict;
+    return { status: stored.status, navigation: stored.status === "applied" ? snap : undefined };
+  }
+  if (JSON.stringify(stored) !== JSON.stringify(expected)) return conflict;
+  const navigation = action === "apply" ? movePages(next, snap) : undefined;
+  if (action === "apply" && !navigation) return conflict;
+  if (action === "save") {
+    const { space, issues } = organizationIssues(next, snap);
+    if (!space || issues.size) return conflict;
+  }
+  const status = action === "apply" ? "applied" : action === "discard" ? "discarded" : "saved";
+  message.stage = { ...next, status: status === "saved" ? "pending" : status };
+  writeLocalSnapshot({ ...snap, ...navigation, chat });
+  return { status, navigation };
+}
 
 export async function reviseWorkspacePlan(messageId: string, expected: WorkspacePlan, next: WorkspacePlan) {
   if (!canRevisePlan(expected, next)) return "conflict";

@@ -1,5 +1,8 @@
 import { testFlowSize } from "./flowSize.mjs";
 import {
+  organizationFixture, testOrganization, testOrganizationConflict, testOrganizationNavigation, testOrganizationPrivacy,
+} from "./organization.mjs";
+import {
   testWorkspacePlan, testPlanAppend, testPlanGuard, testPlanReplay, testPlanFolderChoice, testPlanFolderRestore,
   testPlanSubfolders, testPlanSubfolderConflict,
 } from "./workspacePlan.mjs";
@@ -359,6 +362,14 @@ for (const engine of [chromium, webkit]) {
       data.spaces = data.spaces.map(s => ({ ...s, createdAt: 1, updatedAt: 1 }));
       return data;
     }
+    test("[motion] Workspace organization reviews individual and group destinations before moving existing pages", async (t) =>
+      testOrganization(await open(t, organizationFixture(planningWorkspace()))));
+    test("Workspace organization catches live and stored conflicts, preserves edits and discards", async (t) =>
+      testOrganizationConflict(await open(t, organizationFixture(planningWorkspace()))));
+    test("Workspace organization stays in its source Space and updates existing citation paths", async (t) =>
+      testOrganizationNavigation(await open(t, organizationFixture(planningWorkspace()))));
+    test("Workspace organization limits private inputs, requires consent and fails closed on malformed groups", async (t) =>
+      testOrganizationPrivacy(await open(t, organizationFixture(planningWorkspace(), 108))));
     test("[motion] Workspace plan edits, pauses and previews before creating a Space", async (t) =>
       testWorkspacePlan(await open(t, planningWorkspace())));
     test("Workspace plan appends pages and folders atomically", async (t) =>

@@ -1,6 +1,6 @@
 import type { FolderRecord, PageRecord, SpaceRecord } from "@/types/workspace";
 import { MAX_FOLDER_DEPTH } from "./folders";
-import type { PlanPage, WorkspacePlan } from "./workspacePlan";
+import type { PlanPage } from "./workspacePlan";
 
 // A selection is the exact branch the user saw, from the root to the leaf.
 // Never resolve it by display name or split existing names on a slash.
@@ -33,7 +33,7 @@ export function sameTrail(a?: FolderTrail, b?: FolderTrail) {
     a.every((part, i) => part.id === b[i].id && part.name === b[i].name));
 }
 
-type Destination = Pick<PlanPage, "existingFolder" | "path">;
+export type Destination = Pick<PlanPage, "existingFolder" | "path">;
 
 export function sameDestination(a: Destination, b: Destination) {
   return sameTrail(a.existingFolder, b.existingFolder) && a.path.length === b.path.length &&
@@ -87,24 +87,29 @@ export function placementIndex(space: SpaceRecord | undefined, pages: PageRecord
   return { folders, children, titles };
 }
 
+export function branchMatches(trail: FolderTrail | undefined, folders: Map<string, FolderRecord>) {
+  return !trail || trail.every(({ id, name }, i) => {
+    const current = folders.get(id);
+    return current?.name === name && current.parentId === trail[i - 1]?.id;
+  });
+}
+
 // Also used while editing an incomplete draft, so the user can fix the
 // offending page before any billable generation request.
-export function placementIssues(plan: WorkspacePlan, { folders, children, titles }: ReturnType<typeof placementIndex>) {
+export function placementIssues(plan: { pages: Pick<PlanPage, "id" | "title" | "path" | "existingFolder">[] },
+  { folders, children, titles }: ReturnType<typeof placementIndex>) {
   const issues = new Map<string, PlacementIssue>();
   const proposed = new Map<string, string>();
   for (const page of plan.pages) {
     const key = pageLocationKey(page);
     const other = proposed.get(key);
-    if (other && page.title) {
+    if (other) {
       issues.set(other, "planTitleRepeated");
       issues.set(page.id, "planTitleRepeated");
     }
     proposed.set(key, page.id);
     const parent = page.existingFolder?.at(-1)?.id;
-    if (page.existingFolder?.some(({ id, name }, i, trail) => {
-      const current = folders.get(id);
-      return !current || current.name !== name || current.parentId !== trail[i - 1]?.id;
-    })) {
+    if (!branchMatches(page.existingFolder, folders)) {
       issues.set(page.id, "planFolderChanged");
     } else if (page.path.length > availableLevels(page.existingFolder)) {
       issues.set(page.id, "planPathDepth");

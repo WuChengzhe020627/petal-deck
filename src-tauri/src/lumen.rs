@@ -89,6 +89,20 @@ pub async fn resolve_workspace_plan(
 }
 
 #[tauri::command]
+pub async fn decide_organization(
+    app: AppHandle,
+    message_id: String,
+    expected: serde_json::Value,
+    next: serde_json::Value,
+    action: String,
+) -> Result<chat::OrganizationDecision, String> {
+    run_db(app, move |db| {
+        db.decide_organization(&message_id, expected, next, &action)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn pending_chunks(
     app: AppHandle,
     page_id: Option<String>,
