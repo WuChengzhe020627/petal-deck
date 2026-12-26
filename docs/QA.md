@@ -36,6 +36,7 @@ Exercise mouse, keyboard and touch-capable layouts when applicable. Test at 100%
 3. Try cancel, Escape, repeated activation, outside click, an interrupted transition and loss of focus. Check that destructive changes require the intended confirmation and that cancelled drafts write nothing.
 4. Follow changed data through local search, page find, Lumen, Staging Preview, export and restore where relevant. Verify IDs, unknown fields and current citations. A pending proposal cannot overwrite an edit made in the save debounce window.
 5. Inspect browser and native errors, including resize observer warnings. Fix the loop or unsafe write at its origin. Keep error listeners and assertions active.
+6. Reload a page with a diagram and Handbook categories. Start a search while the diagram initializes, navigate with the keyboard, then clear with Escape. The category bar should return with its fade observer active. [The search regression](../tests/searchMotion.mjs) exercises this ordering inside resize delivery.
 
 ## Add evidence
 

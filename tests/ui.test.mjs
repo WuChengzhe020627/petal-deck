@@ -39,7 +39,7 @@ import { testDragScroll, testResizeScroll } from "./resizeScroll.mjs";
 import { testFlowMotion } from "./flowMotion.mjs";
 import { testEntryOrdering } from "./entryOrdering.mjs";
 import { testPanelContinuity } from "./panelContinuity.mjs";
-import { testSearchMotion } from "./searchMotion.mjs";
+import { testSearchDuringResize, testSearchMotion } from "./searchMotion.mjs";
 import { testDenseFind } from "./denseFind.mjs";
 import { testMatrixContinuity } from "./matrixContinuity.mjs";
 import { testListInsert, testMatrixInsert, testNarrowMatrix } from "./insertion.mjs";
@@ -316,6 +316,8 @@ for (const engine of [chromium, webkit]) {
       testEntryOrdering(await open(t, workspace())));
     test("[motion] note focus, model filtering and switching keep their anchors", async (t) =>
       testPanelContinuity(await open(t, workspace())));
+    test("[motion] search during diagram measurement releases removed category bars", async (t) =>
+      testSearchDuringResize(await open(t, workspace())));
     test("[motion] search tools expand in sync and navigation uses the latest input", async (t) => {
       const data = workspace();
       const note = { ...data.cards[0], data: { html: "<p>orbit or coral</p>" } };

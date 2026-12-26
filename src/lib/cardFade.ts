@@ -47,19 +47,21 @@ export function observeCardFade(body: HTMLDivElement | null) {
     dirty.forEach(update);
   });
   const observe = () => {
-    resize.disconnect();
     body.querySelectorAll<HTMLElement>(selector).forEach((el) => {
       resize.observe(el);
       for (const child of el.children) resize.observe(child);
     });
   };
   observe();
-  // A layout observer (e.g. React Flow) can itself commit a DOM change.
-  // Re-subscribing synchronously during delivery creates a new resize loop.
+  // A diagram measurement can flush a pending search and remove a
+  // shallower target (e.g. the handbook filters) during resize delivery.
+  // Release the old targets before their zero-size notifications. Only
+  // subscribe to the new layout on the next frame.
   let frame = 0;
   const children = new MutationObserver((changes) => {
     if (changes.some(({ target }) => target === body || target.parentElement === body ||
         (target instanceof HTMLElement && target.classList.contains("petal-scroll")))) {
+      resize.disconnect();
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(observe);
     }

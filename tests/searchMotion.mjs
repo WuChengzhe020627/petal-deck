@@ -1,5 +1,32 @@
 import assert from "node:assert/strict";
 
+export async function testSearchDuringResize(page) {
+  // A lazy diagram can finish measuring while React commits the first
+  // search. Reproduce that delivery order with a real, deep resize target.
+  const categories = '[data-card-id="accordion"] .petal-scroll[data-find-ignore]';
+  const measured = () => page.waitForFunction(selector =>
+    !!document.querySelector(selector)?.style.getPropertyValue("--fade-end"), categories);
+  await measured();
+  const label = page.locator(".react-flow__node [data-find-text]").first();
+  await label.waitFor();
+  const field = page.getByRole("combobox").first();
+  await field.evaluate(input => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Weekly");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const tick = new ResizeObserver(() => {
+      tick.disconnect();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    tick.observe(document.querySelector(".react-flow__node [data-find-text]"));
+  });
+  await page.getByRole("option", { name: /Weekly/ }).waitFor();
+  await page.locator(categories).waitFor({ state: "detached" });
+  await field.press("Escape");
+  await measured();
+  assert.equal(await field.inputValue(), "");
+}
+
 export async function testSearchMotion(page) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.reload();
