@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { GripVertical } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { surfaceEasing } from "@/lib/motion";

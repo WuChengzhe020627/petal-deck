@@ -1,6 +1,71 @@
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
-import { motion, useIsPresent, useReducedMotion, type MotionStyle } from "framer-motion";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { motion, useIsPresent, type MotionStyle } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { surfaceEasing, surfaceTransition } from "@/lib/motion";
+
+// A delayed index or model catalog can reorder a list between ArrowDown
+// and Enter. Keep the same record selected across both mouse and key input.
+export function useFilterSelection<T>(items: T[], keyOf: (item: T) => string) {
+  const [key, setKey] = useState<string>();
+  const index = useMemo(() => key === undefined ? -1 :
+    items.findIndex(item => keyOf(item) === key), [items, keyOf, key]);
+  useLayoutEffect(() => {
+    if (index < 0 && key !== undefined) setKey(undefined);
+  }, [index, key]);
+  return [index, (next: number) => setKey(items[next] ? keyOf(items[next]) : undefined)] as const;
+}
+
+const windowSize = 16;
+const gap = 2; // both result lists use gap-0.5
+
+// Only mount a few rows beyond the visible list, even on a jump to the last
+// match. Search hits can have a second line, so count their actual tracks.
+export function useOptionWindow<T>(
+  items: T[], list: RefObject<HTMLElement | null>, height: (item: T) => number,
+  active: number, query: string, open: boolean, inset = 0,
+) {
+  const [offset, setOffset] = useState(0);
+  const edges = useMemo(() => {
+    const values = [0];
+    for (const item of items) values.push(values[values.length - 1] + height(item) + gap);
+    return values;
+  }, [items, height]);
+  const total = items.length;
+  const max = Math.max(0, total - windowSize);
+  const first = Math.min(offset, max);
+  const end = Math.min(total, first + windowSize);
+  function track(top: number) {
+    let low = 0;
+    let high = total;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (edges[mid + 1] <= top) low = mid + 1;
+      else high = mid;
+    }
+    setOffset(Math.max(0, Math.min(max, low - 4)));
+  }
+  useLayoutEffect(() => {
+    setOffset(0);
+    if (list.current) list.current.scrollTop = 0;
+  }, [list, query, open]);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el || !open) return;
+    if (active >= 0) {
+      const bottom = edges[active + 1] - gap + 2 * inset;
+      el.scrollTop = Math.max(bottom - el.clientHeight, Math.min(el.scrollTop, edges[active]));
+    }
+    track(el.scrollTop);
+  }, [list, open, active, edges, inset]);
+  return {
+    first, rows: items.slice(first, end),
+    activeMounted: active >= first && active < end,
+    onScroll: () => track(list.current?.scrollTop ?? 0),
+    before: first > 0 && <div aria-hidden className="shrink-0" style={{ height: edges[first] - gap }} />,
+    after: end < total && <div aria-hidden className="shrink-0" style={{ height: edges[total] - edges[end] - gap }} />,
+    row: (index: number) => ({ index, total, height: height(items[index]), windowed: max > 0 }),
+  };
+}
 
 // Keep a result mounted under its record ID. Its ordinal DOM ID belongs
 // only to the active list, even while the previous result is fading. Keep
@@ -11,7 +76,7 @@ export function FilterOption({ ref, id, selected, shortTravel, row, className, o
   id: string;
   selected: boolean;
   shortTravel?: boolean;
-  row?: { index: number; total: number; windowed: boolean };
+  row?: { index: number; total: number; height?: number; windowed: boolean };
   className: string;
   onHover: () => void;
   onChoose: () => void;
@@ -49,7 +114,7 @@ export function FilterOption({ ref, id, selected, shortTravel, row, className, o
       role="option"
       aria-posinset={row && row.index + 1}
       aria-setsize={row?.total}
-      style={row && { "--filter-row": row.index } as MotionStyle}
+      style={row && { "--filter-row": row.index, height: row.height } as MotionStyle}
       tabIndex={-1}
       inert={!present}
       aria-hidden={!present}

@@ -11,7 +11,7 @@ function sample(set: Set<string>, limit: number) {
 
 // Match rag.rs. Keep Latin words intact and split unspaced CJK runs into
 // trigrams and pairs. Separate budgets preserve short subjects and late terms.
-export function lumenTerms(query: string) {
+function lumenTerms(query: string) {
   const folded = [...query.trim()].slice(0, 2048).join("").toLowerCase();
   const long = new Set<string>();
   const short = new Set<string>();

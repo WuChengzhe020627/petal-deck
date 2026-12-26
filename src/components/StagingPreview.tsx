@@ -40,6 +40,9 @@ function rows(card: CardRecord, t: Translator, showData: boolean) {
   function field(key: string, value: string) {
     row(key, key, [["", value]]);
   }
+  function tileLabel(index: number, name: string) {
+    return [t("staging.entry", { n: index + 1 }), name].filter(Boolean).join(" · ");
+  }
   field(t("listCard.title"), card.title);
   field(t("staging.layout"), t("staging.grid", { x: card.x + 1, y: card.y + 1, w: card.w, h: card.h }));
   if (!showData) return result;
@@ -47,7 +50,7 @@ function rows(card: CardRecord, t: Translator, showData: boolean) {
     case "metric": {
       const data = card.data as MetricCardData;
       orderedTiles(data).forEach(({ id, value: entry }, i) =>
-        row(id === null ? "primary" : "additional:" + id, t("staging.entry", { n: i + 1 }), [
+        row(id === null ? "primary" : "additional:" + id, tileLabel(i, entry.label), [
           [t("metricCard.label"), entry.label],
           [t("metricCard.value"), entry.value],
           [t("metricCard.caption"), entry.caption],
@@ -59,7 +62,7 @@ function rows(card: CardRecord, t: Translator, showData: boolean) {
     case "bookmark": {
       const data = card.data as BookmarkCardData;
       orderedTiles(data).forEach(({ id, value: entry }, i) =>
-        row(id === null ? "primary" : "additional:" + id, t("staging.entry", { n: i + 1 }), [
+        row(id === null ? "primary" : "additional:" + id, tileLabel(i, entry.title), [
           [t("bookmarkCard.title"), entry.title],
           [t("bookmarkCard.url"), entry.url],
           [t("bookmarkCard.note"), entry.note],

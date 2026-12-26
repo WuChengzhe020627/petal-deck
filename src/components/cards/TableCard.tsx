@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence } from "framer-motion";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Rows2PlusBottom, Rows2PlusTop, Trash2, UnfoldVertical } from "lucide-react";
 import { columnOptions, STATUS_VALUES, withOptions } from "@/lib/tableStatus";
-import { changeSpan, insertMatrixRow, patchColumn, removeMatrixColumn, removeMatrixRow, spanAt } from "@/lib/matrixCells";
+import { changeSpan, insertMatrixRow, patchColumn, removeMatrixColumn, removeMatrixRows, spanAt } from "@/lib/matrixCells";
 import { useI18n } from "@/i18n";
 import type { TableCardData, TableColumnDef } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
@@ -75,7 +75,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
   const surface = useEditSurface(editMode);
   const [menu, setMenu] = useState<Menu>();
   const menuId = useRef(0);
-  const { table, capture, focusCell, addRowButton } = useMatrixMotion(data);
+  const { table, capture, onFocus, focusCell, addRowButton } = useMatrixMotion(data);
   const activeRow = menu?.row && !menu.column ? data.rows.findIndex(row => row.id === menu.row) : -1;
   const column = menu && data.columns.find(c => c.id === menu.column);
   const mergeRow = menu?.merge ? data.rows.findIndex(row => row.id === menu.row) : -1;
@@ -156,7 +156,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
     close();
     focusCell.current = { row: Math.min(activeRow, data.rows.length - 2), adjacent: true };
     capture({ row: activeRow + 1 });
-    onChange({ ...data, rows: removeMatrixRow(data.rows, activeRow) });
+    onChange({ ...data, rows: removeMatrixRows(data.rows, new Set([data.rows[activeRow].id])) });
   };
 
   const merge = (direction: -1 | 0 | 1) => {
@@ -256,19 +256,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
           ref={table}
           className="table-fixed border-separate border-spacing-0 text-left"
           style={{ width: matrixWidth(data.columns) }}
-          onFocus={event => {
-            // WebKit's Tab navigation can leave a header behind the sticky
-            // tools. Structural edits already reveal their field smoothly.
-            if (focusCell.current) return;
-            const view = surface.current;
-            const cell = event.target.closest<HTMLTableCellElement>("th, td");
-            if (!view || !cell?.nextElementSibling || !event.target.matches(":focus-visible")) return;
-            const rect = cell.getBoundingClientRect();
-            const left = view.getBoundingClientRect().left;
-            const right = left + view.clientWidth - (cell.parentElement?.lastElementChild?.clientWidth ?? 0);
-            const dx = rect.left < left ? rect.left - left : Math.max(0, rect.right - right);
-            if (Math.abs(dx) >= 1) view.scrollLeft += dx;
-          }}
+          onFocus={onFocus}
         >
           <thead className="sticky top-0 z-10 bg-(--card-surface) shadow-[0_1px_var(--card-border)] transition-colors duration-200">
             <tr>

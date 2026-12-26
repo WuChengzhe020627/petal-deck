@@ -19,7 +19,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
-    Mutex,
+    Mutex, MutexGuard,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -282,6 +282,12 @@ pub(crate) fn upgrade_grid(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<(
 }
 
 impl DbState {
+    pub(crate) fn lock_connection(&self) -> Result<MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|_| "Database lock poisoned".into())
+    }
+
     #[cfg(test)]
     pub fn initialize(data_dir: PathBuf) -> Result<Self, String> {
         let db = Self::open(data_dir)?;
@@ -324,7 +330,7 @@ impl DbState {
         if self.ready.load(Ordering::Acquire) {
             return Ok(());
         }
-        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let mut conn = self.lock_connection()?;
         if self.ready.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -496,7 +502,7 @@ impl DbState {
     }
 
     pub fn save_config(&self, config: &AppConfig) -> Result<AppConfig, String> {
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         let current = self.load_config()?;
         if current.embedding_model != config.embedding_model
             || current.semantic_search != config.semantic_search
@@ -517,10 +523,7 @@ impl DbState {
 
     pub fn load_workspace(&self) -> Result<WorkspaceSnapshot, String> {
         self.ensure_ready()?;
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let conn = self.lock_connection()?;
 
         let navigation::Snapshot { spaces, pages } =
             navigation::snapshot(&conn).map_err(|e| e.to_string())?;
@@ -603,7 +606,7 @@ impl DbState {
     }
 
     pub fn asset_text(&self, asset_id: &str) -> Result<String, String> {
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         conn.query_row(
             "SELECT extracted_text FROM assets WHERE id=?1",
             [asset_id],
@@ -613,10 +616,11 @@ impl DbState {
     }
 
     pub fn upsert_space(&self, space: &SpaceRecord) -> Result<(), String> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let conn = self.lock_connection()?;
+        Self::write_space(&conn, space)
+    }
+
+    fn write_space(conn: &Connection, space: &SpaceRecord) -> Result<(), String> {
         conn.execute(
             "INSERT INTO spaces (id, name, icon, accent, order_index, created_at, updated_at, folders_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -633,7 +637,8 @@ impl DbState {
                 space.accent,
                 space.order_index,
                 space.created_at,
-                space.updated_at, navigation::encode(&space.folders)?
+                space.updated_at,
+                navigation::encode(&space.folders)?
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -641,10 +646,7 @@ impl DbState {
     }
 
     pub fn delete_space(&self, space_id: &str) -> Result<(), String> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         tx.execute(
             "DELETE FROM fts_index WHERE space_id = ?1",
@@ -659,10 +661,7 @@ impl DbState {
     }
 
     pub fn upsert_page(&self, page: &PageRecord) -> Result<(), String> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let conn = self.lock_connection()?;
         if let Some(id) = &page.folder_id {
             let folders = conn
                 .query_row(
@@ -675,7 +674,13 @@ impl DbState {
                 return Err("Invalid page placement".into());
             }
         }
-        conn.execute(
+        Self::write_page(&conn, page)
+    }
+
+    fn write_page(conn: &Connection, page: &PageRecord) -> Result<(), String> {
+        // The placement belongs to navigation. A stale name update must
+        // never move a page to another Space or report a no-op as saved.
+        let written = conn.execute(
             "INSERT INTO pages (id, space_id, title, icon, order_index, created_at, updated_at, folder_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET
@@ -689,18 +694,19 @@ impl DbState {
                 page.icon,
                 page.order_index,
                 page.created_at,
-                page.updated_at, page.folder_id
+                page.updated_at,
+                page.folder_id
             ],
         )
         .map_err(|e| e.to_string())?;
+        if written != 1 {
+            return Err("Invalid page placement".into());
+        }
         Ok(())
     }
 
     pub fn delete_page(&self, page_id: &str) -> Result<(), String> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM fts_index WHERE page_id = ?1", params![page_id])
             .map_err(|e| e.to_string())?;
@@ -712,10 +718,7 @@ impl DbState {
     }
 
     pub fn upsert_card(&self, card: &CardRecord) -> Result<(), String> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         Self::write_card(&tx, card)?;
         if card.card_type == "media" {
@@ -763,10 +766,7 @@ impl DbState {
     }
 
     pub fn update_cards_layout(&self, patches: &[CardLayoutPatch]) -> Result<(), String> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         for patch in patches {
             tx.execute(
@@ -787,10 +787,7 @@ impl DbState {
     }
 
     pub fn delete_card(&self, card_id: &str) -> Result<(), String> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         tx.execute(
             "DELETE FROM fts_index WHERE rowid = (SELECT id FROM fts_rows WHERE card_id=?1)",
@@ -810,54 +807,14 @@ impl DbState {
         pages: &[PageRecord],
         cards: &[CardRecord],
     ) -> Result<(), String> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| "Database lock poisoned".to_string())?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
 
         for space in spaces {
-            tx.execute(
-                "INSERT INTO spaces (id, name, icon, accent, order_index, created_at, updated_at, folders_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET
-                   name = excluded.name,
-                   icon = excluded.icon,
-                   accent = excluded.accent,
-                   order_index = excluded.order_index,
-                   updated_at = excluded.updated_at",
-                params![
-                    space.id,
-                    space.name,
-                    space.icon,
-                    space.accent,
-                    space.order_index,
-                    space.created_at,
-                    space.updated_at, navigation::encode(&space.folders)?
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+            Self::write_space(&tx, space)?;
         }
-
         for page in pages {
-            tx.execute(
-                "INSERT INTO pages (id, space_id, title, icon, order_index, created_at, updated_at, folder_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET
-                   title = excluded.title,
-                   icon = excluded.icon,
-                   updated_at = excluded.updated_at WHERE pages.space_id=excluded.space_id",
-                params![
-                    page.id,
-                    page.space_id,
-                    page.title,
-                    page.icon,
-                    page.order_index,
-                    page.created_at,
-                    page.updated_at, page.folder_id
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+            Self::write_page(&tx, page)?;
         }
 
         if pages.iter().any(|p| p.folder_id.is_some()) {

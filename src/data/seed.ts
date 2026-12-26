@@ -1,6 +1,5 @@
 import type {
   CardRecord,
-  CardTint,
   CardType,
   DirectoryCardData,
   MediaCardData,
@@ -12,6 +11,7 @@ import type {
 } from "@/types/workspace";
 
 import { en, type TranslationDict } from "@/i18n/en";
+import { createDefaultCardPayload } from "./cardDefaults";
 import firstBloom from "./first-bloom.svg?raw";
 import firstPhrase from "./first-phrase.svg?raw";
 
@@ -307,117 +307,6 @@ export function createSampleWorkspaceSeed(): {
   ];
 
   return { spaces, pages, cards };
-}
-
-export function createDefaultCardPayload(type: CardType, labels: TranslationDict = en): {
-  title: string;
-  w: number;
-  h: number;
-  tint: CardTint;
-  data: CardRecord["data"];
-} {
-  switch (type) {
-    case "note":
-      return {
-        title: labels.defaults.newNote,
-        w: 6,
-        h: 21,
-        tint: "white",
-        data: {
-          html: "<p></p>",
-        },
-      };
-    case "table": {
-      const c1 = `col-${crypto.randomUUID().slice(0, 6)}`;
-      const c2 = `col-${crypto.randomUUID().slice(0, 6)}`;
-      const c3 = `col-${crypto.randomUUID().slice(0, 6)}`;
-      return {
-        title: labels.defaults.matrix,
-        w: 7,
-        h: 21,
-        tint: "white",
-        data: {
-          columns: [
-            { id: c1, label: labels.defaults.item, kind: "text" },
-            { id: c2, label: labels.defaults.status, kind: "status" },
-            { id: c3, label: labels.defaults.notes, kind: "text" },
-          ],
-          rows: [
-            {
-              id: `row-${crypto.randomUUID().slice(0, 6)}`,
-              cells: { [c1]: labels.defaults.first, [c2]: "Active", [c3]: "" },
-            },
-            {
-              id: `row-${crypto.randomUUID().slice(0, 6)}`,
-              cells: { [c1]: labels.defaults.second, [c2]: "Planned", [c3]: "" },
-            },
-          ],
-        },
-      };
-    }
-    case "flowchart": {
-      const source = crypto.randomUUID();
-      const target = crypto.randomUUID();
-      return {
-        title: labels.cardTypes.flowchart, w: 8, h: 21, tint: "white",
-        data: {
-          nodes: [
-            { id: source, x: 0, y: 0, label: labels.defaults.start, tint: "rose" },
-            { id: target, x: 240, y: 0, label: labels.defaults.finish, tint: "peony" },
-          ],
-          edges: [{ id: crypto.randomUUID(), source, target, label: "", dashed: false, bidirectional: false }],
-        },
-      };
-    }
-    case "timeline":
-      return {
-        title: labels.cardTypes.timeline, w: 5, h: 18, tint: "white",
-        data: { events: [{ id: crypto.randomUUID(), date: "", title: "", detail: "" }] },
-      };
-    case "accordion":
-      return {
-        title: labels.cardTypes.accordion, w: 6, h: 18, tint: "white",
-        data: { entries: [{ id: crypto.randomUUID(), category: "", title: "", detail: "", source: "" }] },
-      };
-    case "metric":
-      return {
-        title: labels.cardTypes.metric, w: 4, h: 15, tint: "white",
-        data: { value: "", label: "", caption: "", citation: "" },
-      };
-    case "bookmark":
-      return {
-        title: labels.cardTypes.bookmark, w: 5, h: 15, tint: "white",
-        data: { url: "", title: "", note: "" },
-      };
-    case "media":
-      return {
-        title: labels.cardTypes.media,
-        w: 5,
-        h: 21,
-        tint: "white",
-        data: {
-          items: [],
-        },
-      };
-    case "directory":
-      return {
-        title: labels.cardTypes.directoryShort,
-        w: 5,
-        h: 21,
-        tint: "white",
-        data: {
-          entries: [
-            {
-              id: `dir-${crypto.randomUUID().slice(0, 6)}`,
-              label: labels.defaults.primary,
-              primary: labels.defaults.owner,
-              secondary: labels.defaults.email,
-              tag: labels.defaults.lead,
-            },
-          ],
-        },
-      };
-  }
 }
 
 export function buildCardsFromTemplate(

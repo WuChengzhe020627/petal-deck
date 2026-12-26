@@ -1,5 +1,101 @@
 import assert from "node:assert/strict";
 
+export async function testLiveMotion(page) {
+  await page.setViewportSize({ width: 1360, height: 850 });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const input = page.getByPlaceholder("Ask Lumen…");
+  await button("Toggle Lumen").click();
+  await input.fill("Preserve my text and selection");
+  await input.evaluate(el => {
+    window.originalDraft = el;
+    window.originalNote = document.querySelector(".petal-prosemirror");
+    window.viewSwaps = 0;
+    document.startViewTransition = apply => { window.viewSwaps++; apply(); };
+  });
+  const prefer = async reducedMotion => {
+    await page.emulateMedia({ reducedMotion });
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+  };
+  const exercise = async expected => {
+    const frames = await button("Toggle sidebar").evaluate(async button => {
+      const rail = document.querySelector("aside").parentElement;
+      const original = rail.offsetWidth;
+      button.click();
+      const samples = [];
+      const start = performance.now();
+      while (performance.now() - start < 660) {
+        await new Promise(requestAnimationFrame);
+        const width = rail.offsetWidth;
+        samples.push(width);
+        if (width === 0) break;
+      }
+      button.click();
+      return { samples, original };
+    });
+    assert.equal(frames.samples.at(-1), 0);
+    assert.equal(frames.samples.some(x => x > 0 && x < frames.original), expected, JSON.stringify(frames));
+    await page.waitForFunction(width => document.querySelector("aside").parentElement.offsetWidth === width, frames.original);
+    await page.waitForTimeout(80);
+  };
+  // Change preferences on an already mounted window, in both directions.
+  await prefer("no-preference");
+  await exercise(true);
+  await prefer("reduce");
+  await exercise(false);
+  await button("Settings").click();
+  await button("简体中文").click();
+  await page.waitForFunction(() => document.documentElement.lang === "zh-CN");
+  assert.equal(await page.evaluate(() => window.viewSwaps), 0);
+  await prefer("no-preference");
+  await button("English").click();
+  await page.waitForFunction(() => document.documentElement.lang === "en");
+  assert.equal(await page.evaluate(() => window.viewSwaps), 1);
+  await page.keyboard.press("Escape");
+  await exercise(true);
+  assert.equal(await input.inputValue(), "Preserve my text and selection");
+  assert.ok(await input.evaluate(el => el === window.originalDraft && window.originalNote.isConnected));
+}
+
+export async function testLumenLoading(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const panelScript = /\/assets\/LumenPanel-[^/]+\.js$/;
+  const toggle = page.getByRole("button", { name: "Toggle Lumen" });
+  const field = page.getByPlaceholder("Ask Lumen…");
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route(panelScript, async route => {
+    await gate;
+    await route.continue();
+  });
+  const requested = page.waitForRequest(panelScript);
+  try {
+    await toggle.click();
+    await requested;
+    await page.waitForFunction(() => document.querySelector("main").nextElementSibling.offsetWidth > 100);
+    assert.equal(await field.count(), 0);
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector("main").nextElementSibling.offsetWidth === 0);
+    await toggle.click();
+  } finally {
+    release();
+  }
+  await field.fill("Keep my draft");
+  await toggle.click();
+  await toggle.click();
+  assert.equal(await field.inputValue(), "Keep my draft");
+  await page.unroute(panelScript);
+  await page.route(panelScript, route => route.abort());
+  await page.reload();
+  await toggle.click();
+  await page.getByRole("alert").filter({ hasText: "Lumen couldn’t load" }).waitFor();
+  await toggle.click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).waitFor();
+}
+
 export async function testNarrowCanvas(page) {
   await page.evaluate(() => {
     const key = "petaldeck.workspace.v1";

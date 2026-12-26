@@ -87,6 +87,10 @@
   transition: background-color 160ms, color 160ms, opacity 160ms;
 }
 .org-page[aria-checked="true"] { color: var(--accent-hover); }
+.org-page > .plan-tick { align-self: flex-start; margin-top: 3px; }
+/* Keep the text column at its final width while local groups are pending. */
+.org-groupable { padding-inline-end: 80px; }
+.org-groupable > :is(.org-tag, .org-detail) { position: absolute; inset: 9px 11px auto auto; }
 .org-page:enabled:hover { background-color: var(--accent-soft); }
 .org-page:disabled { opacity: 0.55; }
 .org-pager { justify-content: center; font-variant-numeric: tabular-nums; }

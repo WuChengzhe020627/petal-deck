@@ -36,12 +36,10 @@
   font-size: 12px;
 }
 
-.petal-connection [role="status"] {
+.petal-test-status {
   grid-area: 2 / 2 / 3 / -1;
   justify-self: end;
   font-weight: 400;
-  margin-top: 4px;
-  animation: petalReveal .15s ease-out;
 }
 
 .petal-settings-line {

@@ -94,10 +94,19 @@ export function branchMatches(trail: FolderTrail | undefined, folders: Map<strin
   });
 }
 
-// Also used while editing an incomplete draft, so the user can fix the
-// offending page before any billable generation request.
-export function placementIssues(plan: { pages: Pick<PlanPage, "id" | "title" | "path" | "existingFolder">[] },
+export function destinationIssue(page: Destination & { title: string },
   { folders, children, titles }: ReturnType<typeof placementIndex>) {
+  const parent = page.existingFolder?.at(-1)?.id;
+  if (!branchMatches(page.existingFolder, folders)) return "planFolderChanged";
+  if (page.path.length > availableLevels(page.existingFolder)) return "planPathDepth";
+  if (!page.path.every(validFolderPart)) return "planPathInvalid";
+  if (page.path.length && children.get(parent)?.has(page.path[0])) return "planFolderTaken";
+  if (!page.path.length && titles.get(parent)?.has(page.title.trim())) return "planTitleTaken";
+}
+
+// Newly generated pages also need distinct titles in the same destination.
+export function placementIssues(plan: { pages: Pick<PlanPage, "id" | "title" | "path" | "existingFolder">[] },
+  index: ReturnType<typeof placementIndex>) {
   const issues = new Map<string, PlacementIssue>();
   const proposed = new Map<string, string>();
   for (const page of plan.pages) {
@@ -108,18 +117,8 @@ export function placementIssues(plan: { pages: Pick<PlanPage, "id" | "title" | "
       issues.set(page.id, "planTitleRepeated");
     }
     proposed.set(key, page.id);
-    const parent = page.existingFolder?.at(-1)?.id;
-    if (!branchMatches(page.existingFolder, folders)) {
-      issues.set(page.id, "planFolderChanged");
-    } else if (page.path.length > availableLevels(page.existingFolder)) {
-      issues.set(page.id, "planPathDepth");
-    } else if (!page.path.every(validFolderPart)) {
-      issues.set(page.id, "planPathInvalid");
-    } else if (page.path.length && children.get(parent)?.has(page.path[0])) {
-      issues.set(page.id, "planFolderTaken");
-    } else if (!page.path.length && titles.get(parent)?.has(page.title)) {
-      issues.set(page.id, "planTitleTaken");
-    }
+    const issue = destinationIssue(page, index);
+    if (issue) issues.set(page.id, issue);
   }
   return issues;
 }

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ArrowLeft, ArrowRight, Check, Columns2PlusLeft, Columns2PlusRight, Pencil, Plus, Rows2PlusTop, Trash2, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { selectionSpring, surfaceTransition } from "@/lib/motion";

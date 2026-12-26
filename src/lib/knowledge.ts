@@ -1,15 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { findInAsset } from "./assetSearch";
 import { lumenRanking } from "./lumenTerms";
+import { limitText } from "./limitText";
 import { cardFields } from "./workspaceSearch";
 import { isTauriRuntime } from "./platform";
 import assetTypes from "./assetTypes.json";
 import { fileType } from "./storage";
 import type { AppConfig, CardRecord, MediaCardData, MediaItem, PageRecord } from "@/types/workspace";
 import type { Citation, Hit } from "./chat";
-import type { EmbeddingRequest, ExcerptsRequest } from "./lumen.worker";
+import type { LumenWork } from "./lumen.worker";
 
-function work<T>(data: EmbeddingRequest | ExcerptsRequest, signal: AbortSignal) {
+function work<T>(data: LumenWork, signal: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
     signal.throwIfAborted();
     const worker = new Worker(new URL("./lumen.worker.ts", import.meta.url), { type: "module" });
@@ -28,7 +29,8 @@ function work<T>(data: EmbeddingRequest | ExcerptsRequest, signal: AbortSignal) 
       if (data.failed) reject(new Error());
       else resolve(data.result);
     };
-    worker.postMessage(data);
+    try { worker.postMessage(data); }
+    catch { cancel(); }
   });
 }
 
@@ -159,7 +161,7 @@ export async function indexBatch(
   const model = config.embeddingModel;
   const rows = await invoke<Chunk[]>("pending_chunks", { pageId, model });
   signal.throwIfAborted();
-  if (!rows.length) return 0;
+  if (!rows.length) return "complete";
   started();
   const payload = await work<ArrayBuffer>(
     {
@@ -172,8 +174,10 @@ export async function indexBatch(
     signal,
   );
   signal.throwIfAborted();
-  await invoke("store_embeddings", payload);
-  return rows.length;
+  const written = await invoke<number>("store_embeddings", payload);
+  signal.throwIfAborted();
+  // A rejected batch must never start an unbounded paid retry loop.
+  return written > 0 ? "advanced" : "stalled";
 }
 
 interface Retrieval {
@@ -216,7 +220,7 @@ export async function retrieve(
       if (queryVector.status === "fulfilled" && batch.status === "fulfilled") {
         // Allow one more batch for a page. Never put a whole vault rebuild
         // on the critical path of a single user question.
-        if (pageId && batch.value) await indexBatch(config, pageId, signal, started);
+        if (pageId && batch.value === "advanced") await indexBatch(config, pageId, signal, started);
         vector = queryVector.value;
       } else fallback = true;
     } catch {
@@ -251,7 +255,7 @@ async function previewSearch(
     if (matches.length) {
       const start = Math.max(0, lower.indexOf(matches[0]) - 240);
       results.push({
-        hit: { ...base, content: content.slice(start, start + 1200), id: card.id, assetId: null },
+        hit: { ...base, content: limitText(content, 1200, start), id: card.id, assetId: null },
         matches,
         title: card.title.toLowerCase(),
       });
@@ -260,8 +264,9 @@ async function previewSearch(
       for (const item of (card.data as MediaCardData).items) {
         const found = await findInAsset(item, ranking.pattern, 0, signal);
         if (found) {
+          const assetId = item.assetId ?? item.id;
           results.push({
-            hit: { ...base, content: found.text, id: item.id, assetId: item.id },
+            hit: { ...base, content: limitText(found.text, found.text.length), id: assetId, assetId },
             matches: ranking.collect(found.text.toLowerCase()),
             title: item.name.toLowerCase(),
           });
@@ -276,26 +281,84 @@ async function previewSearch(
     .map(({ hit }) => hit);
 }
 
+// Layout, tint and showTitle replace the card, but preserve its immutable
+// data object. An edit immediately loses that proof, even before SaveQueue
+// has persisted it. Bind an attachment to just its own record.
+function evidence(card: CardRecord, assetId: string | null) {
+  if (assetId === null) return card.data;
+  if (card.type === "media") return (card.data as MediaCardData).items
+    .find(item => (item.assetId ?? item.id) === assetId);
+}
+
+// The vault resolves these at load time. Restoring on another machine must
+// not change the identity of the cited record or expose paths to the worker.
+function portableItem({ absPath: _abs, relPath: _rel, ...item }: MediaItem) {
+  return item;
+}
+
+function portableEvidence(card: CardRecord, body: object) {
+  if (card.type !== "media") return body;
+  if (body !== card.data) return portableItem(body as MediaItem);
+  return { ...body, items: (body as MediaCardData).items.map(portableItem) };
+}
+
+type Version = { title: string; type: string; createdAt: number; hash: string };
+const versions = new WeakMap<object, Map<string, Version>>();
+
+function version(card: CardRecord, body: object) {
+  const saved = versions.get(body)?.get(card.id);
+  if (saved?.title === card.title && saved.type === card.type && saved.createdAt === card.createdAt) return saved.hash;
+}
+
+export function prepareVersions(sources: Citation[], cards: CardRecord[], signal: AbortSignal) {
+  if (!sources.length) return;
+  const lookup = sources.length > 8 ? new Map(cards.map(card => [card.id, card])) : undefined;
+  const pending = new Map<string, { card: CardRecord; body: object }>();
+  for (const hit of sources) {
+    const card = lookup ? lookup.get(hit.cardId) : cards.find(c => c.id === hit.cardId);
+    const body = card && evidence(card, hit.assetId);
+    if (card && body && !version(card, body)) pending.set(JSON.stringify([card.id, hit.assetId]), { card, body });
+  }
+  if (!pending.size) return;
+  const rows = [...pending.values()];
+  return (async () => {
+    for (let index = 0; index < rows.length; index += 12) {
+      const batch = rows.slice(index, index + 12);
+      const input = batch.map(({ card, body }) => [card.id, card.type, card.createdAt, card.title, portableEvidence(card, body)]);
+      const hashes = await work<string[]>({ kind: "versions", input }, signal);
+      signal.throwIfAborted();
+      batch.forEach(({ card, body }, i) => {
+        const records = versions.get(body) ?? new Map<string, Version>();
+        records.set(card.id, { title: card.title, type: card.type, createdAt: card.createdAt, hash: hashes[i] });
+        versions.set(body, records);
+      });
+    }
+  })();
+}
+
+export function contentVersion(card: CardRecord, assetId: string | null) {
+  const body = evidence(card, assetId);
+  return body && version(card, body);
+}
+
 export function sourceCard(hit: Citation, cards: CardRecord[], pages: PageRecord[]) {
-  const card = cards.find((c) => c.id === hit.cardId && c.pageId === hit.pageId);
-  if (
-    !card ||
-    card.updatedAt !== hit.revision ||
-    !pages.some((p) => p.id === hit.pageId && p.spaceId === hit.spaceId)
-  )
-    return;
-  if (
-    hit.assetId &&
-    (card.type !== "media" ||
-      !(card.data as MediaCardData).items.some((item) => (item.assetId ?? item.id) === hit.assetId))
-  )
-    return;
-  return card;
+  const card = cards.find(c => c.id === hit.cardId && c.pageId === hit.pageId);
+  if (!card || !pages.some(p => p.id === hit.pageId && p.spaceId === hit.spaceId)) return;
+  const body = evidence(card, hit.assetId);
+  if (!body) return;
+  const current = hit.contentVersion ? version(card, body) === hit.contentVersion : card.updatedAt === hit.revision;
+  if (current) return card;
 }
 
 export async function verifiedSources(sources: Citation[]) {
-  if (!isTauriRuntime()) return sources;
-  const ids = sources.map((s) => s.id).filter(Boolean);
-  const valid = new Set(ids.length ? await invoke<string[]>("valid_chunks", { ids }) : []);
-  return sources.filter((source) => valid.has(source.id));
+  if (!isTauriRuntime()) return sources.filter(s => s.id === (s.assetId ?? s.cardId));
+  const ids = [...new Set(sources.map(s => s.id).filter(Boolean))];
+  if (!ids.length) return [];
+  const owners = await invoke<Omit<Hit, "content">[]>("valid_chunks", { ids });
+  const valid = new Map(owners.map(owner => [owner.id, owner]));
+  return sources.filter(s => {
+    const owner = valid.get(s.id);
+    return owner && owner.spaceId === s.spaceId && owner.pageId === s.pageId &&
+      owner.cardId === s.cardId && owner.assetId === s.assetId;
+  });
 }

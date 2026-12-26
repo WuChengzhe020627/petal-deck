@@ -1,11 +1,12 @@
+import { PetalPopover } from "@/components/ui/PetalPopover";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { Palette, Pipette } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
 import { cardSurface, cardTints, isHexColor } from "@/lib/color";
-import { popoverMotion } from "@/lib/motion";
 import type { CardTint, PresetTint } from "@/types/workspace";
 import { ColorPalette } from "./ColorPalette";
 import { PetalTooltip } from "./PetalTooltip";
@@ -96,9 +97,8 @@ export function CardTintPicker({
       {createPortal(
         <AnimatePresence>
           {open && (
-            <motion.div
+            <PetalPopover
               ref={panel}
-              {...popoverMotion(reduced)}
               className="group/tint fixed z-40 flex flex-col data-[side=above]:flex-col-reverse w-[206px] p-2.5 rounded-[16px] bg-white border border-(--card-border) shadow-(--shadow-popover)"
             >
               <div className="flex items-center justify-between">
@@ -186,7 +186,7 @@ export function CardTintPicker({
                   )}
                 </AnimatePresence>
               </div>
-            </motion.div>
+            </PetalPopover>
           )}
         </AnimatePresence>,
         document.body,

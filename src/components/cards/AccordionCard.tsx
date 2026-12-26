@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useI18n } from "@/i18n";
 import { selectionSpring } from "@/lib/motion";
 import type { AccordionCardData } from "@/types/workspace";

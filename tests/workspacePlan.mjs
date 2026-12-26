@@ -61,6 +61,46 @@ async function transition(trigger, selector) {
   assert.equal(frames.at(-1), 1);
 }
 
+export async function testPlanKeyboard(page) {
+  await start(page);
+  await proposal(page, "/pages Compare", draft([
+    { ...outline("First", [], "Topic one"), count: 5 },
+    outline("Second", [], "Topic two"),
+  ]));
+  const root = dialog(page);
+  const focused = async name => {
+    await page.waitForFunction(name => {
+      const el = document.activeElement;
+      return el?.matches('.plan-dialog button:enabled:not([inert] *)') &&
+        (el.getAttribute("aria-label") ?? el.textContent.trim()) === name;
+    }, name);
+  };
+  await button(page, "Review plan").press("Enter");
+  await button(root, "Move down").press("Enter");
+  await focused("Move up");
+  await page.keyboard.press("Enter");
+  await focused("Move down");
+  await button(root, "More cards").press("Enter");
+  await focused("Fewer cards");
+  await button(root, "Remove page").press("Enter");
+  await focused("Second");
+  await button(root, "Discard").press("Enter");
+  await focused("Cancel");
+  await page.keyboard.press("Escape");
+  await focused("Discard");
+  await page.keyboard.press("Enter");
+  await focused("Cancel");
+  await page.keyboard.press("Enter");
+  await focused("Discard");
+  await page.keyboard.press("Escape");
+  await root.waitFor({ state: "hidden" });
+  assert.ok(await button(page, "Review plan").evaluate(el => el === document.activeElement));
+  const saved = planOf(await snapshot(page));
+  assert.equal(saved.status, "pending");
+  assert.equal(saved.pages.length, 2);
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
+}
+
 export async function testWorkspacePlan(page) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.reload();

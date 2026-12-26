@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { useI18n } from "@/i18n";
 import { renderMath } from "@/lib/renderMath";
-import { EditPopover } from "./EditTools";
+import { PetalPopover } from "../ui/PetalPopover";
 import { insertNoteNode } from "./noteInsert";
 
 export interface FormulaTarget {
@@ -54,7 +55,7 @@ export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose
       className="fixed inset-0 z-50 flex items-center justify-center bg-(--ink-primary)/15 p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, pointerEvents: "none" }}
+      exit={{ opacity: 0 }}
       transition={{ duration: reduced ? 0 : 0.14 }}
       onMouseDown={(event) => {
         if (event.target !== event.currentTarget) return;
@@ -62,7 +63,7 @@ export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose
         if (!dirty) close();
       }}
     >
-      <EditPopover className="petal-fixed-ink petal-popover petal-scroll max-h-full w-full max-w-[400px] rounded-[18px] p-4">
+      <PetalPopover className="petal-fixed-ink petal-popover petal-scroll max-h-full w-full max-w-[400px] rounded-[18px] p-4">
         <form
           role="dialog"
           aria-modal="true"
@@ -139,7 +140,7 @@ export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose
             </button>
           </div>
         </form>
-      </EditPopover>
+      </PetalPopover>
     </motion.div>
   );
 }

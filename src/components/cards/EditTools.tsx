@@ -1,12 +1,6 @@
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useIsPresent,
-  useReducedMotion,
-  type MotionStyle,
-} from "framer-motion";
-import { popoverMotion } from "@/lib/motion";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 interface ToolsProps {
   children: ReactNode;
@@ -56,32 +50,6 @@ function ToolsRow({ children, inline, overlay }: ToolsProps) {
     >
       {children}
     </Row>
-  );
-}
-
-export function EditPopover({
-  children, className, style, ref, anchored,
-}: {
-  children: ReactNode;
-  className: string;
-  style?: MotionStyle;
-  ref?: Ref<HTMLDivElement>;
-  anchored?: boolean;
-}) {
-  const present = useIsPresent();
-  const reduced = useReducedMotion();
-  const animation = popoverMotion(reduced);
-  return (
-    <motion.div
-      ref={ref}
-      inert={!present}
-      {...animation}
-      initial={anchored && !reduced ? { opacity: 0, scale: 1, y: 0 } : animation.initial}
-      style={style}
-      className={className}
-    >
-      {children}
-    </motion.div>
   );
 }
 

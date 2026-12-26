@@ -1,12 +1,15 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ChevronRight, Ellipsis, Folder, Pencil, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { MAX_FOLDER_DEPTH, validFolders } from "@/lib/folders";
+import { cardHints, pageLabels } from "@/lib/pageLabels";
+import { followScroll } from "@/lib/observeSize";
 import { selectionSpring } from "@/lib/motion";
 import type { SearchJump } from "@/lib/workspaceSearch";
-import type { FolderRecord, PageRecord, PageTemplateId } from "@/types/workspace";
+import type { CardRecord, FolderRecord, PageRecord, PageTemplateId } from "@/types/workspace";
 import { PageActions } from "./PageActions";
 import { PageHeader, type Creation } from "./PageHeader";
 import { canNest, dissolve, orderedTree, relocate, type PageNode } from "./pageOrder";
@@ -20,6 +23,7 @@ interface Props {
   resizing: boolean;
   folders?: FolderRecord[];
   pages: PageRecord[];
+  cards: CardRecord[];
   activePageId: string;
   searchJump: SearchJump | null;
   onSelectPage: (id: string) => void;
@@ -64,22 +68,26 @@ const empty: FolderRecord[] = [];
 type Target = { key: string; where: "inside" | "before" | "after" };
 
 export function PageTree({
-  collapsed, resizing, folders = empty, pages, activePageId, searchJump,
+  collapsed, resizing, folders = empty, pages, cards, activePageId, searchJump,
   onSelectPage, onCreatePage, onRenamePage, onDeletePage, onOrganize,
 }: Props) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const names = pageLabels(pages, locale);
+  const repeated = useMemo(() => pages.filter(p => names.get(p.id)?.duplicate), [pages, names]);
+  const hints = useMemo(() => cardHints(repeated, cards), [repeated, cards]);
   const reduced = useReducedMotion();
   const rows = useMemo(() => orderedTree(folders, pages), [folders, pages]);
   const active = rows.find(row => row.kind === "page" && row.id === activePageId);
   const ancestors = active?.path.map(folder => folder.id) ?? [];
   const [expanded, setExpanded] = useState(() => new Set(ancestors));
-  const [creation, setCreation] = useState<Creation>();
+  const [creation, setCreation] = useState<Creation & { session: number }>();
+  const creationSession = useRef(0);
   const [editing, setEditing] = useState<string>();
   const [deleting, setDeleting] = useState<string>();
   const [menu, setMenu] = useState<{ key: string; anchor: HTMLButtonElement }>();
   const [dragging, setDragging] = useState<string>();
   const [target, setTarget] = useState<Target>();
-  const [reveal, setReveal] = useState<string>();
+  const [reveal, setReveal] = useState<{ key: string }>();
   const nav = useRef<HTMLElement>(null);
   const closeMenu = useCallback(() => setMenu(undefined), []);
   const moveItem = rows.find(row => row.key === menu?.key);
@@ -115,28 +123,26 @@ export function PageTree({
     if (previous.current === selection && searchJump?.pageId !== activePageId) return;
     previous.current = selection;
     setExpanded(open => ancestors.every(id => open.has(id)) ? open : new Set([...open, ...ancestors]));
-    setReveal(active?.key);
+    setReveal(active && { key: active.key });
   }, [selection, searchJump]);
 
   useLayoutEffect(() => {
-    if (!reveal || !nav.current) return;
-    const element = nav.current.querySelector<HTMLDivElement>(`[data-tree-key="${CSS.escape(reveal)}"]`);
-    if (!element) return;
-    revealPage(element);
-    // Recheck once the expanding branch settles, unless the user scrolls.
     const list = nav.current;
-    const top = list.scrollTop;
-    const timer = window.setTimeout(() => {
-      if (Math.abs(list.scrollTop - top) < 2) revealPage(element);
-      setReveal(undefined);
-    }, reduced ? 0 : 320);
-    return () => clearTimeout(timer);
-  }, [reveal, expanded, reduced]);
+    if (!reveal || !list || collapsed) return;
+    const item = list.querySelector<HTMLDivElement>(`[data-tree-key="${CSS.escape(reveal.key)}"]`);
+    if (!item || !list.firstElementChild) return;
+    return followScroll(list, list.firstElementChild, () => revealPage(item));
+  }, [reveal, collapsed]);
 
   function openPath(id?: string) {
     if (!id) return;
     const parent = rows.find(row => row.kind === "folder" && row.id === id);
     if (parent) setExpanded(open => new Set([...open, ...parent.path.map(folder => folder.id), id]));
+  }
+
+  function openCreator(next?: Creation) {
+    setDeleting(undefined);
+    setCreation(next && { ...next, session: ++creationSession.current });
   }
 
   function create(name: string, template: PageTemplateId) {
@@ -148,7 +154,7 @@ export function PageTree({
       const next = [...folders, { id, name, parentId }];
       if (!validFolders(next, pages)) return;
       onOrganize(next, pages);
-      setReveal("folder:" + id);
+      setReveal({ key: "folder:" + id });
     }
     openPath(parentId);
     setCreation(undefined);
@@ -168,7 +174,7 @@ export function PageTree({
     const entries = row.kind === "page" ? relocate(pages, row.id, { folderId: parentId }, anchor, after) : pages;
     if (!validFolders(next, entries)) return;
     openPath(parentId);
-    setReveal(row.key);
+    setReveal({ key: row.key });
     onOrganize(next, entries);
     menu?.anchor.focus({ preventScroll: true });
     closeMenu();
@@ -217,7 +223,8 @@ export function PageTree({
 
   const draw = (row: PageNode, index: number) => {
     const folder = row.kind === "folder";
-    const title = row.label || t("canvas.untitledPage");
+    const title = folder ? row.label : names.get(row.id)!.label;
+    const hint = folder ? undefined : hints.get(row.id)?.[0];
     const selected = row === active;
     const open = folder && expanded.has(row.id);
     const rename = t(folder ? "sidebar.renameFolder" : "sidebar.renamePage");
@@ -228,7 +235,7 @@ export function PageTree({
     const canDelete = folder || pages.length > 1;
     const canOrganize = canDelete || folders.length > 0;
     return (
-      <SidebarRow key={row.key} kind={row.kind} position={index} title={title}
+      <SidebarRow key={row.key} kind={row.kind} position={index} title={hint ? title + " · " + hint : title}
         confirming={deleting === row.key}
         onCancel={() => setDeleting(undefined)}
         onDelete={() => remove(row)}>
@@ -277,7 +284,7 @@ export function PageTree({
           ) : <>
             <button type="button" aria-current={selected ? "page" : undefined}
               aria-expanded={folder ? open : undefined}
-              aria-description={row.path.map(folder => folder.name).join(" / ") || undefined}
+              aria-description={[...row.path.map(folder => folder.name), hint].filter(Boolean).join(" / ") || undefined}
               onClick={() => {
                 setDeleting(undefined);
                 if (!folder) return onSelectPage(row.id);
@@ -288,7 +295,7 @@ export function PageTree({
               }}
               onDoubleClick={() => { if (!folder) setEditing(row.key); }}
               className="petal-tree-label relative z-10 flex items-center w-full h-full min-w-0 pl-(--label-start) pr-3 text-left rounded-full">
-              <SidebarLabel>{title}</SidebarLabel>
+              <SidebarLabel hint={hint}>{title}</SidebarLabel>
             </button>
             <div className="petal-tree-actions absolute right-1.5 z-10 flex items-center gap-0.5 transition-opacity">
               {canOrganize && <PetalTooltip label={actions}>
@@ -301,7 +308,7 @@ export function PageTree({
                 </button>
               </PetalTooltip>}
               <PetalTooltip label={rename}>
-                <button type="button" aria-label={rename} onClick={() => setEditing(row.key)}>
+                <button type="button" aria-label={rename} data-rename onClick={() => setEditing(row.key)}>
                   <Pencil className="size-3" strokeWidth={1.5} />
                 </button>
               </PetalTooltip>
@@ -319,7 +326,7 @@ export function PageTree({
 
   return (
     <LayoutGroup id="sidebar-pages">
-      <PageHeader creation={creation} onOpen={setCreation} onCreate={create}
+      <PageHeader creation={creation} onOpen={openCreator} onCreate={create}
         rootTarget={target?.key === "root"} {...dragHandlers()} />
       <div className="petal-pages relative isolate flex-1 min-h-0">
         <motion.nav
@@ -338,7 +345,7 @@ export function PageTree({
         {menu && moveItem && <PageActions key={moveItem.key} anchor={menu.anchor} item={moveItem} rows={rows}
           onNew={kind => {
             closeMenu();
-            setCreation({ kind, parent: moveItem });
+            openCreator({ kind, parent: moveItem, opener: menu.anchor });
           }}
           onMove={(id, anchor, after) => move(moveItem, id, anchor, after)}
           onClose={closeMenu} />}

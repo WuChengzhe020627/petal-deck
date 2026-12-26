@@ -81,7 +81,7 @@ impl DbState {
         &self,
         work: impl FnOnce(&mut Connection) -> StorageResult<T>,
     ) -> Result<T, String> {
-        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let mut conn = self.lock_connection()?;
         work(&mut conn).map_err(|_| "Conversation storage failed".into())
     }
 
@@ -254,7 +254,7 @@ impl DbState {
     ) -> Result<String, String> {
         self.chat_db(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(mut stored) = matching_stage(&tx, message_id, expected)? else {
+            let Some(stored) = matching_stage(&tx, message_id, expected)? else {
                 return Ok("conflict".into());
             };
             // Tagged plans have their own lifecycle, including discard.
@@ -262,7 +262,10 @@ impl DbState {
                 return Ok("conflict".into());
             }
             match stored["status"].as_str() {
-                Some(status @ ("applied" | "discarded")) => return Ok(status.into()),
+                // The renderer can merge the preview only for its own fresh
+                // commit. A retry must read later edits and deletions.
+                Some("applied") => return Ok("alreadyApplied".into()),
+                Some("discarded") => return Ok("discarded".into()),
                 Some("pending") => {}
                 _ => return Ok("conflict".into()),
             }
@@ -282,16 +285,37 @@ impl DbState {
                     return Ok("conflict".into());
                 }
             }
-            let status = if apply { "applied" } else { "discarded" };
-            stored["status"] = Value::String(status.into());
-            tx.execute(
-                "UPDATE chat_messages SET staging_payload_json=?1 WHERE id=?2",
-                params![stored.to_string(), message_id],
-            )?;
-            tx.commit()?;
-            Ok(status.into())
+            finish_stage(tx, message_id, stored, apply)
         })
     }
+}
+
+// An ignored UPDATE succeeds in SQLite but records no decision. Keep the
+// preview and all related workspace writes on the same side of the commit.
+fn update_stage(
+    tx: &rusqlite::Transaction<'_>,
+    message_id: &str,
+    value: &Value,
+) -> StorageResult<bool> {
+    Ok(tx.execute(
+        "UPDATE chat_messages SET staging_payload_json=?1 WHERE id=?2 AND role='assistant'",
+        params![value.to_string(), message_id],
+    )? == 1)
+}
+
+fn finish_stage(
+    tx: rusqlite::Transaction<'_>,
+    message_id: &str,
+    mut stored: Value,
+    apply: bool,
+) -> StorageResult<String> {
+    let status = if apply { "applied" } else { "discarded" };
+    stored["status"] = Value::String(status.into());
+    if !update_stage(&tx, message_id, &stored)? {
+        return Ok("conflict".into());
+    }
+    tx.commit()?;
+    Ok(status.into())
 }
 
 // Compare the entire preview, not just the ID. Restores may reuse IDs.
@@ -362,6 +386,8 @@ fn validate_proposal(plan: Proposal) -> Option<Proposal> {
             || !(0..=12 - c.w).contains(&c.x)
             || !(min_h..=1000).contains(&c.h)
             || !(0..=1_000_000).contains(&c.y)
+            || c.title.contains('\0')
+            || (change.before.is_none() && contains_key(&c.data, "\0"))
             || !valid_card(&c.card_type, &c.data)
         {
             return None;
@@ -387,7 +413,7 @@ fn validate_proposal(plan: Proposal) -> Option<Proposal> {
         let base = retained.as_ref().or(prior).unwrap_or(&Value::Null);
         if change.note_edits.is_some() && c.card_type != "note"
             || !keeps_structure(&c.card_type, base, &c.data)
-            || (c.card_type == "table" && !valid_selections(base, &c.data))
+            || (c.card_type == "table" && !valid_matrix(base, &c.data))
         {
             return None;
         }
@@ -424,9 +450,16 @@ fn validate_proposal(plan: Proposal) -> Option<Proposal> {
 
 // Manual imports can contain historical free text. Only validate cells that
 // the proposal actually changes, including conversions to choice columns.
-fn valid_selections(base: &Value, data: &Value) -> bool {
+fn valid_matrix(base: &Value, data: &Value) -> bool {
+    let columns = data["columns"].as_array().unwrap();
+    let rows = data["rows"].as_array().unwrap();
+    if columns.is_empty() || (columns.len().saturating_mul(rows.len()) > 4096 && base != data) {
+        return false;
+    }
     let mut choices = HashMap::new();
-    for (i, col) in data["columns"].as_array().unwrap().iter().enumerate() {
+    let mut keys = HashSet::new();
+    for (i, col) in columns.iter().enumerate() {
+        keys.insert(col["id"].as_str().unwrap());
         if col["kind"] == "status" {
             let allowed: HashSet<&str> = match col["options"].as_array() {
                 Some(options) => options.iter().filter_map(Value::as_str).collect(),
@@ -447,22 +480,20 @@ fn valid_selections(base: &Value, data: &Value) -> bool {
             );
         }
     }
-    data["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-        .all(|(i, row)| {
-            row["cells"].as_object().unwrap().iter().all(|(id, value)| {
-                choices
-                    .get(id.as_str())
-                    .is_none_or(|(unchanged_kind, allowed)| {
-                        (*unchanged_kind && base["rows"][i]["cells"][id] == *value)
-                            || value == ""
-                            || value.as_str().is_some_and(|s| allowed.contains(s))
-                    })
-            })
+    rows.iter().enumerate().all(|(i, row)| {
+        row["cells"].as_object().unwrap().iter().all(|(id, value)| {
+            if !keys.contains(id.as_str()) {
+                return base["rows"][i]["cells"].get(id) == Some(value);
+            }
+            choices
+                .get(id.as_str())
+                .is_none_or(|(unchanged_kind, allowed)| {
+                    (*unchanged_kind && base["rows"][i]["cells"][id] == *value)
+                        || value == ""
+                        || value.as_str().is_some_and(|s| allowed.contains(s))
+                })
         })
+    })
 }
 
 // Only the reviewed IDs may disappear. A node removal must explicitly
@@ -510,6 +541,27 @@ fn retain_items(
     Some(retained)
 }
 
+// Apply the same link policy to generated pages and individual edits.
+// Unchanged historical strings are left intact by keeps_structure.
+fn valid_link(value: &Value) -> bool {
+    let Some(raw) = value.as_str() else {
+        return false;
+    };
+    if raw.is_empty() {
+        return true;
+    }
+    let Some((scheme, _)) = raw.split_once("://") else {
+        return false;
+    };
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !raw.contains('\\')
+        && !raw.contains(char::is_whitespace)
+        && !raw.contains(char::is_control)
+        && tauri::Url::parse(raw).is_ok_and(|url| {
+            url.has_host() && url.username().is_empty() && url.password().is_none()
+        })
+}
+
 // Patches can add records and change fields, but must preserve the identity
 // of every retained row, column, event, entry, node and edge.
 // Unknown fields, including nested extension data, must be left alone.
@@ -537,6 +589,21 @@ fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
         "entry" => &["id", "category", "title", "detail", "source"],
         _ => return false,
     };
+    // An all-empty tile is hidden by the reader. Reject implicit deletions
+    // and newly appended blank items even if the caller preserved the ID.
+    if matches!(
+        kind,
+        "bookmark" | "metric" | "bookmark-item" | "metric-item"
+    ) {
+        let visible = |data: &Value| {
+            allowed
+                .iter()
+                .any(|&key| key != "id" && data[key].as_str().is_some_and(|s| !s.trim().is_empty()))
+        };
+        if !visible(after) && (visible(before) || (before.is_null() && kind.ends_with("-item"))) {
+            return false;
+        }
+    }
     let Some(fields) = after.as_object() else {
         return false;
     };
@@ -553,6 +620,12 @@ fn keeps_structure(kind: &str, before: &Value, after: &Value) -> bool {
         }
         if !allowed.contains(&key.as_str()) {
             return false;
+        }
+        if matches!(
+            (kind, key.as_str()),
+            ("bookmark" | "bookmark-item", "url") | ("entry", "source")
+        ) {
+            return valid_link(value);
         }
         if key == "options" && kind == "columns" {
             return before.is_null() && after["kind"] == "status";
@@ -815,6 +888,28 @@ mod tests {
     }
 
     #[test]
+    fn ignored_decision_rolls_back_the_card_and_index() -> StorageResult<()> {
+        let root = tempdir()?;
+        let db = fixture(root.path())?;
+        let plan = stage(json!([{"before":null, "after":note("new", 0)}]));
+        db.append_turn(
+            session(),
+            question("q"),
+            message("a", Some(plan.clone())),
+            true,
+        )?;
+        db.conn.lock().unwrap().execute_batch(
+            "CREATE TRIGGER skip_decision BEFORE UPDATE OF staging_payload_json ON chat_messages
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )?;
+        assert_eq!(db.resolve_stage("a", plan.clone(), true, 0)?, "conflict");
+        assert!(db.load_workspace()?.cards.is_empty());
+        assert!(db.search_cards("Source")?.is_empty());
+        assert_eq!(db.chat_messages("thread")?[1].stage, Some(plan));
+        Ok(())
+    }
+
+    #[test]
     fn apply_checks_exact_preview_swaps_and_replays_once() -> StorageResult<()> {
         let root = tempdir()?;
         let db = fixture(root.path())?;
@@ -852,8 +947,12 @@ mod tests {
             .execute_batch("DROP TRIGGER fail_decision")?;
         drop(db);
         let db = DbState::initialize(root.path().into())?;
-        for apply in [true, true, false] {
-            assert_eq!(db.resolve_stage("a", plan.clone(), apply, 0)?, "applied");
+        assert_eq!(db.resolve_stage("a", plan.clone(), true, 0)?, "applied");
+        for apply in [true, false] {
+            assert_eq!(
+                db.resolve_stage("a", plan.clone(), apply, 0)?,
+                "alreadyApplied"
+            );
         }
         let cards = db.load_workspace()?.cards;
         assert_eq!(cards.len(), 2);
@@ -974,11 +1073,14 @@ mod tests {
             .replace("Tea &amp; Coffee", "Water &amp; &lt;tea&gt;"));
         let mut table = note("b", 6);
         table["type"] = json!("table");
-        table["data"] = json!({"columns":[{"id":"c","label":"Item","kind":"text"}],
-            "rows":[{"id":"a","cells":{"c":"Retired"}},{"id":"b","cells":{"c":"Keep"},"extra":1}]});
+        table["data"] = json!({"columns":[{"id":"c","label":"Item","kind":"text"},
+            {"id":"topic","label":"Topic","kind":"text"}], "rows":[
+            {"id":"a","cells":{"c":"Retired","topic":"Optics"},"mergeKeys":{"topic":"pair"}},
+            {"id":"b","cells":{"c":"Keep","topic":""},"mergeKeys":{"topic":"pair"},"extra":1}]});
         db.upsert_card(&serde_json::from_value(table.clone())?)?;
         let mut next = table.clone();
-        next["data"]["rows"] = json!([{"id":"b","cells":{"c":"Current"},"extra":1}]);
+        next["data"]["rows"] = json!([{"id":"b","cells":{"c":"Current","topic":"Optics"},
+            "mergeKeys":{"topic":"pair"},"extra":1}]);
         let plan = stage(json!([
             {"before":old,"after":after,"noteEdits":[
                 {"find":"Tea & Coffee","replace":"Water & <tea>"},
@@ -1026,12 +1128,13 @@ mod tests {
         }
         assert_eq!(db.search_cards("Retired")?, ["b"]);
         assert_eq!(db.search_cards("Outdated")?, ["a"]);
-        for _ in 0..2 {
-            assert_eq!(db.resolve_stage("reply", plan.clone(), true, 2)?, "applied");
+        for status in ["applied", "alreadyApplied"] {
+            assert_eq!(db.resolve_stage("reply", plan.clone(), true, 2)?, status);
         }
         assert!(db.search_cards("Retired")?.is_empty());
         assert!(db.search_cards("Outdated")?.is_empty());
         assert_eq!(db.search_cards("Current")?, ["b"]);
+        assert_eq!(db.search_cards("Optics")?, ["b"]);
         assert_eq!(db.search_cards("Water")?, ["a"]);
         Ok(())
     }
@@ -1165,8 +1268,8 @@ mod tests {
         drop(db);
         let db = DbState::initialize(root.path().into())?;
         assert_eq!(db.chat_messages("thread")?[5].stage.as_ref(), Some(&update));
-        for _ in 0..2 {
-            assert_eq!(db.resolve_stage("a3", update.clone(), true, 0)?, "applied");
+        for status in ["applied", "alreadyApplied"] {
+            assert_eq!(db.resolve_stage("a3", update.clone(), true, 0)?, status);
         }
         assert_eq!(db.load_workspace()?.cards[0].data, updated["data"]);
         assert!(db.search_cards("Seven")?.is_empty());
@@ -1218,6 +1321,27 @@ mod tests {
         added["data"]["additional"] =
             json!([{"id":"l","title":"Next","url":"https://example.org/2","note":""}]);
         assert!(can_apply(&links, &added));
+        for unsafe_link in [
+            "file:///local",
+            "https://user@example.org",
+            "https://bad url",
+        ] {
+            let mut invalid = added.clone();
+            invalid["data"]["additional"][0]["url"] = json!(unsafe_link);
+            assert!(!can_apply(&added, &invalid));
+        }
+        let mut cleared = added.clone();
+        cleared["data"]["additional"][0] = json!({"id":"l","title":" ","url":"","note":""});
+        assert!(!can_apply(&added, &cleared));
+        assert!(!can_apply(&links, &cleared));
+        cleared["title"] = json!("Renamed card");
+        let mut legacy = cleared.clone();
+        legacy["title"] = json!("Legacy");
+        assert!(can_apply(&legacy, &cleared));
+        let mut cleared = added.clone();
+        cleared["data"]["title"] = json!("");
+        cleared["data"]["url"] = json!("");
+        assert!(!can_apply(&added, &cleared));
         added["data"]["primaryIndex"] = json!(1);
         let mut renamed = added.clone();
         renamed["data"]["additional"][0]["title"] = json!("Last");
@@ -1234,6 +1358,9 @@ mod tests {
                 "showDots":false,"presetLabels":[],"dotTones":[5,6]}],
             "rows":[{"id":"r","cells":{"c":"Oslo"}}]
         });
+        let mut patch = table.clone();
+        patch["data"]["rows"][0]["cells"]["unknown"] = json!("Hidden");
+        assert!(!can_apply(&table, &patch));
         let mut patch = table.clone();
         patch["data"]["rows"][0]["cells"]["c"] = json!("Tokyo");
         assert!(can_apply(&table, &patch));

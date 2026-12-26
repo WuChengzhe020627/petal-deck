@@ -8,7 +8,7 @@ import {
 } from "@tiptap/pm/tables";
 import { surfaceEasing } from "@/lib/motion";
 
-export const tableActions = {
+const tableActions = {
   above: addRowBefore,
   below: addRowAfter,
   left: addColumnBefore,

@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useIsPresent,
-  useReducedMotion,
-} from "framer-motion";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   ChevronsUpDown,
   Pencil,
@@ -22,6 +18,7 @@ import {
 } from "@/lib/motion";
 import type {
   FolderRecord,
+  CardRecord,
   HexColor,
   PageRecord,
   PageTemplateId,
@@ -42,6 +39,7 @@ interface SidebarProps {
   spaces: SpaceRecord[];
   activeSpaceId: string;
   pages: PageRecord[];
+  cards: CardRecord[];
   activePageId: string;
   searchJump: SearchJump | null;
   onWidthChange: (nextWidth: number) => void;
@@ -211,6 +209,7 @@ export function Sidebar({
   spaces,
   activeSpaceId,
   pages,
+  cards,
   activePageId,
   searchJump,
   onWidthChange,
@@ -377,7 +376,7 @@ export function Sidebar({
                 {spaceMenuOpen && (
                   <motion.div
                     initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
+                    animate={{ opacity: 1, height: "auto", pointerEvents: "auto" }}
                     exit={{ opacity: 0, height: 0, pointerEvents: "none", transition: { duration: prefersReduced ? 0 : 0.16 } }}
                     transition={prefersReduced ? { duration: 0 } : panelSpring}
                     className="overflow-hidden"
@@ -467,6 +466,7 @@ export function Sidebar({
                                         <button
                                           type="button"
                                           aria-label={t("sidebar.renameSpace")}
+                                          data-rename
                                           onClick={() => {
                                             setPalette(null);
                                             setConfirmDeleteSpaceId(null);
@@ -482,6 +482,7 @@ export function Sidebar({
                                           <button
                                             type="button"
                                             aria-label={t("sidebar.deleteSpace")}
+                                            data-danger
                                             onClick={() => {
                                               setPalette(null);
                                               setConfirmDeleteSpaceId(space.id);
@@ -598,6 +599,7 @@ export function Sidebar({
             resizing={resizing}
             folders={activeSpace?.folders}
             pages={pages}
+            cards={cards}
             activePageId={activePageId}
             searchJump={searchJump}
             onSelectPage={onSelectPage}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, snapshot } from "./lumen.mjs";
+import { button, editor, snapshot } from "./lumen.mjs";
 
 const source = [
   "## Budget", "", "**Cost** $x^2$", "", "- Tea", "- Milk", "",
@@ -114,4 +114,82 @@ export async function testPasteClipboard(page) {
   await page.reload();
   await note.locator("table").waitFor();
   await markdown();
+}
+
+export async function testSafeClipboard(page) {
+  await page.setViewportSize({ width: 1380, height: 880 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    window.readValue = "";
+    window.writeMode = "deny";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        readText: async () => window.readValue,
+        writeText: async text => {
+          if (window.writeMode === "deny") throw new Error("Private details must never appear");
+          if (window.writeMode === "slow") await new Promise(r => { window.acceptCut = r; });
+          window.lastCopy = text;
+        },
+      },
+    });
+  });
+  const menu = page.locator("[data-clipboard-menu]:not([inert])");
+  const action = name => menu.getByRole("menuitem", { name, exact: true });
+  const draft = editor(page);
+  const context = (control, start = 0, end = 4) => control.evaluate((el, [a, b]) => {
+    el.focus();
+    el.setSelectionRange(a, b);
+    el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 2 }));
+  }, [start, end]);
+  await button(page, "Toggle Lumen").click();
+  await draft.fill("Keep this");
+  await context(draft);
+  assert.ok(await action("Paste").isDisabled());
+  await action("Cut").click();
+  await page.getByRole("alert").filter({ hasText: "Your text is unchanged" }).waitFor();
+  assert.equal(await draft.inputValue(), "Keep this");
+  assert.deepEqual(await draft.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 4]);
+  assert.equal(await menu.count(), 0);
+  await page.evaluate(() => { window.writeMode = "slow"; });
+  await context(draft);
+  await action("Cut").click();
+  await page.waitForFunction(() => !!window.acceptCut);
+  await draft.fill("Keep my new text");
+  await draft.evaluate(el => el.setSelectionRange(0, 4));
+  await page.evaluate(() => window.acceptCut());
+  await page.getByRole("alert").filter({ hasText: "selection changed" }).waitFor();
+  assert.equal(await draft.inputValue(), "Keep my new text");
+  await page.evaluate(() => { window.writeMode = "ok"; });
+  await context(draft);
+  await action("Cut").click();
+  assert.equal(await draft.inputValue(), " my new text");
+  assert.equal(await page.evaluate(() => window.lastCopy), "Keep");
+  await draft.fill("ok");
+  await page.evaluate(() => { window.readValue = "z".repeat(15997) + "𠮷" + "q".repeat(4000); });
+  await context(draft, 1, 1);
+  await action("Paste").click();
+  assert.equal((await draft.inputValue()) === "o" + "z".repeat(15997) + "k", true);
+  await draft.fill("");
+  await button(page, "Toggle Lumen").click();
+  await button(page, "Edit").click();
+  const grid = page.locator("[data-card-type=table] table");
+  await page.evaluate(() => { window.readValue = "Osaka\t1\nKyoto\t2"; });
+  await context(grid.locator("textarea").first());
+  await action("Paste").click();
+  await grid.locator("textarea").nth(3).waitFor();
+  assert.deepEqual(await grid.locator("textarea").evaluateAll(fields => fields.map(el => el.value)), ["Osaka", "1", "Kyoto", "2"]);
+
+  const note = page.locator("[data-card-id=note] .petal-prosemirror");
+  await note.click();
+  await note.evaluate(el => {
+    const node = el.querySelector("p").firstChild;
+    window.getSelection().setBaseAndExtent(node, 0, node, 1);
+    el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
+  await action("Cut").click();
+  await page.waitForFunction(() => window.lastCopy === "文");
+  assert.equal(await note.textContent(), "本，文本");
+  await page.keyboard.press("ControlOrMeta+z");
+  assert.equal(await note.textContent(), "文本，文本");
 }

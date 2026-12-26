@@ -780,6 +780,11 @@ article[data-titled="false"] .petal-card-head {
   font-size: 1.08em;
 }
 
+.petal-math[data-math-pending] {
+  min-width: 1em;
+  min-height: 1lh;
+}
+
 .petal-math[data-petal-math="inline"] {
   display: inline-block;
   vertical-align: middle;

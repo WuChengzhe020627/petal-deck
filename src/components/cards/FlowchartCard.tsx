@@ -8,7 +8,7 @@ import {
   type Viewport,
   type XYPosition,
 } from "@xyflow/react";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   ArrowRightLeft,
   Maximize,

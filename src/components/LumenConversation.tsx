@@ -1,17 +1,19 @@
+import { pageLabels } from "@/lib/pageLabels";
 import { folderPath } from "@/lib/folders";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Check, ChevronDown, FileText, Globe2, Library, Pencil, Trash2 } from "lucide-react";
+import { observeSize } from "@/lib/observeSize";
+import { memo, useLayoutEffect, useRef } from "react";
+import { AnimatePresence } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
+import { FileText, Globe2, Library } from "lucide-react";
 import type { LumenContext, useLumen } from "@/hooks/useLumen";
-import { useDismissMenu } from "@/hooks/useDismissMenu";
+import { useButtonMenu } from "@/hooks/useButtonMenu";
 import { useI18n } from "@/i18n";
-import { popoverMotion, selectionSpring } from "@/lib/motion";
-import type { Citation, Message, Session } from "@/lib/chat";
+import { PetalPopover } from "./ui/PetalPopover";
+import type { Citation, Message } from "@/lib/chat";
 import type { WebSource } from "@/lib/lumenWeb";
 import { WebLink } from "./cards/WebLink";
 import { sourceCard } from "@/lib/knowledge";
 import type { MediaCardData } from "@/types/workspace";
-import { ContentHeight } from "./ui/ContentHeight";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { StagingPreview } from "./StagingPreview";
 import { WorkspacePlanView } from "./WorkspacePlanView";
@@ -22,192 +24,16 @@ type Chat = ReturnType<typeof useLumen>;
 type Props = { chat: Chat; ctx: LumenContext };
 const iconButton =
   "shrink-0 grid place-items-center size-6 rounded-[8px] text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--accent) disabled:opacity-40";
-export function RecentChats({ chat }: { chat: Chat }) {
-  const { t, locale } = useI18n();
-  const date = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-    [locale],
-  );
-  const root = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<Session>();
-  const [deleting, setDeleting] = useState<Session>();
-  const [title, setTitle] = useState("");
-  const reduced = useReducedMotion();
-  useDismissMenu(open, root, setOpen);
-  function rename() {
-    if (editing && title.trim()) void chat.modify(editing.id, title);
-    setEditing(undefined);
-  }
-  return (
-    <div ref={root} className="relative min-w-0 flex-1 mr-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={t("lumen.history")}
-        disabled={chat.busy}
-        onClick={() => {
-          setOpen(!open);
-          setDeleting(undefined);
-          setEditing(undefined);
-        }}
-        className="h-7 px-2.5 max-w-full rounded-full hover:bg-(--accent-soft) flex items-center gap-1.5 text-[12.5px] font-medium text-(--ink-primary) transition-colors"
-      >
-        <span className="truncate">{chat.current?.title ?? t("lumen.history")}</span>
-        <ChevronDown className="size-3.5 shrink-0 text-(--ink-muted)" strokeWidth={1.5} />
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            {...popoverMotion(reduced)}
-            inert={!open || chat.busy}
-            className="absolute top-9 left-0 -right-9 z-40 rounded-[16px] p-1.5 petal-popover text-[12.5px]"
-          >
-            <ContentHeight>
-              {deleting ? (
-                <div role="alertdialog" className="petal-fade-in p-2 text-(--ink-body)">
-                  <p>{t("lumen.confirm")}</p>
-                  <div className="mt-2 flex gap-2 justify-end">
-                    <button type="button" onClick={() => setDeleting(undefined)}>
-                      {t("settings.cancel")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void chat.modify(deleting.id);
-                        setOpen(false);
-                      }}
-                      className="rounded-[9px] bg-(--danger) px-3 h-7 text-white"
-                    >
-                      {t("sidebar.delete")}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="petal-scroll max-h-[42vh]">
-                  {!chat.sessions.length && (
-                    <div className="p-3 text-(--ink-muted)">{t("lumen.historyEmpty")}</div>
-                  )}
-                  {chat.sessions.map((s) => (
-                    <div
-                      key={s.id}
-                      className="relative group flex items-center gap-1 rounded-[10px] px-2.5 py-1.5 hover:bg-(--card-tint-rose)"
-                    >
-                      {s.id === chat.current?.id && (
-                        <motion.span
-                          layoutId="lumen-session"
-                          transition={reduced ? { duration: 0 } : selectionSpring}
-                          className="absolute inset-0 rounded-[10px] bg-(--accent-soft) pointer-events-none"
-                        />
-                      )}
-                      <div className="relative flex-1 min-w-0">
-                        <div className="petal-name-line font-medium" data-editing={editing === s}>
-                          {editing === s ? (
-                            <input
-                              type="text"
-                              autoFocus
-                              aria-label={t("lumen.rename")}
-                              value={title}
-                              maxLength={120}
-                              onFocus={e => e.target.select()}
-                              onChange={e => setTitle(e.target.value)}
-                              onKeyDown={e => {
-                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                                if (e.key === "Escape" || e.key === "Enter") {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  if (e.key === "Enter") rename();
-                                  else setEditing(undefined);
-                                }
-                              }}
-                              className="block w-full bg-transparent outline-none"
-                            />
-                          ) : (
-                            <button
-                              type="button"
-                              className="block w-full text-left truncate after:absolute after:inset-x-0 after:top-0 after:h-[35px]"
-                              onClick={() => {
-                                void chat.select(s);
-                                setOpen(false);
-                              }}
-                            >
-                              {s.title}
-                            </button>
-                          )}
-                        </div>
-                        <span className="block truncate text-[11px] text-(--ink-secondary)">
-                          {Number.isFinite(new Date(s.updatedAt).valueOf()) && date.format(s.updatedAt)}
-                        </span>
-                      </div>
-                      <div className="relative flex w-12 shrink-0">
-                        {editing === s ? (
-                          <button
-                            type="button"
-                            className={`ml-auto petal-fade-in text-(--accent) ${iconButton}`}
-                            onClick={rename}
-                            aria-label={t("sidebar.save")}
-                          >
-                            <Check className="size-4" strokeWidth={1.5} />
-                          </button>
-                        ) : (
-                          <div className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                            <PetalTooltip label={t("lumen.rename")}>
-                              <button
-                                type="button"
-                                aria-label={t("lumen.rename")}
-                                className={iconButton}
-                                onClick={() => {
-                                  setTitle(s.title);
-                                  setEditing(s);
-                                }}
-                              >
-                                <Pencil className="size-3.5" strokeWidth={1.5} />
-                              </button>
-                            </PetalTooltip>
-                            <PetalTooltip label={t("lumen.remove")}>
-                              <button
-                                type="button"
-                                aria-label={t("lumen.remove")}
-                                className={iconButton}
-                                onClick={() => setDeleting(s)}
-                              >
-                                <Trash2 className="size-3.5" strokeWidth={1.5} />
-                              </button>
-                            </PetalTooltip>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </ContentHeight>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
 function location(ctx: LumenContext, pageId: string) {
-  const page = ctx.pages.find((p) => p.id === pageId);
-  const space = ctx.spaces.find((s) => s.id === page?.spaceId);
-  return space && page ? [space.name, ...folderPath(space, page), page.title].join(" / ") : "";
+  const entry = pageLabels(ctx.pages, ctx.config.locale).get(pageId);
+  const space = ctx.spaces.find(s => s.id === entry?.page.spaceId);
+  return space && entry ? [space.name, ...folderPath(space, entry.page), entry.label].join(" / ") : "";
 }
 
 export function WorkspaceFiles({ chat, ctx }: Props) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion();
-  useDismissMenu(open, root, setOpen);
-  const files = open
+  const menu = useButtonMenu();
+  const files = menu.open
     ? ctx.cards.flatMap((card) =>
         card.type === "media" && (chat.scope === "global" || card.pageId === ctx.pageId)
           ? (card.data as MediaCardData).items
@@ -217,43 +43,42 @@ export function WorkspaceFiles({ chat, ctx }: Props) {
       )
     : [];
   return (
-    <div ref={root} className="relative flex">
+    <div {...menu.rootProps} className="relative flex">
       <PetalTooltip label={t("lumen.files")} side="top">
         <button
           type="button"
           className={iconButton}
-          aria-expanded={open}
+          {...menu.triggerProps}
           disabled={chat.composerLocked}
           aria-label={t("lumen.files")}
-          onClick={() => setOpen(!open)}
         >
           <Library className="size-3.5" strokeWidth={1.5} />
         </button>
       </PetalTooltip>
-      {open && (
-        <motion.div
-          {...popoverMotion(reduced, 3)}
-          className="absolute bottom-8 -right-14 z-40 rounded-[14px] p-1.5 petal-popover petal-scroll text-[12px] w-[245px] max-h-52"
-        >
-          {!files.length && <p className="p-2 text-(--ink-secondary)">{t("lumen.filesEmpty")}</p>}
-          {files.map(({ card, item }) => (
-            <button
-              type="button"
-              key={card.id + "/" + item.id}
-              onClick={() => {
-                setOpen(false);
-                void chat.attach([item], card.id);
-              }}
-              className="w-full text-left px-2 py-1.5 hover:bg-(--accent-soft) rounded-[8px]"
-            >
-              <span className="block truncate">{item.name}</span>
-              <span className="block truncate text-[11px] text-(--ink-secondary)">
-                {location(ctx, card.pageId)} / {card.title}
-              </span>
-            </button>
-          ))}
-        </motion.div>
-      )}
+      <AnimatePresence>
+        {menu.open && (
+          <PetalPopover offset={3} style={{ transformOrigin: "bottom right" }}
+            className="absolute bottom-8 -right-14 z-40 rounded-[14px] p-1.5 petal-popover text-[12px] w-[245px]">
+            {!files.length && <p role="status" className="p-2 text-(--ink-secondary)">{t("lumen.filesEmpty")}</p>}
+            <div {...menu.listProps} className="relative petal-scroll max-h-52">
+              {files.map(({ card, item }) => (
+                <button key={card.id + "/" + item.id} type="button" role="menuitem" {...menu.itemProps}
+                  onClick={() => {
+                    menu.dismiss();
+                    void chat.attach([item], card.id);
+                  }}
+                  className="block w-full text-left px-2 py-1.5 focus:bg-(--accent-soft) rounded-[8px] transition-colors"
+                >
+                  <span className="block truncate">{item.name}</span>
+                  <span className="block truncate text-[11px] text-(--ink-secondary)">
+                    {location(ctx, card.pageId)} / {card.title}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </PetalPopover>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -337,11 +162,9 @@ export function Transcript({ ctx, chat }: Props) {
   useLayoutEffect(() => {
     const el = viewport.current!;
     // Follow the composer edge only when the reader was already at the end.
-    const observer = new ResizeObserver(() => {
+    return observeSize(el, () => {
       if (pinned.current) el.scrollTop = el.scrollHeight;
     });
-    observer.observe(el);
-    return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
     if (chat.stream === "") pinned.current = true;
@@ -356,7 +179,7 @@ export function Transcript({ ctx, chat }: Props) {
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
       }}
       role="log"
-      className="petal-scroll h-full px-4 py-4 text-[13px] leading-[1.6] text-(--ink-body) space-y-4 select-text [overflow-wrap:anywhere]"
+      className="petal-fade-in petal-scroll h-full px-4 py-4 text-[13px] leading-[1.6] text-(--ink-body) space-y-4 select-text [overflow-wrap:anywhere]"
     >
       {chat.messages.map((message, i) => (
         <MessageRow
@@ -458,7 +281,7 @@ const MessageRow = memo(
             ),
         )}
         {stage && ("kind" in stage && stage.kind === "organization" ? (
-          <OrganizationView plan={stage} spaces={ctx.spaces} pages={ctx.pages} busy={chat.busy}
+          <OrganizationView plan={stage} spaces={ctx.spaces} pages={ctx.pages} cards={ctx.cards} busy={chat.busy}
             issue={chat.planFailure?.id === message.id ? t(`lumen.${chat.planFailure.issue}`) : undefined}
             onOpenPage={ctx.onOpenPage}
             onRun={(draft, action) => void chat.reviewMoves(message, draft, action)} />

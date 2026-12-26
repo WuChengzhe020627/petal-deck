@@ -35,12 +35,15 @@ export interface Hit {
 export interface Citation extends Hit {
   number: number;
   revision: number;
+  contentVersion?: string;
 }
 
 export interface Message {
   id: string;
   sessionId: string;
   role: "user" | "assistant";
+  /** Restored without a reliable scope. Visible locally, excluded from prompts. */
+  displayOnly?: boolean;
   content: string;
   citations: {
     sources: Citation[];
@@ -78,6 +81,8 @@ function citation(c: Citation) {
     c &&
     [c.id, c.spaceId, c.pageId, c.cardId, c.content].every((v) => typeof v === "string") &&
     c.content.length <= 160 &&
+    Number.isSafeInteger(c.revision) &&
+    (c.contentVersion === undefined || typeof c.contentVersion === "string" && /^[0-9a-f]{64}$/.test(c.contentVersion)) &&
     (c.assetId === null || typeof c.assetId === "string") &&
     Number.isSafeInteger(c.number) &&
     c.number >= 1 &&
@@ -137,6 +142,10 @@ export async function loadChat(session: Session) {
         : [];
       return {
         ...m,
+        // The session remembers the *latest* page. It cannot establish where
+        // a legacy turn came from, even if both messages lack metadata.
+        displayOnly: (meta?.scope !== "global" && meta?.scope !== "page") ||
+          typeof meta.pageId !== "string" || !meta.pageId.trim(),
         citations: {
           scope: meta?.scope === "global" ? "global" : "page",
           pageId: typeof meta?.pageId === "string" ? meta.pageId : session.pageId,
@@ -261,13 +270,16 @@ export async function resolveWorkspacePlan(messageId: string, expected: Workspac
   return stage.status;
 }
 
-export async function resolveStage(messageId: string, expected: Stage, apply: boolean, confirmedDeletions = 0): Promise<Decision> {
+export async function resolveStage(
+  messageId: string, expected: Stage, apply: boolean, confirmedDeletions = 0,
+): Promise<Decision | "alreadyApplied"> {
   if (isTauriRuntime()) return invoke("resolve_stage", { messageId, expected, apply, confirmedDeletions });
   const { snap, chat } = history();
   const stage = chat.messages.find((m) => m.id === messageId && m.role === "assistant")?.stage;
   if (!validStage(stage)) return "conflict";
   if (JSON.stringify(stage) !== JSON.stringify({ ...expected, status: stage.status })) return "conflict";
-  if (stage.status !== "pending") return stage.status;
+  if (stage.status === "applied") return "alreadyApplied";
+  if (stage.status === "discarded") return stage.status;
   if (
     apply &&
     (confirmedDeletions !== deletionCount(stage) ||

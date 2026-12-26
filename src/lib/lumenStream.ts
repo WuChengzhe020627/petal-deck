@@ -1,3 +1,5 @@
+import { routerPost } from "./openrouter";
+import { limitText } from "./limitText";
 import type { AppConfig, CardRecord } from "@/types/workspace";
 import type { Citation, Message, Session } from "./chat";
 import { stagingInstructions, type EditPermission } from "./staging";
@@ -58,6 +60,8 @@ function historyForRequest(history: Message[], session: Session, key: string) {
     if (
       user.role !== "user" ||
       reply.role !== "assistant" ||
+      user.displayOnly || reply.displayOnly ||
+      (reply.stage && "kind" in reply.stage && reply.stage.kind === "organization") ||
       reply.citations.stopped ||
       reply.citations.organization || user.citations.organization ||
       !reply.content.trim() ||
@@ -77,7 +81,7 @@ function historyForRequest(history: Message[], session: Session, key: string) {
   }
   return messages.map((m) => ({
     role: m.role,
-    content: redact(m.content, key).slice(0, 2400),
+    content: limitText(redact(m.content, key), 2400),
   }));
 }
 
@@ -96,7 +100,8 @@ const itemFields: Partial<
 // Bind each stable ID to its own retrieved text. A list of the first N IDs
 // cannot identify which row is actually cited near the end of a long card.
 // Do not expose unrelated rows, extension fields or raw note markup.
-function itemReferences(card: CardRecord, { passages, ids }: EditPermission) {
+function itemReferences(card: CardRecord, permission: EditPermission) {
+  const { passages, ids } = permission;
   type Reference = {
     id: string;
     excerpt?: string;
@@ -107,11 +112,21 @@ function itemReferences(card: CardRecord, { passages, ids }: EditPermission) {
   const refs: Record<string, Reference[]> = {};
   if (!passages.length) return refs;
   const fragments = passages.map((s) => " " + s + " ");
+  const present = (line: string) => !!line && fragments.some(s => s.includes(" " + line + " "));
+  const normalize = (parts: unknown[]) => parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   const lists = card.data as unknown as Record<
     string,
     (Record<string, string> & { cells: Record<string, string> })[]
   >;
   for (const [name, fields] of Object.entries(itemFields[card.type] ?? {})) {
+    if (name === "additional" && lists.additional?.length) {
+      const data = card.data as unknown as Record<string, unknown>;
+      // SQLite preserves the legacy URL-first bookmark order. In preview
+      // the title comes first. Both must match the full visible entry.
+      const paths = card.type === "bookmark" ? [fields, ["url", "title", "note"]] : [fields];
+      const primary = paths.map(keys => normalize(keys.map(key => data[key]))).find(present);
+      permission.primary = primary ? limitText(primary, 120) : false;
+    }
     const list: Reference[] = [];
     const cellKeys = new Set<string>();
     for (const item of lists[name] ?? []) {
@@ -123,9 +138,8 @@ function itemReferences(card: CardRecord, { passages, ids }: EditPermission) {
                 (field) => field !== "label" || item.label !== item.primary,
               )
               .map((field) => item[field]);
-      const line = parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-      if (line && !fragments.some((s) => s.includes(" " + line + " ")))
-        continue;
+      const line = normalize(parts);
+      if (line && !present(line)) continue;
       if (name === "edges") {
         if (
           !ids.nodes.includes(item.source) ||
@@ -134,7 +148,7 @@ function itemReferences(card: CardRecord, { passages, ids }: EditPermission) {
           continue;
         list.push({
           id: item.id,
-          excerpt: line.slice(0, 120),
+          excerpt: limitText(line, 120),
           source: item.source,
           target: item.target,
         });
@@ -148,13 +162,13 @@ function itemReferences(card: CardRecord, { passages, ids }: EditPermission) {
               cellKeys.add(id);
               return [
                 id,
-                item.cells[id].replace(/\s+/g, " ").trim().slice(0, 80),
+                limitText(item.cells[id].replace(/\s+/g, " ").trim(), 80),
               ];
             }),
         );
         list.push({ id: item.id, cells });
       } else if (line) {
-        list.push({ id: item.id, excerpt: line.slice(0, 120) });
+        list.push({ id: item.id, excerpt: limitText(line, 120) });
       } else continue;
       if (list.length >= 100) break;
     }
@@ -198,6 +212,7 @@ export function buildRequest(
         .map((s) => s.content.replace(/\s+/g, " ").trim());
       const permission: EditPermission = { passages, ids: {} };
       permissions.set(id, permission);
+      const items = itemReferences(card, permission);
       return {
         id,
         type,
@@ -206,7 +221,8 @@ export function buildRequest(
         w,
         h,
         layoutOnly: !passages.length,
-        items: itemReferences(card, permission),
+        items,
+        primary: permission.primary,
       };
     });
   const references = {
@@ -227,6 +243,8 @@ export function buildRequest(
     editable,
   };
   let system = instructions + "\n" + (mode ? "" : stagingInstructions + "\n") + planningInstructions;
+  if (editable.some(card => card.primary !== undefined))
+    system += "\nFor multi-entry metrics and bookmarks, root data fields edit only the primary excerpt. If primary is false, never change them. Use additional with the matched ID for other entries.";
   if (mode) system += "\nThe user selected workspace planning. Return only plan_workspace with destination " +
     mode + ". Do not return individual card operations. If more information is needed ask a short question.";
   if (incomplete)
@@ -242,7 +260,6 @@ export function buildRequest(
     system +=
       "\nNo web search was requested for this turn. Do not claim that you looked anything up online.";
   return {
-    allowed: new Set(editable.map((c) => c.id)),
     permissions,
     body: {
       model: config.llmModel,
@@ -345,19 +362,8 @@ export async function streamAnswer(
   progress: (text: string) => void,
   onCost?: (micros: number) => void,
 ) {
-  const response = await fetch(
-    "https://openrouter.ai/api/v1/chat/completions",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + key,
-      },
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(150000)]),
-      body: JSON.stringify(body),
-    },
+  const response = await routerPost(
+    "chat/completions", AbortSignal.any([signal, AbortSignal.timeout(150000)]), key, body,
   );
   if (!response.ok) throw errorFor(response.status);
   if (!response.body) throw new StreamError("interrupted");

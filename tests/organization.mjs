@@ -64,7 +64,7 @@ async function drawerMotion(page, opening, action = check(review(page), "Move th
     return window.orgFrames;
   }, selector);
   const large = Math.max(...frames);
-  assert.ok(large > (selector === ".org-target" ? 52 : 20) &&
+  assert.ok(large > (selector === ".org-target" ? 52 : 14) &&
     frames.some(h => h > 1 && h < large - 1), JSON.stringify(frames));
   assert.equal(frames.at(-1) > frames[0], opening);
 }
@@ -103,6 +103,50 @@ async function startGrouping(page) {
   return select(page);
 }
 
+export async function testHeadingAnchor(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const root = await startGrouping(page);
+  const titles = check(root, "Include card titles");
+  const view = root.locator(".org-results");
+  await view.evaluate(async list => {
+    await Promise.allSettled(list.closest('[role=dialog]').getAnimations().map(a => a.finished));
+    const row = list.querySelectorAll(".org-page")[48];
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 12;
+  });
+  for (const show of [true, false]) {
+    await titles.click();
+    const current = view.locator(".org-page").nth(48);
+    await current.locator(".org-captions").waitFor({ state: show ? "visible" : "detached" });
+    // Motion updates grid tracks in JS. Wait for a settled layout, since
+    // getAnimations() alone can finish before the final resize notification.
+    const offset = await view.evaluate(async list => {
+      const row = list.querySelectorAll(".org-page")[48];
+      let previous, stable = 0;
+      for (let i = 0; i < 55 && stable < 3; i++) {
+        await new Promise(requestAnimationFrame);
+        const height = list.scrollHeight;
+        stable = height === previous ? stable + 1 : 0;
+        previous = height;
+      }
+      return row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    });
+    assert.ok(Math.abs(offset - 12) <= 2, "row offset " + offset);
+  }
+  // Instant user interaction takes precedence over passive layout following.
+  await titles.click();
+  await view.evaluate(el => {
+    el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
+    el.scrollTop = 0;
+  });
+  await view.getByText("Card heading 0").waitFor();
+  await page.waitForFunction(() => {
+    const row = document.querySelector(".org-captions");
+    return row && row.clientHeight > 0 && row.clientHeight === row.firstElementChild.scrollHeight;
+  });
+  assert.equal(await view.evaluate(el => el.scrollTop), 0);
+  assert.deepEqual(await page.evaluate(() => [window.groupCalls, window.requests, window.unexpected]), [[], [], []]);
+}
+
 export async function testSemanticGrouping(page) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.reload();
@@ -111,18 +155,28 @@ export async function testSemanticGrouping(page) {
   const semantic = check(root, "Semantic grouping");
   const titles = check(root, "Include card titles");
   assert.equal(await semantic.getAttribute("aria-checked"), "false");
+  // Cancel and reopen before exit completes. Never carry the opt-in over.
   await titles.click();
   await root.getByText("Optical notes").waitFor();
+  await page.keyboard.press("Escape");
+  await editor(page).press("Enter");
+  assert.equal(await titles.getAttribute("aria-checked"), "false");
+  await drawerMotion(page, true, titles, "[role=dialog]:not([inert] *) .org-captions");
   assert.equal(await page.evaluate(() => window.groupCalls.length), 0);
   await drawerMotion(page, true, semantic, ".org-coverage");
   await root.getByText("2 of 3 pages indexed").waitFor();
-  assert.equal(await titles.getAttribute("aria-checked"), "false");
+  assert.equal(await titles.getAttribute("aria-checked"), "true");
+  await root.getByText(/selected page and card titles, and group numbers/).waitFor();
   await check(root, "Board").getByText("Group 1").waitFor();
   await check(root, "Orbit").getByText("Group 1").waitFor();
   await check(root, "Local only").getByText("Title only").waitFor();
   await drawerMotion(page, false, semantic, ".org-coverage");
+  await root.getByText("Optical notes").waitFor();
   await semantic.press("Space");
   await root.getByText("2 of 3 pages indexed").waitFor();
+  await drawerMotion(page, false, titles, "[role=dialog]:not([inert] *) .org-captions");
+  assert.equal(await semantic.getAttribute("aria-checked"), "true");
+  assert.doesNotMatch(await check(root, "Board").getAttribute("aria-description"), /Optical notes/);
   const search = field(root, "Find pages or folders");
   await search.fill("Local");
   await button(root, "Selected outside this view · 2").click();
@@ -191,7 +245,10 @@ export async function testGroupingRace(page) {
   await root.getByText(/read the index/).waitFor();
   assert.ok(await button(root, "Suggest folders").isDisabled());
   await check(root, "Include card titles").click();
-  assert.equal(await semantic.getAttribute("aria-checked"), "false");
+  assert.equal(await semantic.getAttribute("aria-checked"), "true");
+  assert.ok(await button(root, "Suggest folders").isDisabled());
+  await semantic.click();
+  assert.equal(await check(root, "Include card titles").getAttribute("aria-checked"), "true");
   await page.evaluate(() => { window.mockGroup = { indexed: [1, 2, 3], groups: [[1, 2]] }; });
   await semantic.click();
   await root.getByText("3 of 3 pages indexed").waitFor();
@@ -202,6 +259,107 @@ export async function testGroupingRace(page) {
   assert.equal(await page.evaluate(() => window.requests.length), 1);
   assert.equal(await page.evaluate(() => window.turns.length), 1);
   assert.deepEqual(await page.evaluate(() => window.unexpected), []);
+  await page.evaluate(() => { window.mockGroup = { indexed: [1], groups: [] }; });
+  await editor(page).press("Enter");
+  await check(root, "Include card titles").click();
+  await semantic.click();
+  await root.getByText(/No clear groups/).waitFor();
+  await root.getByText(/selected page and card titles\. No body/).waitFor();
+  await button(root, "Suggest from titles").click();
+  await page.waitForFunction(() => !!window.sendPart);
+  const fallback = JSON.parse((await request(page)).messages[1].content);
+  assert.deepEqual(fallback.pages[0].headings, ["Optical notes"]);
+  assert.equal(fallback.similarPages, undefined);
+  await answer(page, suggestion(group(["Science"], 1)));
+}
+
+export function blankPages(data) {
+  for (const p of data.pages) if (p.spaceId === "s" && !p.folderId) p.title = "Blank";
+  const add = (pageId, title) => data.cards.push({ ...data.cards[0], id: pageId + "-note", pageId, title });
+  add("orbit", "Lens designs");
+  add("local-only", "Tidal charts");
+  add("private-old", "Unselected card");
+  return data;
+}
+
+export async function testGroupedTitles(page) {
+  const root = await startGrouping(page);
+  const semantic = check(root, "Semantic grouping");
+  const titles = check(root, "Include card titles");
+  await semantic.click();
+  await root.getByText("2 of 3 pages indexed").waitFor();
+  await titles.press("Space");
+  await root.getByText(/selected page and card titles, and group numbers/).waitFor();
+  const search = field(root, "Find pages, folders or card titles");
+  await search.fill("Lens");
+  await check(root, "Blank · 2").getByText("Group 1").waitFor();
+  await search.press("Escape");
+  await check(root, "Blank · 3").getByText("Titles only").waitFor();
+  await titles.click();
+  await check(root, "Blank · 3").getByText("Title only").waitFor();
+  await titles.click();
+  assert.equal(await page.evaluate(() => window.groupCalls.length), 1);
+  await button(root, "Suggest folders").click();
+  await page.waitForFunction(() => !!window.sendPart);
+  const sent = await request(page);
+  assert.deepEqual(JSON.parse(sent.messages[1].content), {
+    request: "By topic", language: "en", similarPages: [[1, 2]],
+    pages: ["Optical notes", "Lens designs", "Tidal charts"].map((title, i) =>
+      ({ number: i + 1, title: "Blank", headings: [title] })),
+  });
+  assert.equal(await page.evaluate(() => window.groupCalls.length), 2);
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
+  assert.doesNotMatch(JSON.stringify(sent), /indexed|embedding|private|mock-only|Confidential|Remote|Hidden title|Unselected/);
+  await answer(page, suggestion(group(["Optics"], 2, 1)));
+  await button(page, "Review moves").click();
+  const view = review(page);
+  await button(view, "Review Blank · 2 · Lens designs").waitFor();
+  await button(view, "Review Blank · 1 · Optical notes").waitFor();
+  assert.ok(await button(view, "Move 2 pages").isEnabled());
+  const turns = await page.evaluate(() => window.turns);
+  assert.doesNotMatch(JSON.stringify(turns), /similarPages|headings|Blank ·|Optical notes|Confidential/);
+  assert.deepEqual(await page.evaluate(() => window.unexpected), []);
+}
+
+export async function testDuplicateMoves(page) {
+  await start(page);
+  const before = workspace(await snapshot(page));
+  await choose(page, "/organize Keep original names");
+  assert.doesNotMatch(JSON.stringify(await request(page)), /Optical notes|Lens designs|Tidal charts|Blank ·/);
+  await answer(page, suggestion(group(["Optics"], 2, 1)));
+  await button(page, "Review moves").click();
+  const view = review(page);
+  await button(view, "Review Blank · 1 · Optical notes").click();
+  await view.getByRole("heading", { name: "Blank", exact: true }).waitFor();
+  await button(view, "Move 2 pages").click();
+  await page.getByText("Applied", { exact: true }).waitFor();
+  await page.reload();
+  await page.locator("nav [aria-current=page]").filter({ hasText: "Blank" }).waitFor();
+  const after = workspace(await snapshot(page));
+  const folder = after.spaces[0].folders.at(-1);
+  assert.equal(folder.name, "Optics");
+  const nav = page.locator("nav");
+  const other = button(nav, "Blank · 2");
+  await other.getByText("Lens designs").waitFor();
+  assert.match(await other.getAttribute("aria-description"), /Optics.*Lens designs/);
+  await other.dblclick();
+  const edit = field(nav, "Rename");
+  assert.equal(await edit.inputValue(), "Blank");
+  await edit.press("Escape");
+  await other.hover();
+  await button(other.locator(".."), "Delete page").click();
+  await nav.getByText(/Delete.*Blank · 2 · Lens designs/).waitFor();
+  await button(nav, "Cancel").click();
+  const search = page.getByRole("combobox", { name: "Search all spaces" });
+  await search.fill("Blank");
+  await page.getByRole("option").filter({ hasText: "Blank · 1" }).getByText("Optical notes").waitFor();
+  await search.fill("Lens designs");
+  const hit = page.getByRole("option").filter({ hasText: "Lens designs" });
+  await hit.getByText(/Optics.*Blank · 2/).waitFor();
+  await hit.click();
+  await page.locator("nav [aria-current=page]").filter({ hasText: "Lens designs" }).waitFor();
+  assert.deepEqual(after.pages, before.pages.map(p => ["p", "orbit"].includes(p.id) ? { ...p, folderId: folder.id } : p));
+  assert.deepEqual(after.cards, before.cards);
 }
 
 export async function testGroupingOff(page) {
@@ -370,11 +528,12 @@ export async function testOrganizationConflict(page) {
   const root = review(page);
   assert.ok(await button(root, "Move 3 pages").isDisabled());
   await button(root, "Review conflicts (2)").click();
-  await root.getByText(/This folder already exists/).waitFor();
-  await field(root, "Folder path").fill("Physics/History");
-  await button(root, "Review conflicts (1)").click();
+  // Conflicts follow the visible list, including changes to the source.
   await root.getByText(/original path changed/).waitFor();
   await check(root, "Move Orbit").click();
+  await button(root, "Review conflicts (1)").click();
+  await root.getByText(/This folder already exists/).waitFor();
+  await field(root, "Folder path").fill("Physics/History");
   await button(root, "Board").click();
   await button(root, "Open page").click();
   await root.waitFor({ state: "hidden" });

@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { AppConfig, CardRecord, MediaItem, PageRecord, SpaceRecord } from "@/types/workspace";
 import type { SaveQueue } from "@/lib/saveQueue";
+import { limitText } from "@/lib/limitText";
 import {
   appendTurn,
   changeChat,
@@ -12,12 +13,13 @@ import {
   type Decision,
   type OrganizationResult,
   type Session,
-  type Scope,
   type Citation,
 } from "@/lib/chat";
 import {
+  contentVersion,
   indexBatch,
   pickLumenFiles,
+  prepareVersions,
   readAttachment,
   readMaterial,
   redact,
@@ -34,10 +36,11 @@ import {
   type Organization, type OrganizationAction, type OrganizationInput,
 } from "@/lib/pageOrganization";
 import { generatePages, PlanError, type PlanIssue } from "@/lib/planGeneration";
-import { composer, emptyComposer } from "@/lib/lumenComposer";
+import { useChatDrafts } from "./useChatDrafts";
 import { searchWeb, WebSearchError, type WebResult } from "@/lib/lumenWeb";
 import { makeStage, NoteMatchError } from "@/lib/staging";
 import { isTauriRuntime } from "@/lib/platform";
+import { warmMath } from "@/lib/renderMath";
 import { dictionary, useI18n } from "@/i18n";
 
 export interface LumenContext {
@@ -83,17 +86,16 @@ export function useLumen(ctx: LumenContext) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [current, setCurrent] = useState<Session>();
   const [messages, setMessages] = useState<Message[]>([]);
-  const [input, dispatch] = useReducer(composer, emptyComposer);
+  const { input, dispatch, scope, changeScope, switchDraft, hasDraft, unfinished } = useChatDrafts(current, sessions);
   const { text: draft, files, web } = input.draft;
   const queued = input.state === "queued";
   const [searching, setSearching] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const readingFile = useRef(false);
-  const [scope, changeScope] = useState<Scope>("page");
   const [error, setError] = useState<Issue>();
   const [conflict, setConflict] = useState("");
   const [generating, setGenerating] = useState("");
-  const [picking, setPicking] = useState<SpaceRecord>();
+  const [picking, setPicking] = useState<{ space: SpaceRecord; key: string }>();
   const [planFailure, setPlanFailure] = useState<{ id: string; issue: PlanIssue }>();
   const [busy, setBusy] = useState(false);
   const [stream, setStream] = useState<string>();
@@ -138,6 +140,8 @@ export function useLumen(ctx: LumenContext) {
   }, []);
   useEffect(() => {
     if (!open) return;
+    // Warm the local renderer before the first streamed math block arrives.
+    void warmMath();
     let active = true;
     void listChats()
       .then((rows) => {
@@ -154,8 +158,11 @@ export function useLumen(ctx: LumenContext) {
   useEffect(() => {
     let active = true;
     const all = messages.flatMap((m) => m.citations.sources);
+    const task = new AbortController();
     void verifiedSources(all)
-      .then((hits) => {
+      .then(async hits => {
+        if (!active) return;
+        await prepareVersions(hits.filter(hit => hit.contentVersion), latest.current.cards, task.signal);
         if (active) setVerified(new Set(hits));
       })
       .catch(() => {
@@ -163,8 +170,26 @@ export function useLumen(ctx: LumenContext) {
       });
     return () => {
       active = false;
+      task.abort();
     };
   }, [messages, indexVersion]);
+
+  // Invalidate on the very first edit. If Undo restores identical evidence,
+  // check it after typing settles without querying SQLite on each keystroke.
+  useEffect(() => {
+    if (!verified.size) return;
+    const task = new AbortController();
+    const timer = window.setTimeout(() => {
+      const work = prepareVersions([...verified].filter(hit => hit.contentVersion), cards, task.signal);
+      void work?.then(() => {
+        if (!task.signal.aborted) setVerified(new Set(verified));
+      }).catch(() => { /* Unverified citations remain disabled. */ });
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      task.abort();
+    };
+  }, [cards, verified]);
 
   useEffect(() => {
     setIndex(undefined);
@@ -186,10 +211,12 @@ export function useLumen(ctx: LumenContext) {
       try {
         await saves.flush();
         const started = () => setIndex("indexing");
-        while (!signal.aborted && (await indexBatch(config, filter, signal, started))) {
-          // Continue until the selected scope has no pending chunks.
+        while (!signal.aborted) {
+          const progress = await indexBatch(config, filter, signal, started);
+          if (progress === "advanced") continue;
+          if (!signal.aborted) setIndex(progress === "stalled" ? "fallback" : undefined);
+          break;
         }
-        if (!signal.aborted) setIndex(undefined);
       } catch {
         if (!signal.aborted) setIndex("fallback");
       }
@@ -224,21 +251,20 @@ export function useLumen(ctx: LumenContext) {
     setBusy(false);
   }
 
-  function reset(session?: Session, rows: Message[] = []) {
+  function showChat(session?: Session, rows: Message[] = [], discardCurrent = false) {
+    switchDraft(session, discardCurrent);
     setCurrent(session);
     setMessages(rows);
-    dispatch({ type: "clear" });
     setError(undefined);
     setConflict("");
     setPicking(undefined);
     setPlanFailure(undefined);
-    changeScope(session?.scope === "global" ? "global" : "page");
   }
 
   async function select(session?: Session) {
     if (!lock()) return;
     try {
-      reset(session, session ? await loadChat(session) : []);
+      showChat(session, session ? await loadChat(session) : []);
     } catch {
       setError("storage");
     } finally {
@@ -254,7 +280,7 @@ export function useLumen(ctx: LumenContext) {
       await saves.transaction(() => changeChat(id, title));
       if (id === current?.id) {
         if (title) setCurrent({ ...current, title });
-        else reset();
+        else showChat(undefined, [], true);
       }
       setSessions(await listChats());
     } catch {
@@ -348,7 +374,8 @@ export function useLumen(ctx: LumenContext) {
       }
       if (!organization) {
         setError(undefined);
-        setPicking(origin);
+        // Reopening during the previous sheet's exit still needs fresh consent.
+        setPicking({ space: origin, key: crypto.randomUUID() });
         return;
       }
     }
@@ -362,7 +389,7 @@ export function useLumen(ctx: LumenContext) {
     const now = Date.now();
     const session: Session = {
       id: current?.id ?? crypto.randomUUID(),
-      title: current?.title ?? query.replace(/\s+/g, " ").slice(0, 60),
+      title: current?.title ?? limitText(query.replace(/\s+/g, " "), 60),
       createdAt: current?.createdAt ?? now,
       updatedAt: now,
       scope,
@@ -546,18 +573,21 @@ export function useLumen(ctx: LumenContext) {
       const stage = plan ?? (operations.length
         ? makeStage(operations, page.spaceId, pageId, baseline, request.permissions, dictionary(config.locale))
         : null);
-      if (
-        stage &&
-        (("changes" in stage && stage.changes.some((c) => c.before && !request.allowed.has(c.before.id))) ||
-          JSON.stringify(stage).includes(key))
-      )
-        throw new Error();
+      if (stage && JSON.stringify(stage).includes(key)) throw new Error();
       const ids = citedIds(answer);
       const used = sources.filter((s) => ids.has(String(s.number)));
-      const citations = used.map((s) => ({
-        ...s,
-        content: redact(s.content, key).slice(0, 160),
-      }));
+      // Bind evidence to the request snapshot, never an edit made mid-stream.
+      // Older webviews without SubtleCrypto keep the exact timestamp check.
+      try { await prepareVersions(used, baseline, signal); }
+      catch { signal.throwIfAborted(); }
+      const citations = used.map(s => {
+        const original = baseline.find(card => card.id === s.cardId);
+        return {
+          ...s,
+          contentVersion: original && contentVersion(original, s.assetId),
+          content: limitText(redact(s.content, key), 160),
+        };
+      });
       failure = "storage";
       await persist(
         { content: answer, stage },
@@ -702,6 +732,7 @@ export function useLumen(ctx: LumenContext) {
         plan: stored, key, locale: config.locale, signal, check, save,
         evidence: async () => {
           const verified = await verifiedSources(message.citations.sources);
+          await prepareVersions(verified.filter(c => c.contentVersion), latest.current.cards, signal);
           const live = latest.current;
           return {
             sources: verified.filter(c => sourceCard(c, live.cards, live.pages)),
@@ -736,6 +767,8 @@ export function useLumen(ctx: LumenContext) {
   return {
     sessions,
     current,
+    hasDraft,
+    unfinished: unfinished || busy || attaching,
     select,
     modify,
     messages,

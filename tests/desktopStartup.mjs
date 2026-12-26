@@ -135,6 +135,38 @@ export async function testDesktopStartup(t, browser, url, workspace) {
   assert.deepEqual((await trace()).slice(-2), ["save_config", "quit_app"]);
 }
 
+export async function testDraftExit(t, browser, url, workspace) {
+  const page = await desktopPage(t, browser, workspace);
+  await page.goto(url + "?failure=controlled");
+  await page.waitForFunction(() => window.startupTrace.includes("petal:frontend-ready"));
+  await page.evaluate(() => {
+    window.denyWrites = false;
+    const api = window.__TAURI_INTERNALS__;
+    const call = api.invoke;
+    api.invoke = (cmd, ...args) => cmd === "chat_sessions" ? [] : call(cmd, ...args);
+  });
+  await button(page, "Toggle Lumen").click();
+  const input = page.getByPlaceholder("Ask Lumen…");
+  await input.fill("Unsent");
+  const quit = () => page.evaluate(() => window.dispatchPetal("petal:quit-requested"));
+  const warning = page.getByRole("alertdialog", { name: "Close PetalDeck" });
+  await quit();
+  await warning.getByText(/clears unsent drafts/).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
+  assert.ok(await page.evaluate(() => window.startupTrace.includes("petal:exit-blocked") && !window.startupTrace.includes("quit_app")));
+  await page.keyboard.press("Escape");
+  await warning.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement?.value === "Unsent");
+  await quit();
+  await button(warning, "Minimize to Tray").click();
+  await page.waitForFunction(() => window.startupTrace.includes("hide_to_tray"));
+  assert.equal(await input.inputValue(), "Unsent");
+  await quit();
+  await button(warning, "Quit Anyway").click();
+  await page.waitForFunction(() => window.startupTrace.includes("quit_app"));
+  assert.equal(await page.evaluate(() => window.startupTrace.filter(x => x === "quit_app").length), 1);
+}
+
 export async function testDesktopExitFailures(t, browser, url, workspace) {
   const page = await desktopPage(t, browser, workspace);
   const trace = () => page.evaluate(() => window.startupTrace);
@@ -147,7 +179,11 @@ export async function testDesktopExitFailures(t, browser, url, workspace) {
   await page.goto(url + "?failure=load");
   const loadError = page.getByRole("alert");
   await loadError.waitFor();
-  await button(page, "Toggle sidebar").click();
+  // A stale canvas must not accept shortcuts, new cards or config writes.
+  for (const name of ["Toggle sidebar", "Card", "Edit"]) {
+    assert.equal(await button(page, name).count(), 0);
+  }
+  await page.keyboard.press("ControlOrMeta+[");
   await button(loadError, "Quit").click();
   assert.deepEqual(await trace(), ["load_failed", "quit_app"]);
 

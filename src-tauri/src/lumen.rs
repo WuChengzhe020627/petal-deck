@@ -128,7 +128,7 @@ struct Batch {
 }
 
 #[tauri::command]
-pub async fn store_embeddings(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+pub async fn store_embeddings(app: AppHandle, request: Request<'_>) -> Result<usize, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("Expected a batch".into());
     };
@@ -164,7 +164,10 @@ pub async fn asset_revision(
 }
 
 #[tauri::command]
-pub async fn valid_chunks(app: AppHandle, ids: Vec<String>) -> Result<Vec<String>, String> {
+pub async fn valid_chunks(
+    app: AppHandle,
+    ids: Vec<String>,
+) -> Result<Vec<rag::ChunkOwner>, String> {
     run_db(app, move |db| db.valid_chunks(ids)).await
 }
 

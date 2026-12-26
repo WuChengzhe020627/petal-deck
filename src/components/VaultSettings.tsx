@@ -6,11 +6,16 @@ import { loadWorkspace, openDataFolder } from "@/lib/storage";
 import { isTauriRuntime } from "@/lib/platform";
 import type { WorkspaceSnapshot } from "@/types/workspace";
 import { EditTools } from "./cards/EditTools";
+import { restoreFocus } from "@/lib/restoreFocus";
+import { ContentHeight } from "./ui/ContentHeight";
+
+export type VaultAction = "export" | "import" | "reindex" | "open" | "list";
 
 export interface VaultProps {
   dataDir: string;
   busy: boolean;
-  onBusy: (busy: boolean) => void;
+  unfinished: boolean;
+  onBusy: (action?: VaultAction) => void;
   flush: () => Promise<void>;
   onRefresh: (snapshot: WorkspaceSnapshot, restore: boolean) => void;
 }
@@ -19,7 +24,7 @@ const action =
   "h-7 px-2 rounded-[9px] border border-(--card-border) hover:bg-(--accent-soft) text-[11.5px] font-medium text-(--ink-primary) inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-50";
 const icon = "size-3.5 text-(--accent)";
 
-export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: VaultProps) {
+export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefresh }: VaultProps) {
   const { t } = useI18n();
   const [includeKey, setIncludeKey] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -27,6 +32,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
   const [path, setPath] = useState("");
   const [file, setFile] = useState<File>();
   const picker = useRef<HTMLInputElement>(null);
+  const restoreButton = useRef<HTMLButtonElement>(null);
   const [confirm, setConfirm] = useState(false);
   const [status, setStatus] = useState<{ key: TranslationKey; name?: string }>();
   const [error, setError] = useState<TranslationKey>();
@@ -51,14 +57,19 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
     } else pick(zip);
   }
 
-  async function run(action: "export" | "import" | "reindex" | "open" | "list") {
+  function cancelRestore() {
+    setConfirm(false);
+    restoreFocus(() => restoreButton.current);
+  }
+
+  async function run(action: VaultAction) {
     if (busy) return;
-    onBusy(true);
+    onBusy(action);
     setError(undefined);
     setStatus(undefined);
     let replaced = false;
     try {
-      await flush();
+      if (action !== "open" && action !== "list") await flush();
       if (action === "open") {
         await openDataFolder(dataDir);
       } else if (action === "list") {
@@ -90,7 +101,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
       setError(action === "import" ? "storage.invalid" : "storage.failed");
     } finally {
       setConfirm(false);
-      onBusy(false);
+      onBusy();
     }
   }
 
@@ -141,19 +152,24 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
             onClick={() => setIncludeKey(!includeKey)}
           >
             <span
-              className="grid place-items-center size-3.5 rounded-[5px] border border-(--card-border) data-[checked=true]:bg-(--accent) data-[checked=true]:border-(--accent)"
+              className="grid place-items-center size-3.5 rounded-[5px] border border-(--card-border) transition-colors data-[checked=true]:bg-(--accent) data-[checked=true]:border-(--accent)"
               data-checked={includeKey}
             >
-              {includeKey && <Check className="size-3 text-white" strokeWidth={1.5} />}
+              <Check className={`size-3 text-white transition-opacity duration-150 ${includeKey ? "opacity-100" : "opacity-0"}`} strokeWidth={1.5} />
             </span>
             {t("storage.includeKey")}
           </button>
-          {includeKey && (
+          <EditTools open={includeKey}>
             <div className="text-[11.5px] text-(--danger)">{t("storage.keyWarning")}</div>
-          )}
+          </EditTools>
           <EditTools open={importing}>
             <div
               className="pt-1.5 space-y-2"
+              onKeyDown={event => {
+                if (!confirm || event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                cancelRestore();
+              }}
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault();
@@ -194,6 +210,7 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
                   }}
                 />
                 <button
+                  ref={restoreButton}
                   disabled={!path.trim()}
                   type="button"
                   className={action}
@@ -203,43 +220,46 @@ export function VaultSettings({ dataDir, busy, onBusy, flush, onRefresh }: Vault
                   {t("storage.restore")}
                 </button>
               </div>
-              {!confirm && backups.length > 0 && (
-                <div className="petal-scroll max-h-20" aria-label={t("storage.backups")}>
-                  {backups.map((name) => (
+              <ContentHeight>
+                {!confirm && backups.length > 0 && (
+                  <div className="petal-scroll max-h-20" aria-label={t("storage.backups")}>
+                    {backups.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        className="block w-full text-left truncate px-2 py-1 rounded-[8px] text-[11.5px] text-(--ink-secondary) hover:bg-(--accent-soft) aria-pressed:text-(--accent)"
+                        aria-pressed={!file && path === name}
+                        onClick={() => pick(name)}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {confirm && (
+                  <div
+                    role="alert"
+                    className="petal-reveal flex items-center gap-2 bg-(--accent-soft) px-3 py-2 rounded-[12px] text-[12px]"
+                  >
+                    <span className="flex-1">{t(unfinished ? "storage.confirmDrafts" : "storage.confirm")}</span>
                     <button
-                      key={name}
                       type="button"
-                      className="block w-full text-left truncate px-2 py-1 rounded-[8px] text-[11.5px] text-(--ink-secondary) hover:bg-(--accent-soft) aria-pressed:text-(--accent)"
-                      aria-pressed={!file && path === name}
-                      onClick={() => pick(name)}
+                      autoFocus
+                      className="text-(--ink-secondary)"
+                      onClick={cancelRestore}
                     >
-                      {name}
+                      {t("settings.cancel")}
                     </button>
-                  ))}
-                </div>
-              )}
-              {confirm && (
-                <div
-                  role="alert"
-                  className="petal-reveal flex items-center gap-2 bg-(--accent-soft) px-3 py-2 rounded-[12px] text-[12px]"
-                >
-                  <span className="flex-1">{t("storage.confirm")}</span>
-                  <button
-                    type="button"
-                    className="text-(--ink-secondary)"
-                    onClick={() => setConfirm(false)}
-                  >
-                    {t("settings.cancel")}
-                  </button>
-                  <button
-                    type="button"
-                    className="px-2 py-1.5 rounded-[8px] bg-(--danger) text-white"
-                    onClick={() => void run("import")}
-                  >
-                    {t("storage.restore")}
-                  </button>
-                </div>
-              )}
+                    <button
+                      type="button"
+                      className="px-2 py-1.5 rounded-[8px] bg-(--danger) text-white"
+                      onClick={() => void run("import")}
+                    >
+                      {t("storage.restore")}
+                    </button>
+                  </div>
+                )}
+              </ContentHeight>
             </div>
           </EditTools>
           {(busy || error || status) && (

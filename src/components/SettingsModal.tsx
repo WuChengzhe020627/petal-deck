@@ -1,20 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   AlertTriangle,
-  Check,
   ChevronDown,
   Eye,
   EyeOff,
-  Pencil,
-  Trash2,
   X,
 } from "lucide-react";
 import { flushSync } from "react-dom";
 import "./SettingsModal.css";
 import { useI18n } from "@/i18n";
 import { panelSpring, selectionSpring } from "@/lib/motion";
-import { embeddingModelName } from "@/lib/openrouter";
+import { useSettingsRequest } from "@/hooks/useSettingsRequest";
+import { embeddingModelName, testKey } from "@/lib/openrouter";
 import { isTauriRuntime, type HostPlatform } from "@/lib/platform";
 import { VaultSettings, type VaultProps } from "./VaultSettings";
 import type {
@@ -25,6 +24,8 @@ import type {
 } from "@/types/workspace";
 import { SettingsDrawer } from "./ui/SettingsDrawer";
 import { MorphingModelPicker } from "./ui/MorphingModelPicker";
+import { restoreFocus } from "@/lib/restoreFocus";
+import { ChatModelRow, type ModelAction } from "./ChatModelRow";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
 interface SettingsModalProps extends VaultProps {
@@ -76,14 +77,13 @@ export function SettingsModal({
   }, [dismiss, vaultProps.busy]);
   const prefersReduced = useReducedMotion();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const renameButtonRef = useRef<HTMLButtonElement>(null);
   const [picker, setPicker] = useState<"chat" | "embedding" | null>(null);
   const [showKey, setShowKey] = useState(false);
-  const [confirmDeleteModelId, setConfirmDeleteModelId] = useState<
-    string | null
-  >(null);
-  const [editingModelId, setEditingModelId] = useState<string | null>(null);
-  const [editingNameDraft, setEditingNameDraft] = useState("");
+  const [modelAction, setModelAction] = useState<ModelAction>();
+  const keepModel = useCallback(() => {
+    if (modelAction?.mode === "remove") restoreFocus(() => modelAction.trigger);
+    setModelAction(undefined);
+  }, [modelAction]);
   const [pendingEmbedding, setPendingEmbedding] =
     useState<OpenRouterModelOption | null>(null);
   const [folderExpanded, setFolderExpanded] = useState(false);
@@ -112,9 +112,7 @@ export function SettingsModal({
     dialogRef.current?.focus({ preventScroll: true });
     setPicker(null);
     setShowKey(false);
-    setConfirmDeleteModelId(null);
-    setEditingModelId(null);
-    setEditingNameDraft("");
+    setModelAction(undefined);
     setPendingEmbedding(null);
     setFolderExpanded(false);
     return () => {
@@ -141,7 +139,7 @@ export function SettingsModal({
       if (event.key === "Escape") {
         event.preventDefault();
         if (picker) setPicker(null);
-        else if (confirmDeleteModelId) setConfirmDeleteModelId(null);
+        else if (modelAction?.mode === "remove") keepModel();
         else if (pendingEmbedding) setPendingEmbedding(null);
         else onClose();
       }
@@ -164,7 +162,7 @@ export function SettingsModal({
     };
     window.addEventListener("keydown", handleDialogKey);
     return () => window.removeEventListener("keydown", handleDialogKey);
-  }, [open, picker, confirmDeleteModelId, pendingEmbedding, onClose]);
+  }, [open, picker, modelAction, keepModel, pendingEmbedding, onClose]);
 
   const handleAddChatModel = (option: OpenRouterModelOption) => {
     const existing = config.chatModels.find((m) => m.modelId === option.id);
@@ -198,14 +196,6 @@ export function SettingsModal({
     });
   };
 
-  const commitModelRename = (model: SavedChatModel) => {
-    const trimmed = editingNameDraft.trim();
-    if (trimmed && trimmed !== model.displayName) {
-      handleRenameModel(model.id, trimmed);
-    }
-    setEditingModelId(null);
-  };
-
   const handleRemoveModel = (id: string) => {
     if (config.chatModels.length <= 1) return;
     const remaining = config.chatModels.filter((m) => m.id !== id);
@@ -220,7 +210,8 @@ export function SettingsModal({
       activeChatModelId: nextActive?.id ?? "",
       llmModel: nextActive?.modelId ?? config.llmModel,
     });
-    setConfirmDeleteModelId(null);
+    setModelAction(undefined);
+    restoreFocus(() => dialogRef.current?.querySelector<HTMLButtonElement>('[data-chat-model]:not([inert]) button[aria-pressed="true"]'));
   };
 
   const handleSelectEmbedding = (option: OpenRouterModelOption) => {
@@ -368,271 +359,25 @@ export function SettingsModal({
 
                     <div className="overflow-hidden -mx-1">
                       <AnimatePresence initial={false}>
-                        {config.chatModels.map((model, index) => {
-                          const isActive = model.id === config.activeChatModelId;
-                          const prevIsActive =
-                            config.chatModels[index - 1]?.id ===
-                            config.activeChatModelId;
-                          const isConfirming = confirmDeleteModelId === model.id;
-                          const isEditing = editingModelId === model.id;
-                          const renameLabel = isEditing
-                            ? t("settings.saveName")
-                            : t("settings.renameModel");
-                          return (
-                            <motion.div
-                              key={model.id}
-                              initial={{ height: 0, opacity: 0 }}
-                              animate={{ height: "auto", opacity: 1 }}
-                              exit={{
-                                height: 0,
-                                opacity: 0,
-                                pointerEvents: "none",
-                              }}
-                              transition={{
-                                duration: prefersReduced ? 0 : 0.2,
-                                ease: [0.22, 1, 0.36, 1],
-                              }}
-                              className="flow-root"
-                            >
-                              {index > 0 && (
-                                <div
-                                  className={`petal-divider mx-3 my-0.5 transition-opacity duration-150 ${
-                                    isActive || prevIsActive
-                                      ? "opacity-0"
-                                      : "opacity-100"
-                                  }`}
-                                />
-                              )}
-                              <div
-                                onBlur={(event) => {
-                                  if (
-                                    isEditing &&
-                                    !event.currentTarget.contains(
-                                      event.relatedTarget,
-                                    )
-                                  ) {
-                                    commitModelRename(model);
-                                  }
-                                }}
-                                onKeyDown={(event) => {
-                                  if (
-                                    !isEditing ||
-                                    event.nativeEvent.isComposing ||
-                                    event.keyCode === 229 ||
-                                    (event.key !== "Enter" &&
-                                      event.key !== "Escape")
-                                  )
-                                    return;
-                                  event.stopPropagation();
-                                  event.preventDefault();
-                                  if (event.key === "Enter")
-                                    commitModelRename(model);
-                                  else setEditingModelId(null);
-                                  renameButtonRef.current?.focus({
-                                    preventScroll: true,
-                                  });
-                                }}
-                                className={`relative group flex items-center gap-2 h-12 px-2.5 rounded-[10px] transition-colors ${
-                                  isActive ? "" : "hover:bg-(--card-tint-rose)"
-                                }`}
-                              >
-                                {isActive && (
-                                  <motion.span
-                                    layoutId="settings-active-chat-model-pill"
-                                    transition={
-                                      prefersReduced
-                                        ? { duration: 0 }
-                                        : selectionSpring
-                                    }
-                                    className="absolute inset-0 rounded-[10px] bg-(--accent-soft) border border-(--accent)/12 pointer-events-none"
-                                  />
-                                )}
-
-                                {!isEditing && (
-                                  <button
-                                    type="button"
-                                    aria-label={model.displayName}
-                                    aria-pressed={isActive}
-                                    className="absolute inset-0 rounded-[10px] cursor-pointer"
-                                    onClick={() => {
-                                      setConfirmDeleteModelId(null);
-                                      onUpdateConfig({
-                                        ...config,
-                                        activeChatModelId: model.id,
-                                        llmModel: model.modelId,
-                                      });
-                                    }}
-                                  />
-                                )}
-                                <div className="relative z-10 flex items-center gap-2.5 min-w-0 flex-1 pointer-events-none">
-                                  <span
-                                    className={`w-4 h-4 rounded-full border bg-white flex items-center justify-center shrink-0 transition-colors ${
-                                      isActive
-                                        ? "border-(--accent)"
-                                        : "border-[#D4BCC4] group-hover:border-(--accent)"
-                                    }`}
-                                  >
-                                    {/* The selection slides between rows. Each dot stays inside its own ring. */}
-                                    <motion.span
-                                      initial={false}
-                                      animate={{ scale: isActive ? 1 : 0 }}
-                                      transition={
-                                        prefersReduced
-                                          ? { duration: 0 }
-                                          : selectionSpring
-                                      }
-                                      className="w-2 h-2 rounded-full bg-(--accent)"
-                                    />
-                                  </span>
-
-                                  <div className="min-w-0 flex-1">
-                                    {/* Only the name lifts. The ID and radio stay on their original baselines. */}
-                                    <div
-                                      data-editing={isEditing}
-                                      className={`petal-name-line h-[18px] text-[13px] leading-[18px] font-medium transition-[translate,color] duration-150 ease-out ${
-                                        isEditing
-                                          ? "-translate-y-px text-(--ink-primary)"
-                                          : isActive
-                                            ? "text-(--accent-hover)"
-                                            : "text-(--ink-primary)"
-                                      }`}
-                                    >
-                                      {isEditing ? (
-                                        <input
-                                          autoFocus
-                                          type="text"
-                                          value={editingNameDraft}
-                                          onFocus={(event) =>
-                                            event.currentTarget.select()
-                                          }
-                                          onChange={(event) =>
-                                            setEditingNameDraft(
-                                              event.target.value,
-                                            )
-                                          }
-                                          placeholder={t(
-                                            "settings.displayNamePlaceholder",
-                                          )}
-                                          aria-label={t(
-                                            "settings.displayNamePlaceholder",
-                                          )}
-                                          className="pointer-events-auto block h-full w-full appearance-none bg-transparent outline-none"
-                                        />
-                                      ) : (
-                                        <div className="truncate">
-                                          {model.displayName}
-                                        </div>
-                                      )}
-                                    </div>
-                                    <div className="petal-model-id truncate">
-                                      {model.modelId}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="relative z-10 flex items-center gap-0.5 shrink-0">
-                                  {isConfirming ? (
-                                    <div className="petal-reveal flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setConfirmDeleteModelId(null);
-                                        }}
-                                        className="px-2 py-0.5 rounded-[6px] text-[11px] text-(--ink-secondary) hover:bg-white"
-                                      >
-                                        {t("settings.cancel")}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          handleRemoveModel(model.id);
-                                        }}
-                                        className="px-2 py-0.5 rounded-[6px] text-[11px] font-medium bg-(--danger) text-white hover:opacity-90"
-                                      >
-                                        {t("settings.confirmDeleteModel")}
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <div
-                                      className={`flex items-center transition-opacity duration-150 ${
-                                        isEditing
-                                          ? "opacity-100"
-                                          : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-                                      }`}
-                                    >
-                                      <PetalTooltip label={renameLabel}>
-                                        <button
-                                          ref={isEditing ? renameButtonRef : null}
-                                          type="button"
-                                          onMouseDown={(event) => {
-                                            if (isEditing) event.preventDefault();
-                                          }}
-                                          onClick={() => {
-                                            if (isEditing) {
-                                              commitModelRename(model);
-                                              return;
-                                            }
-                                            setConfirmDeleteModelId(null);
-                                            setEditingModelId(model.id);
-                                            setEditingNameDraft(
-                                              model.displayName,
-                                            );
-                                          }}
-                                          aria-label={renameLabel}
-                                          className={`relative w-6 h-6 rounded-[7px] grid place-items-center border transition-colors ${
-                                            isEditing
-                                              ? "text-(--accent) bg-white border-(--accent)/20 hover:bg-(--accent-soft)"
-                                              : "text-(--ink-muted) border-transparent hover:text-(--ink-primary) hover:bg-white/95"
-                                          }`}
-                                        >
-                                          <Pencil
-                                            className={`col-start-1 row-start-1 w-3.5 h-3.5 transition-[scale,opacity] duration-150 ${isEditing ? "scale-75 opacity-0" : "scale-100 opacity-100"}`}
-                                            strokeWidth={1.5}
-                                          />
-                                          <Check
-                                            className={`col-start-1 row-start-1 w-3.5 h-3.5 transition-[scale,opacity] duration-150 ${isEditing ? "scale-100 opacity-100" : "scale-75 opacity-0"}`}
-                                            strokeWidth={1.5}
-                                          />
-                                        </button>
-                                      </PetalTooltip>
-                                      <div
-                                        inert={isEditing}
-                                        className={`flex justify-end overflow-hidden transition-[width,opacity] duration-200 ease-out ${
-                                          isEditing
-                                            ? "w-0 opacity-0"
-                                            : "w-[26px] opacity-100"
-                                        }`}
-                                      >
-                                        {config.chatModels.length > 1 && (
-                                          <PetalTooltip
-                                            label={t("settings.deleteModel")}
-                                          >
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setEditingModelId(null);
-                                                setConfirmDeleteModelId(model.id);
-                                              }}
-                                              aria-label={t(
-                                                "settings.deleteModel",
-                                              )}
-                                              className="w-6 h-6 rounded-[7px] flex items-center justify-center text-(--ink-muted) hover:text-(--danger) hover:bg-[#FFF0F3] transition-colors"
-                                            >
-                                              <Trash2
-                                                className="w-3.5 h-3.5"
-                                                strokeWidth={1.5}
-                                              />
-                                            </button>
-                                          </PetalTooltip>
-                                        )}
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </motion.div>
-                          );
-                        })}
+                        {config.chatModels.map((model, index) => (
+                          <ChatModelRow
+                            key={model.id}
+                            model={model}
+                            active={model.id === config.activeChatModelId}
+                            first={index === 0}
+                            divider={model.id !== config.activeChatModelId && config.chatModels[index - 1]?.id !== config.activeChatModelId}
+                            canRemove={config.chatModels.length > 1}
+                            action={modelAction?.id === model.id ? modelAction : undefined}
+                            setAction={setModelAction}
+                            select={() => {
+                              setModelAction(undefined);
+                              onUpdateConfig({ ...config, activeChatModelId: model.id, llmModel: model.modelId });
+                            }}
+                            rename={name => handleRenameModel(model.id, name)}
+                            cancel={keepModel}
+                            remove={() => handleRemoveModel(model.id)}
+                          />
+                        ))}
                       </AnimatePresence>
                     </div>
 
@@ -871,8 +616,7 @@ export function SettingsModal({
                             if (restore) {
                               setShowKey(false);
                               setPendingEmbedding(null);
-                              setEditingModelId(null);
-                              setConfirmDeleteModelId(null);
+                              setModelAction(undefined);
                             }
                             vaultProps.onRefresh(snapshot, restore);
                           }}
@@ -890,52 +634,32 @@ export function SettingsModal({
   );
 }
 
-
 function ConnectionTest({ apiKey }: { apiKey: string }) {
   const { t } = useI18n();
-  const [result, setResult] = useState<"testing" | "connected" | "invalidKey" | "unavailable">();
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => {
-    setResult(undefined);
-    return () => {
-      request.current?.abort();
-      request.current = null;
-    };
-  }, [apiKey]);
-
-  async function test() {
-    const controller = new AbortController();
-    request.current = controller;
-    setResult("testing");
-    const timeout = window.setTimeout(() => controller.abort(), 10000);
-    try {
-      const response = await fetch("https://openrouter.ai/api/v1/key", {
-        headers: { Authorization: `Bearer ${apiKey.trim()}` },
-        signal: controller.signal,
-        cache: "no-store",
-        redirect: "error",
-      });
-      const valid = response.ok && (await response.json()).data;
-      if (!controller.signal.aborted) setResult(valid ? "connected" :
-        [401, 403].includes(response.status) ? "invalidKey" : "unavailable");
-    } catch {
-      if (request.current === controller) setResult("unavailable");
-    } finally {
-      window.clearTimeout(timeout);
-    }
-  }
+  const { status, value, run } = useSettingsRequest(apiKey, true, signal => testKey(apiKey, signal));
+  const result = status === "busy" ? "testing" : status === "failed" ? "unavailable" : value;
 
   return (
     <div className="petal-connection">
-      {result && <span role="status" className={result === "invalidKey" || result === "unavailable" ? "text-(--danger)" : "text-(--ink-secondary)"}>{t(`settings.${result}`)}</span>}
       <button
         type="button"
-        disabled={!apiKey.trim() || result === "testing"}
-        onClick={() => void test()}
+        disabled={!apiKey.trim() || status === "busy"}
+        onClick={() => void run()}
         className="h-9 w-full rounded-[10px] border border-(--card-border) text-(--accent) hover:bg-(--accent-soft) disabled:text-(--ink-muted) disabled:opacity-70 transition-colors"
       >
         {t("settings.test")}
       </button>
+      <AnimatePresence initial={false}>
+        {result && (
+          <SettingsDrawer className="petal-test-status">
+            <div role="status" className="mt-1">
+              <span key={result} className={`petal-fade-in ${result === "invalidKey" || result === "unavailable" ? "text-(--danger)" : "text-(--ink-secondary)"}`}>
+                {t(`settings.${result}`)}
+              </span>
+            </div>
+          </SettingsDrawer>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

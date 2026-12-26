@@ -2,7 +2,7 @@ import type { Attachment } from "./knowledge";
 
 // Only the submitted turn goes into history. A follow-up and one recoverable
 // draft may hold temporary Blobs in memory until they are sent or dismissed.
-export interface Draft {
+interface Draft {
   text: string;
   files: Attachment[];
   web: boolean;
@@ -18,8 +18,9 @@ export const emptyComposer: Composer = {
   state: "editing",
 };
 
-export type ComposerAction =
+type ComposerAction =
   | { type: "change"; patch: Partial<Draft> }
+  | { type: "restore"; value: Composer }
   | { type: "attach"; file: Attachment }
   | { type: "queue" | "pause" | "edit" | "clear" | "start" | "swap" | "dismiss" }
   | { type: "recover"; reason: "stopped" | "failed"; request: Draft; attaching: boolean };
@@ -31,6 +32,9 @@ function occupied(draft: Draft) {
 export function composer(state: Composer, action: ComposerAction): Composer {
   const { draft, alternate } = state;
   switch (action.type) {
+    case "restore":
+      // Restoring a different chat is never consent to send a queued turn.
+      return action.value.state === "queued" ? { ...action.value, state: "paused" } : action.value;
     case "change":
       if (state.state === "queued") return state;
       return { ...state, draft: { ...draft, ...action.patch }, state: "editing" };

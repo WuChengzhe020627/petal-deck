@@ -99,3 +99,32 @@ export async function testNoteSlash(page) {
   assert.equal(await table.locator("th").first().textContent(), "Item");
   assert.doesNotMatch(await note.textContent(), /discarded|stale|\/(?:inline|math|table|latex)/);
 }
+
+export async function testDeferredMath(page) {
+  const loaded = await page.evaluate(() => performance.getEntriesByType("resource")
+    .some(entry => /\/katex-.*\.js$/.test(entry.name)));
+  assert.equal(loaded, false, "plain reading should not request KaTeX");
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route(/\/katex-.*\.js$/, async route => {
+    await gate;
+    await route.continue();
+  });
+  const note = page.locator('[data-card-id="note"] .petal-prosemirror');
+  const dialog = page.getByRole("dialog", { name: "LaTeX formula" });
+  const input = dialog.getByRole("textbox");
+  try {
+    await button(page, "Edit").click();
+    await note.evaluate(el => el.editor.commands.setContent('<p>Area <span data-petal-math="inline">x</span></p>'));
+    await note.locator("[data-math-pending]").click();
+    await input.fill("old");
+    await input.fill("x^3");
+  } finally {
+    release();
+  }
+  assert.equal(await dialog.locator(".katex annotation").textContent(), "x^3");
+  assert.equal(await note.locator(".katex annotation").textContent(), "x");
+  await button(dialog, "Save").click();
+  await page.waitForFunction(() => document.querySelector(".petal-prosemirror annotation")?.textContent === "x^3");
+  assert.equal(await note.locator("[data-math-pending]").count(), 0);
+}

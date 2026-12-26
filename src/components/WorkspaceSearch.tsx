@@ -1,19 +1,22 @@
+import { PetalPopover } from "@/components/ui/PetalPopover";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { popoverMotion } from "@/lib/motion";
 import { observeSize } from "@/lib/observeSize";
 import type { SearchResult } from "@/lib/workspaceSearch";
 import { findInAsset } from "@/lib/assetSearch";
 import type { MediaItem } from "@/types/workspace";
 import { ContentHeight } from "./ui/ContentHeight";
-import { FilterOption, revealOption } from "./ui/FilterOption";
+import { FilterOption, useFilterSelection, useOptionWindow } from "./ui/FilterOption";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
-// The menu fits at most eight rows. Leave a little headroom for scrolling.
-const resultBatch = 12;
+const resultHeight = (hit: SearchResult) => hit.excerpt || hit.documents ? 73 : 55;
+
+function resultKey(hit: SearchResult) {
+  return hit.cardId ? "card-" + hit.cardId : hit.path.length ? "page-" + hit.pageId : "space-" + hit.spaceId;
+}
 
 export interface WorkspaceSearchProps {
   searchQuery: string;
@@ -88,11 +91,9 @@ export function WorkspaceSearch({
   onSelectResult,
 }: WorkspaceSearchProps) {
   const { t } = useI18n();
-  const reduced = useReducedMotion();
   const [focused, setFocused] = useState(false);
-  const [active, setActive] = useState(-1);
+  const [active, setActive] = useFilterSelection(results, resultKey);
   const [browsing, setBrowsing] = useState(true);
-  const [limit, setLimit] = useState(resultBatch);
   const [draft, setDraft] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
   const deferredJump = useRef<1 | -1 | null>(null);
@@ -102,9 +103,9 @@ export function WorkspaceSearch({
   const value = draft ?? searchQuery;
   const hasText = !!value.trim();
   const open = focused && !!term && browsing;
+  const visible = useOptionWindow(results, list, resultHeight, active, term, open);
   const commit = useCallback((query: string) => {
     setDraft(null);
-    setLimit(resultBatch);
     setBrowsing(true);
     onSearchChange(query);
   }, [onSearchChange]);
@@ -126,13 +127,7 @@ export function WorkspaceSearch({
   useLayoutEffect(() => {
     setActive(-1);
     deferredJump.current = null;
-    setLimit(resultBatch);
-    if (list.current) list.current.scrollTop = 0;
   }, [term, focused]);
-
-  useLayoutEffect(() => {
-    if (open && active >= 0) revealOption(list.current, `workspace-result-${active}`);
-  }, [active, open]);
 
   // While the popover contracts, let its animated edge clip moving results.
   // A second scroll clip at the final list height would hide them mid-flight.
@@ -209,7 +204,6 @@ export function WorkspaceSearch({
             ? 0
             : results.length - 1
           : (active + direction + results.length) % results.length;
-      setLimit((value) => Math.max(value, next + 1));
       setActive(next);
     }
   }
@@ -231,7 +225,7 @@ export function WorkspaceSearch({
           aria-autocomplete="list"
           aria-expanded={open && draft === null}
           aria-controls={open ? "workspace-results" : undefined}
-          aria-activedescendant={open && draft === null && results[active] ? `workspace-result-${active}` : undefined}
+          aria-activedescendant={open && draft === null && visible.activeMounted ? `workspace-result-${active}` : undefined}
           aria-label={t("topbar.searchAll")}
           placeholder={t("topbar.findPlaceholder")}
           autoComplete="off"
@@ -251,6 +245,7 @@ export function WorkspaceSearch({
           onCompositionEnd={() => setComposing(false)}
           onChange={(event) => {
             deferredJump.current = null;
+            setActive(-1);
             const next = event.target.value;
             if (!next.trim() || next === searchQuery) commit(next);
             else setDraft(next);
@@ -312,8 +307,7 @@ export function WorkspaceSearch({
       </div>
       <AnimatePresence>
         {open && (
-          <motion.div
-            {...popoverMotion(reduced)}
+          <PetalPopover
             inert={draft !== null}
             aria-hidden={draft !== null}
             style={{ transformOrigin: "top right" }}
@@ -329,51 +323,51 @@ export function WorkspaceSearch({
               <div
                 id="workspace-results"
                 ref={list}
-                onScroll={({ currentTarget }) => {
-                  if (
-                    limit < results.length &&
-                    currentTarget.scrollTop + currentTarget.clientHeight >=
-                      currentTarget.scrollHeight - 80
-                  )
-                    setLimit((value) => value + resultBatch);
-                }}
+                onScroll={visible.onScroll}
                 role="listbox"
                 aria-label={t("topbar.searchAll")}
-                className="relative petal-scroll max-h-[min(390px,65vh)] overscroll-contain flex flex-col gap-0.5"
+                className="relative petal-scroll max-h-[min(390px,65vh)] overscroll-contain [overflow-anchor:none] flex flex-col gap-0.5"
               >
+                {visible.before}
                 <AnimatePresence initial={false} mode="popLayout">
-                  {results.slice(0, limit).map((result, index) => (
-                    <FilterOption
-                      shortTravel
-                      key={result.cardId ? "card-" + result.cardId : result.path.length ? "page-" + result.pageId : "space-" + result.spaceId}
-                      id={`workspace-result-${index}`}
-                      selected={index === active}
-                      onHover={() => setActive(index)}
-                      onChoose={() => jump(result)}
-                      className="flex items-center gap-2 px-3 py-2 rounded-[10px] transition-colors aria-selected:bg-(--accent-soft)"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="truncate text-[13px] font-medium">
-                          {matchText(result.title || t("canvas.untitledCard"), term)}
-                        </div>
-                        {result.excerpt && (
-                          <div className="truncate text-[12px] text-(--ink-body)">
-                            {matchText(result.excerpt, term)}
+                  {visible.rows.map((result, localIndex) => {
+                    const index = visible.first + localIndex;
+                    return (
+                      <FilterOption
+                        shortTravel
+                        key={resultKey(result)}
+                        row={visible.row(index)}
+                        id={`workspace-result-${index}`}
+                        selected={index === active}
+                        onHover={() => setActive(index)}
+                        onChoose={() => jump(result)}
+                        className="flex items-center gap-2 px-3 py-2 rounded-[10px] transition-colors aria-selected:bg-(--accent-soft)"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="truncate text-[13px] font-medium">
+                            {matchText(result.title || t("canvas.untitledCard"), term)}
+                            {result.hint && <span className="ml-2 text-[12px] font-normal text-(--ink-secondary)">{result.hint}</span>}
                           </div>
-                        )}
-                        {result.documents && <RemoteExcerpt key={term} items={result.documents} term={term} />}
-                        <div className="truncate mt-0.5 text-[11.5px] text-(--ink-secondary)">
-                          {result.path.join("  ›  ") || t("topbar.space")}
+                          {result.excerpt && (
+                            <div className="truncate text-[12px] text-(--ink-body)">
+                              {matchText(result.excerpt, term)}
+                            </div>
+                          )}
+                          {result.documents && <RemoteExcerpt key={term} items={result.documents} term={term} />}
+                          <div className="truncate mt-0.5 text-[11.5px] text-(--ink-secondary)">
+                            {result.path.join("  ›  ") || t("topbar.space")}
+                          </div>
                         </div>
-                      </div>
-                      <ArrowUpRight
-                        aria-hidden
-                        className={`size-4 shrink-0 text-(--accent) transition-opacity duration-150 ${index === active ? "opacity-100" : "opacity-0"}`}
-                        strokeWidth={1.5}
-                      />
-                    </FilterOption>
-                  ))}
+                        <ArrowUpRight
+                          aria-hidden
+                          className={`size-4 shrink-0 text-(--accent) transition-opacity duration-150 ${index === active ? "opacity-100" : "opacity-0"}`}
+                          strokeWidth={1.5}
+                        />
+                      </FilterOption>
+                    );
+                  })}
                 </AnimatePresence>
+                {visible.after}
               </div>
               {!results.length && (
                 <div role="status" className="petal-fade-in py-5 text-center text-[12.5px] text-(--ink-secondary)">
@@ -381,7 +375,7 @@ export function WorkspaceSearch({
                 </div>
               )}
             </ContentHeight>
-          </motion.div>
+          </PetalPopover>
         )}
       </AnimatePresence>
     </div>

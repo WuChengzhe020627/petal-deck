@@ -1,6 +1,83 @@
 import assert from "node:assert/strict";
+import { start, ask, answer } from "./lumen.mjs";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
+
+export async function testVaultDuringChat(page) {
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const call = api.invoke;
+    window.calls = [];
+    api.invoke = async (cmd, args, opts) => {
+      window.calls.push(cmd);
+      if (cmd === "chat_sessions" || cmd === "list_backups") return [];
+      if (cmd === "save_config") return args.config;
+      if (cmd === "retrieve") return { hits: [], partial: false, fallback: false };
+      if (cmd === "open_data_folder" || cmd === "append_turn") return;
+      return call(cmd, args, opts);
+    };
+  });
+  await start(page);
+  await ask(page, "Keep answering");
+  await button(page, "Settings").click();
+  const dialog = page.getByRole("dialog");
+  await button(dialog, "Data Folder").click();
+  await button(dialog, "Open Folder").click();
+  await button(dialog, "Import Vault (.zip)").click();
+  await dialog.getByPlaceholder(/Drop a ZIP/).fill("/mock/snapshot.zip");
+  await button(dialog, "Restore vault").click();
+  await dialog.getByRole("alert").getByText(/clears unsent drafts/).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.textContent === "Restore vault");
+  await button(dialog, "Export Vault (.zip)").click();
+  await page.waitForFunction(() => !!window.finishExport);
+  await page.evaluate(() => window.finishExport("test.zip"));
+  await dialog.getByText("Saved to backups/test.zip").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => !!window.cancelled), false);
+  await answer(page, { answer: "Still here", operations: [] });
+  await page.getByRole("log").getByText("Still here").waitFor();
+  const calls = await page.evaluate(() => window.calls);
+  for (const cmd of ["open_data_folder", "list_backups", "export_vault", "append_turn"])
+    assert.equal(calls.filter(c => c === cmd).length, 1);
+  assert.ok(!calls.includes("import_vault"));
+}
+
+export async function testIndexProgress(page) {
+  // Alternate widths under the same model ID. A rejected second write used
+  // to trigger another paid request for the same passages indefinitely.
+  const widths = [];
+  await page.route("https://openrouter.ai/api/v1/embeddings", async route => {
+    const { input } = route.request().postDataJSON();
+    const width = widths.length % 2 ? 3 : 2;
+    widths.push(width);
+    const data = input.map((_, index) => ({ index, embedding: Array(width).fill(0.5) }));
+    await route.fulfill({ json: { data } });
+  });
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const original = api.invoke;
+    window.indexReads = 0;
+    api.invoke = async (cmd, args, opts) => {
+      if (cmd === "save_config") return args.config;
+      if (cmd === "chat_sessions") return [];
+      if (cmd === "pending_chunks") {
+        if (++window.indexReads > 4) throw Error("Unbounded indexing");
+        return Array.from({ length: 16 }, (_, i) => ({ id: String(i), content: "Test " + i }));
+      }
+      if (cmd === "store_embeddings") {
+        const { rows } = JSON.parse(new TextDecoder().decode(args));
+        return rows[0].vector.length === 2 ? rows.length : 0;
+      }
+      return original(cmd, args, opts);
+    };
+  });
+  await button(page, "Toggle Lumen").click();
+  await page.getByRole("status").filter({ hasText: "Semantic search unavailable" }).waitFor();
+  assert.deepEqual(widths, [2, 3]);
+  assert.equal(await page.evaluate(() => window.indexReads), 2);
+}
 
 export async function testWindowsPicker(page) {
   await page.evaluate(() => {
@@ -85,7 +162,9 @@ export async function testDesktopLumen(page) {
         trace.messages.push(args.user, args.reply);
         return;
       }
-      if (cmd === "valid_chunks") return args.ids;
+      if (cmd === "valid_chunks") return args.ids.map(id => id === "a"
+        ? { id, spaceId: "s", pageId: "p", cardId: trace.mismatch ? "other" : "note", assetId: null }
+        : { id, spaceId: "t", pageId: "q", cardId: "elsewhere", assetId: null });
       if (cmd === "extract_document") {
         const bytes = Array.from(new Uint8Array(args));
         trace.documents.push({
@@ -121,7 +200,7 @@ export async function testDesktopLumen(page) {
           ...JSON.parse(new TextDecoder().decode(args)),
         });
         if (trace.remaining != null) trace.remaining -= trace.stored.at(-1).rows.length;
-        return;
+        return trace.stored.at(-1).rows.length;
       }
       if (cmd === "retrieve") {
         trace.searches.push(args);
@@ -180,6 +259,12 @@ export async function testDesktopLumen(page) {
   await send("Page only", 1);
   assert.equal(embeddings.length, 0);
   assert.equal((await trace()).pending.length, 0);
+  const citation = panel.getByRole("button", { name: /^\[1\] Home \/ Board \/ note/ }).first();
+  await citation.waitFor();
+  await page.evaluate(() => { window.lumenIPC.mismatch = true; });
+  await citation.click();
+  await panel.getByText("Source changed or removed", { exact: false }).first().waitFor();
+  await page.evaluate(() => { window.lumenIPC.mismatch = false; });
 
   const upload = async (name, lastByte) => {
     const [picker] = await Promise.all([

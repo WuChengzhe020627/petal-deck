@@ -17,8 +17,9 @@ const { planFromResponse, canRevisePlan, validWorkspacePlan, planConflict, appen
 const { newFolderCount, placementIndex, placementIssues } = await vite.ssrLoadModule("/src/lib/planFolders.ts");
 const {
   organizeIntent, organizationRequest, organizationSources, organizationFromResponse, validOrganization,
-  canReviewOrganization, organizationIssues, movePages, cardHints,
+  canReviewOrganization, organizationIssues, movePages,
 } = await vite.ssrLoadModule("/src/lib/pageOrganization.ts");
+const { cardHints, pageLabels } = await vite.ssrLoadModule("/src/lib/pageLabels.ts");
 const { generatePages, pageRequest } = await vite.ssrLoadModule("/src/lib/planGeneration.ts");
 const { remainingMicros } = await vite.ssrLoadModule("/src/lib/planCost.ts");
 const { markdownBlocks } = await vite.ssrLoadModule("/src/lib/markdown.ts");
@@ -26,7 +27,8 @@ const { parseFragment } = await vite.ssrLoadModule("/src/lib/noteMarkup.ts");
 const { orderedTiles, setTileOrder } = await vite.ssrLoadModule("/src/lib/tiles.ts");
 const { columnOptions, dotColor, showsDots, tableStatus, withOptions } =
   await vite.ssrLoadModule("/src/lib/tableStatus.ts");
-const { createDefaultCardPayload, buildCardsFromTemplate } = await vite.ssrLoadModule("/src/data/seed.ts");
+const { createDefaultCardPayload } = await vite.ssrLoadModule("/src/data/cardDefaults.ts");
+const { buildCardsFromTemplate } = await vite.ssrLoadModule("/src/data/seed.ts");
 const { SaveQueue } = await vite.ssrLoadModule("/src/lib/saveQueue.ts").finally(() => vite.close());
 
 function organizeSetup() {
@@ -76,6 +78,36 @@ test("Organizing pages requires a separate, bounded title selection without fold
   assert.doesNotMatch(JSON.stringify(payload), /Notebook|Album|Lab|Private|createdAt|first/);
 });
 
+test("Duplicate page labels stay local, follow space order and skip literal numbered names", () => {
+  const pages = ["Blank", " Blank ", "Blank · 1", "Blank"].map((title, i) => ({
+    id: String(i), title, spaceId: i === 3 ? "other" : "test", orderIndex: i === 0 ? 12 : i,
+  }));
+  const original = structuredClone(pages);
+  const labels = pageLabels(pages, "en");
+  assert.deepEqual(pages.map(p => labels.get(p.id).label), ["Blank · 3", "Blank · 2", "Blank · 1", "Blank"]);
+  assert.deepEqual(pages.map(p => labels.get(p.id).duplicate), [true, true, false, false]);
+  assert.deepEqual(pages, original);
+  const renamed = pages.map(p => p.id === "1" ? { ...p, title: "Photos" } : p);
+  assert.equal(pageLabels(renamed, "en").get("0").label, "Blank");
+});
+
+test("Page hints reserve the three slots for useful visible titles before bilingual defaults", () => {
+  const { input } = organizeSetup();
+  const heading = (type, title, pageId = "first", showTitle = true) => ({
+    type, title, pageId, showTitle, data: { html: "Never used as a title" },
+  });
+  const titles = cardHints(input.pages, [
+    heading("note", "New Note"), heading("timeline", "时间线"), heading("table", "Comparison Matrix"),
+    heading("metric", "Yield"), heading("note", "Optics"), heading("note", "  Optics "),
+    heading("note", "Hidden", "first", false), heading("bookmark", "Telescope"),
+    heading("table", "Fourth"), heading("note", "新笔记", "second"), heading("note", "Orbits", "second"),
+    heading("note", "Wrong space", "outside"), heading("note", " ", "third"),
+  ]);
+  assert.deepEqual([...titles], [
+    ["first", ["Yield", "Optics", "Telescope"]], ["second", ["Orbits", "新笔记"]],
+  ]);
+});
+
 test("Semantic page hints contain only disjoint selection numbers and never leak into the saved proposal", () => {
   const { input, op, plan } = organizeSetup();
   const send = similarPages => organizationRequest({ ...input, similarPages }, "router/test", "/organize", "en");
@@ -94,8 +126,14 @@ test("Semantic page hints contain only disjoint selection numbers and never leak
     null, false, "", 0, Array(1), [Array(2)], [[0, 1]], [[1, 4]], [[1, 2.5]], [[1, 1]], [[1]], [1, 2], [["p", 2]], [[]],
     [[1, 2], [2, 3]], [{ group: 1, text: "leak" }], [[1, 2, { extra: "leak" }]], { headings: [] },
   ]) assert.throws(() => send(injected));
-  assert.throws(() => organizationRequest({ ...input, similarPages, hints: new Map([["first", ["Secret"]]]) },
-    "router/test", "/organize", "en"));
+  const hints = new Map([["first", ["Optics"]], ["other", ["Private"]]]);
+  const combined = organizationRequest({ ...input, similarPages, hints }, "router/test", "/organize", "en");
+  const payload = JSON.parse(combined.messages[1].content);
+  assert.deepEqual(payload.similarPages, similarPages);
+  assert.deepEqual(payload.pages[0], { number: 1, title: "Group A", headings: ["Optics"] });
+  assert.doesNotMatch(JSON.stringify(payload), /Private|Album|first/);
+  assert.match(combined.messages[0].content, /card headings to name topics/);
+  assert.deepEqual(organizationFromResponse({ ...input, similarPages, hints }, "router/test", [op]), plan);
   const full = { ...input, pages: Array.from({ length: 100 }, (_, i) => ({ ...input.pages[0], id: String(i) })) };
   const pairs = Array.from({ length: 50 }, (_, i) => [2 * i + 1, 2 * i + 2]);
   const large = groups => organizationRequest({ ...full, similarPages: groups }, "router/test", "/organize", "en");
@@ -157,7 +195,10 @@ test("A page move checks occupied titles, preserves unrelated records and scopes
   third.path = ["Light"];
   first.path = ["Light"];
   delete first.existingFolder;
-  assert.equal(organizationIssues(edits, workspace).issues.get(first.id), "planTitleRepeated");
+  const coMoved = movePages(edits, workspace);
+  assert.equal(coMoved.pages[0].folderId, coMoved.pages[2].folderId);
+  assert.deepEqual(coMoved.pages.map(({ id, title }) => [id, title]),
+    workspace.pages.map(({ id, title }) => [id, title]));
   third.move = false;
   first.path = [];
   assert.equal(organizationIssues(edits, workspace).issues.get(first.id), "sameFolder");
@@ -665,6 +706,64 @@ test("Explicit removals preserve retained identities and surface cascading edges
   }
 });
 
+test("Matrix removals preserve one unambiguous theme per original span before applying explicit patches", () => {
+  const row = (id, group, theme) => ({
+    id, cells: { theme, city: id }, mergeKeys: { theme: group }, extension: [id],
+  });
+  const table = {
+    ...note("t", 0), type: "table", data: {
+      columns: ["theme", "city"].map(id => ({ id, label: id, kind: "text" })),
+      rows: [row("A", "g", "East"), row("B", "g", ""), row("C", "g", ""),
+        row("D", "other", "Divider"), row("E", "g", ""), row("F", "g", "West"),
+        row("G", "third", "North"), row("H", "third", "South"), row("I", "third", "")],
+    },
+  };
+  const remove = { rows: ["A", "B", "D", "F", "G", "H"] };
+  const proposal = rows => plan([edit("t", { data: { remove, rows } })], [table]);
+  const stage = proposal([]);
+  assert.ok(validStage(stage));
+  assert.equal(deletionCount(stage), remove.rows.length);
+  assert.deepEqual(stage.changes[0].after.data.rows,
+    [row("C", "g", "East"), row("E", "g", "West"), row("I", "third", "")]);
+  assert.equal(proposal([{ id: "C", cells: { theme: "New" } }]).changes[0].after.data.rows[0].cells.theme, "New");
+  assert.equal(table.data.rows[2].cells.theme, "");
+  const legacy = structuredClone(stage);
+  legacy.changes[0].after.data.rows[0].cells.theme = "";
+  assert.ok(validStage(legacy));
+  assert.equal(mergeStage(legacy, [table])[0].data.rows[0].cells.theme, "");
+});
+
+test("A matched extra bookmark or metric never grants access to the unseen primary entry", () => {
+  for (const type of ["metric", "bookmark"]) {
+    const tile = type === "metric";
+    const first = tile ? { label: "Private", value: "300", caption: "", citation: "" } :
+      { title: "Private", url: "https://private.example", note: "Personal" };
+    const extra = tile ? { label: "Quartz", value: "50", caption: "Sales", citation: "" } :
+      { title: "Quartz", url: "https://quartz.example", note: "Public" };
+    const patch = tile ? { value: "55" } : { url: "https://updated.example" };
+    const card = { ...note("t", 0), type, data: {
+      ...first, primaryIndex: 1, additional: [{ id: "q", ...extra, keep: true }],
+    } };
+    const request = content => buildRequest({ openrouterApiKey: "mock", llmModel: "chat" },
+      { pageId: "p" }, [], "Update Quartz", [{ cardId: "t", number: 1, content }], [], [card], false, []);
+    const matched = request(tile ? "50 Quartz Sales" : "Quartz https://quartz.example Public");
+    const propose = (data, scope = matched) => makeStage([edit("t", { data })], "s", "p", [card], scope.permissions);
+    assert.doesNotMatch(JSON.stringify(matched.body), /Private|private\.example/);
+    assert.throws(() => propose(patch));
+    const result = propose({ additional: [{ id: "q", ...patch }] }).changes[0].after.data;
+    assert.deepEqual(result, { ...card.data, additional: [{ id: "q", ...extra, ...patch, keep: true }] });
+    const blank = Object.fromEntries(Object.keys(extra).map(key => [key, ""]));
+    assert.throws(() => propose({ additional: [{ id: "q", ...blank }] }));
+    assert.throws(() => propose({ additional: [{ id: "added", ...blank }] }));
+    for (const content of tile ? ["300 Private"] : ["Private https://private.example Personal", "https://private.example Private Personal"]) {
+      const root = request(content);
+      assert.ok(validStage(propose(patch, root)));
+      assert.throws(() => propose(blank, root));
+      assert.throws(() => propose({ additional: [{ id: "q", ...patch }] }, root));
+    }
+  }
+});
+
 test("Provider sees matched row IDs only and layout does not grant content access", () => {
   const table = {
     ...note("t", 0),
@@ -789,7 +888,7 @@ test("Workspace plans accept outlines only, with locally generated identifiers a
   assert.ok(!validStage({ ...plan, pageId: "x", spaceId: "home", changes: [] }));
   const req = buildRequest({ llmModel: plan.model, openrouterApiKey: "test-key" }, { pageId: "p" }, [],
     "/pages arrange", [], [], [note("unrelated", 0)], false, []);
-  assert.equal(req.allowed.size, 0);
+  assert.equal(req.permissions.size, 0);
   assert.match(req.body.messages[0].content, /plan_workspace with destination current/);
   assert.doesNotMatch(JSON.stringify(req.body), /unrelated|test-key/);
   const request = pageRequest(plan.model, plan.pages[0], {

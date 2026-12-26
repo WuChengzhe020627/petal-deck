@@ -1,9 +1,10 @@
-import type { CardRecord, FolderRecord, PageRecord, SpaceRecord } from "@/types/workspace";
+import type { FolderRecord, PageRecord, SpaceRecord } from "@/types/workspace";
+import { shortTitle } from "./pageLabels";
 import { MAX_FOLDER_DEPTH, validFolders } from "./folders";
 import { checkedGroups } from "./pageGroups";
 import {
-  availableLevels, branchMatches, placementIndex, placementIssues, sameTrail, validFolderPart, validTrail,
-  type Destination, type FolderTrail, type PlacementIssue,
+  availableLevels, branchMatches, destinationIssue, placementIndex, sameTrail, validFolderPart, validTrail,
+  type Destination, type FolderTrail,
 } from "./planFolders";
 
 type Target = Pick<SpaceRecord, "id" | "name" | "createdAt">;
@@ -23,7 +24,7 @@ export interface Organization {
 }
 
 export type OrganizationAction = "save" | "apply" | "discard";
-export type MoveIssue = PlacementIssue | "pageChanged" | "sameFolder";
+export type MoveIssue = NonNullable<ReturnType<typeof destinationIssue>> | "pageChanged" | "sameFolder";
 export const maxPageBatch = 100;
 export const organizationTokens = 4096;
 
@@ -60,23 +61,6 @@ export function organizationSources(space: SpaceRecord, pages: PageRecord[]) {
   return sources;
 }
 
-function label(value: string, max: number) {
-  return [...value.trim()].slice(0, max).join("");
-}
-
-export function cardHints(pages: Source[], cards: CardRecord[]) {
-  const allowed = new Set(pages.map(p => p.id));
-  const titles = new Map<string, string[]>();
-  for (const card of cards) {
-    if (!allowed.has(card.pageId) || !card.showTitle || !card.title.trim()) continue;
-    const hints = titles.get(card.pageId) ?? [];
-    if (hints.length >= 3) continue;
-    hints.push(label(card.title, 48));
-    titles.set(card.pageId, hints);
-  }
-  return titles;
-}
-
 export interface OrganizationInput {
   target: Target;
   pages: Source[];
@@ -104,18 +88,22 @@ const similarityInstructions = [
 
 export function organizationRequest(input: OrganizationInput, model: string, query: string, locale: string) {
   const groups = input.similarPages === undefined ? undefined : checkedGroups(input.similarPages, input.pages.length);
-  if (groups && input.hints) throw new Error();
   const similarPages = groups?.length ? groups : undefined;
+  const pages = input.pages.map(({ id, title }, i) => ({
+    number: i + 1, title: shortTitle(title, 120), headings: input.hints?.get(id),
+  }));
+  const guidance = [instructions];
+  if (similarPages) guidance.push(similarityInstructions);
+  if (pages.some(page => page.headings?.length)) {
+    guidance.push("Use informative card headings to name topics, especially for repeated or generic page titles like Blank.");
+  }
   return {
     model, stream: true, max_tokens: organizationTokens, response_format: { type: "json_object" },
     plugins: [{ id: "web", enabled: false }],
     messages: [
-      { role: "system", content: similarPages ? instructions + "\n" + similarityInstructions : instructions },
+      { role: "system", content: guidance.join("\n") },
       { role: "user", content: JSON.stringify({
-        request: query.replace(/^\/organize(?:\s+|$)/i, ""), language: locale, similarPages,
-        pages: input.pages.map(({ id, title }, i) => ({
-          number: i + 1, title: label(title, 120), headings: input.hints?.get(id),
-        })),
+        request: query.replace(/^\/organize(?:\s+|$)/i, ""), language: locale, similarPages, pages,
       }) },
     ],
   };
@@ -201,8 +189,7 @@ export function organizationIssues(plan: Organization, { spaces, pages }: Naviga
   const selected = new Set(moved.map(p => p.id));
   const current = new Map(pages.filter(p => p.spaceId === space?.id).map(p => [p.id, p]));
   const index = placementIndex(space, pages.filter(p => !selected.has(p.id)));
-  const normalized = moved.map(p => ({ ...p, title: p.title.trim() }));
-  const issues = new Map<string, MoveIssue>(placementIssues({ pages: normalized }, index));
+  const issues = new Map<string, MoveIssue>();
   for (const page of moved) {
     const live = current.get(page.id);
     if (!live || live.createdAt !== page.createdAt || live.title !== page.title ||
@@ -210,6 +197,11 @@ export function organizationIssues(plan: Organization, { spaces, pages }: Naviga
       issues.set(page.id, "pageChanged");
     } else if (!page.path.length && sameTrail(page.source, page.existingFolder)) {
       issues.set(page.id, "sameFolder");
+    } else {
+      // Existing pages retain their IDs, even when several are called Blank.
+      // A page outside the batch still reserves its title at the destination.
+      const issue = destinationIssue(page, index);
+      if (issue) issues.set(page.id, issue);
     }
   }
   return { space, moved, issues };

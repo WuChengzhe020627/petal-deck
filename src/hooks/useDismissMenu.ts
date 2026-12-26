@@ -6,6 +6,7 @@ export function useDismissMenu(
   root: RefObject<HTMLElement | null>,
   setOpen: (open: boolean) => void,
   portal?: RefObject<HTMLElement | null>,
+  opener?: HTMLButtonElement,
 ) {
   useEffect(() => {
     if (!open) return;
@@ -19,8 +20,8 @@ export function useDismissMenu(
       event.preventDefault();
       // Portalled menus may pass the trigger itself. A descendant query
       // alone misses it when WebKit sends Escape to the document body.
-      const trigger = root.current instanceof HTMLButtonElement
-        ? root.current : root.current?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+      const trigger = opener ?? (root.current instanceof HTMLButtonElement
+        ? root.current : root.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]'));
       setOpen(false);
       trigger?.focus({ preventScroll: true });
     };
@@ -30,5 +31,5 @@ export function useDismissMenu(
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, root, setOpen, portal]);
+  }, [open, root, setOpen, portal, opener]);
 }

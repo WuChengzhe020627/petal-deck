@@ -89,7 +89,9 @@ fn upgrade_refreshes_options_and_extra_entries_without_ghost_hits() -> Test {
     assert!(db.search_cards("Vienna")?.is_empty());
     assert_eq!(db.retrieve("Boston", None, "", vec![])?[0].card_id, "table");
     db.upsert_card(&original)?;
-    assert_eq!(db.valid_chunks(vec![citation.clone()])?, [citation]);
+    let owners = db.valid_chunks(vec![citation.clone()])?;
+    assert_eq!(owners.len(), 1);
+    assert_eq!(owners[0].id, citation);
     db.upsert_card(&links)?;
     let old = db.retrieve("Workshop", None, "", vec![])?[0].id.clone();
     links.data["primaryIndex"] = json!(1);
@@ -458,6 +460,40 @@ fn m2_upgrade_backfills_and_drains_only_the_selected_page_in_batches() -> Test {
 }
 
 #[test]
+fn rejected_embedding_batches_report_zero_and_keep_the_usable_cache() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    db.upsert_card(&card("note", json!({"html":"<p>First passage</p>"})))?;
+    enable_semantic(&db, "model")?;
+    let pending = || db.pending_chunks(Some("p"), "model");
+    let store = |id: &str, width| {
+        db.store_embeddings(
+            "model",
+            vec![rag::Embedding {
+                id: id.into(),
+                vector: vec![0.5; width],
+            }],
+        )
+    };
+    let a = pending()?.remove(0);
+    assert_eq!(store(&a.id, 2)?, 1);
+    assert_eq!(store(&a.id, 2)?, 0);
+    let mut second = card("note", json!({"html":"<p>Another topic</p>"}));
+    second.id = "next".to_owned();
+    second.y = 30;
+    db.upsert_card(&second)?;
+    let b = pending()?.remove(0);
+    assert_eq!(store(&b.id, 3)?, 0);
+    assert_eq!(pending()?.len(), 1);
+    let hits = db.retrieve("unmatched", Some("p"), "model", vec![1.0, 1.0])?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].content, a.content);
+    assert_eq!(store(&b.id, 2)?, 1);
+    assert!(pending()?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn model_switch_rebuild_and_edit_reject_late_embeddings() -> Test {
     let root = tempdir()?;
     let db = fixture(root.path());
@@ -556,10 +592,14 @@ fn long_attachment_passages_follow_each_copy_and_external_reindex() -> Test {
     assert_ne!(copied, file_revision);
     assert_eq!(search("最终结论")?.len(), 2);
     db.delete_page("p")?;
-    assert_eq!(
-        db.valid_chunks(vec![late.id, file_revision, copied.clone()])?,
-        std::slice::from_ref(&copied)
-    );
+    let owners = db.valid_chunks(vec![late.id, file_revision, copied.clone()])?;
+    assert_eq!(owners.len(), 1);
+    let owner = &owners[0];
+    assert_eq!(owner.id, copied);
+    assert_eq!(owner.space_id, "s");
+    assert_eq!(owner.page_id, "q");
+    assert_eq!(owner.card_id, "clone");
+    assert_eq!(owner.asset_id.as_deref(), Some(file.id.as_str()));
     let surviving = search("知识")?.remove(0);
     assert_eq!(surviving.card_id, "clone");
     fs::write(&file.abs_path, format!("{content} Additional notes"))?;

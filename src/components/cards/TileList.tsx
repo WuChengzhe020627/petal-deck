@@ -10,31 +10,40 @@ import { CardAction, type CardProps } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
 import { AddEntry, AnimatedEntry, focusEntry, InsertHere } from "./EntryList";
 
-function RemoveTile({ label, onRemove }: { label: string; onRemove: () => void }) {
+function RemoveTile({ label, onRemove, children }: {
+  label: string; onRemove: () => void; children: ReactNode;
+}) {
   const { t } = useI18n();
   const actions = useRef<HTMLDivElement>(null);
   const [confirm, setConfirm] = useState(false);
   useDismissMenu(confirm, actions, setConfirm);
   return (
-    <div ref={actions} className="flex flex-col">
-      <CardAction
-        icon={confirm ? X : Trash2}
-        label={confirm ? t("cardActions.cancel") : label}
-        aria-expanded={confirm}
-        danger={!confirm}
-        onClick={() => setConfirm(!confirm)}
-      />
-      <EditTools open={confirm}>
+    <div className="flex @max-[265px]/card:flex-col">
+      {/* The check borrows the pencil's slot. Cancel stays under the pointer,
+          and a short entry never puts its confirmation on the next row. */}
+      <div inert={confirm} className={`size-6 transition-opacity ${confirm ? "opacity-0" : ""}`}>
+        {children}
+      </div>
+      <div ref={actions} className="relative flex">
         <CardAction
-          icon={Check}
-          label={t("listCard.confirmRemove")}
-          danger
-          onClick={() => {
-            setConfirm(false);
-            onRemove();
-          }}
+          icon={confirm ? X : Trash2}
+          label={confirm ? t("cardActions.cancel") : label}
+          aria-expanded={confirm}
+          danger={!confirm}
+          onClick={() => setConfirm(!confirm)}
         />
-      </EditTools>
+        <EditTools open={confirm} overlay="top-0 -translate-x-full @max-[265px]/card:translate-x-0 @max-[265px]/card:-translate-y-full">
+          <CardAction
+            icon={Check}
+            label={t("listCard.confirmRemove")}
+            danger
+            onClick={() => {
+              setConfirm(false);
+              onRemove();
+            }}
+          />
+        </EditTools>
+      </div>
     </div>
   );
 }
@@ -148,6 +157,14 @@ export function TileList<T extends object>({
                 const isEmpty = empty(row.value);
                 const partial = !isEmpty && fields.some(field => !row.value[field]);
                 const full = editMode && (isEmpty || (partial && expanded === row.id));
+                const details = partial && (
+                  <CardAction
+                    icon={Pencil}
+                    label={t(full ? "listCard.hideEmpty" : "listCard.showEmpty")}
+                    aria-expanded={full}
+                    onClick={() => setExpanded(full ? undefined : row.id)}
+                  />
+                );
                 return (
                   <AnimatedEntry
                     key={row.id === null ? "primary" : "extra-" + row.id}
@@ -157,23 +174,14 @@ export function TileList<T extends object>({
                     {editMode && index > 0 && !draft && !isEmpty && (
                       <InsertHere label={insertLabel} onInsert={() => add(row.id)} />
                     )}
-                    <div data-tile-draft={row === draft ? "" : undefined} className={multiple ? "pr-[72px] @max-[265px]/card:pr-12" : "pr-6"}>
+                    <div data-tile-draft={row === draft ? "" : undefined} className={multiple ? "pr-[72px] @max-[265px]/card:pr-12 @max-[265px]/card:min-h-9" : "pr-6"}>
                       {children(row.value, full, (field, value) => change(row, field, value))}
                     </div>
-                    <EditTools open={editMode} overlay="top-2.5 items-start">
+                    <EditTools open={editMode} overlay="top-2.5 items-start @max-[265px]/card:top-1.5">
                       {supplied.length > 1 && !isEmpty && <EntryGrip onMove={move} />}
-                      <div className="flex @max-[265px]/card:flex-col">
-                        {multiple && !partial && <span aria-hidden className="size-6 shrink-0" />}
-                        {partial && (
-                          <CardAction
-                            icon={Pencil}
-                            label={t(full ? "listCard.hideEmpty" : "listCard.showEmpty")}
-                            aria-expanded={full}
-                            onClick={() => setExpanded(full ? undefined : row.id)}
-                          />
-                        )}
-                        {multiple && <RemoveTile label={removeLabel} onRemove={() => remove(row)} />}
-                      </div>
+                      {multiple ? (
+                        <RemoveTile label={removeLabel} onRemove={() => remove(row)}>{details}</RemoveTile>
+                      ) : details}
                     </EditTools>
                   </AnimatedEntry>
                 );

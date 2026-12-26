@@ -176,7 +176,7 @@ impl DbState {
     // Only open a known vault document. Neither the absolute path nor the
     // extension used for this decision comes from the card's display fields.
     pub fn openable_asset_path(&self, asset_id: &str) -> Result<PathBuf, String> {
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         let rel: String = conn
             .query_row(
                 "SELECT rel_path FROM assets WHERE id=?1",
@@ -270,7 +270,7 @@ impl DbState {
         let id = Uuid::new_v4().to_string();
         let rel_path = format!("files/{id}.{ext}");
         let created_at = now_ms();
-        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let mut conn = self.lock_connection()?;
         let path = asset_path(&self.data_dir, &id, &rel_path)?;
 
         // Confirm ownership again after parsing. The destination may have been

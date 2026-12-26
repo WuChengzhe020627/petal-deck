@@ -1,12 +1,15 @@
 import { useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { restoreFocus } from "@/lib/restoreFocus";
 import { PetalTooltip } from "./PetalTooltip";
 
 interface InlineRenameProps {
   id?: string;
   label: string;
   name: string;
+  maxLength?: number;
+  saveOnBlur?: boolean;
   onSave: (name: string) => void;
   onClose: () => void;
   returnFocus?: React.RefObject<HTMLButtonElement | null>;
@@ -16,6 +19,8 @@ export function InlineRename({
   id,
   label,
   name,
+  maxLength,
+  saveOnBlur = true,
   onSave,
   onClose,
   returnFocus,
@@ -23,25 +28,25 @@ export function InlineRename({
   const { t } = useI18n();
   const [draft, setDraft] = useState(name);
   const finished = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
 
   function finish(save: boolean, keyboard = false) {
     if (finished.current) return;
     finished.current = true;
     const value = draft.trim();
     if (save && value && value !== name) onSave(value);
-    onClose();
-    if (keyboard && returnFocus) {
-      requestAnimationFrame(() =>
-        returnFocus.current?.focus({ preventScroll: true }),
-      );
+    if (keyboard) {
+      const row = input.current?.closest(".petal-sidebar-row, [data-chat-row]");
+      restoreFocus(() => returnFocus?.current ?? row?.querySelector<HTMLButtonElement>("[data-rename]"));
     }
+    onClose();
   }
 
   return (
     <div
       className="flex flex-1 min-w-0 items-center gap-1.5 text-(--ink-primary)"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) finish(true);
+        if (!event.currentTarget.contains(event.relatedTarget)) finish(saveOnBlur);
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -53,9 +58,11 @@ export function InlineRename({
     >
       <span className="flex-1 min-w-0">
         <input
+          ref={input}
           id={id}
           autoFocus
           aria-label={label}
+          maxLength={maxLength}
           value={draft}
           onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => setDraft(event.target.value)}
@@ -67,7 +74,7 @@ export function InlineRename({
           type="button"
           aria-label={t("settings.saveName")}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => finish(true)}
+          onClick={() => finish(true, true)}
           className="petal-reveal size-5 grid place-items-center rounded-full text-(--accent) bg-(--accent-soft) hover:bg-(--accent) hover:text-white transition-colors"
         >
           <Check className="size-3.5" strokeWidth={1.5} />

@@ -47,14 +47,10 @@ export function translate(
   key: TranslationKey,
   params?: Record<string, string | number>,
 ): string {
-  const dict = dictionary(locale);
-  let value = resolvePath(dict, key);
-  if (params) {
-    for (const [paramKey, paramValue] of Object.entries(params)) {
-      value = value.replaceAll(`{${paramKey}}`, String(paramValue));
-    }
-  }
-  return value;
+  const value = resolvePath(dictionary(locale), key);
+  // Names are literal, even if they contain "$&" or another placeholder.
+  return params ? value.replace(/\{(\w+)\}/g, (token, name) =>
+    Object.hasOwn(params, name) ? String(params[name]) : token) : value;
 }
 
 interface I18nContextValue {

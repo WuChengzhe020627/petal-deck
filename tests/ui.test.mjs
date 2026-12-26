@@ -1,35 +1,37 @@
 import { testFlowSize } from "./flowSize.mjs";
 import {
   organizationFixture, testOrganization, testOrganizationConflict, testOrganizationNavigation, testOrganizationPrivacy,
-  testSemanticGrouping, testGroupingRace, testGroupingOff,
+  testSemanticGrouping, testHeadingAnchor, testGroupingRace, testGroupingOff, blankPages, testGroupedTitles, testDuplicateMoves,
 } from "./organization.mjs";
 import {
-  testWorkspacePlan, testPlanAppend, testPlanGuard, testPlanReplay, testPlanFolderChoice, testPlanFolderRestore,
+  testWorkspacePlan, testPlanKeyboard, testPlanAppend, testPlanGuard, testPlanReplay, testPlanFolderChoice, testPlanFolderRestore,
   testPlanSubfolders, testPlanSubfolderConflict,
 } from "./workspacePlan.mjs";
 import { testMediaZoom } from "./mediaZoom.mjs";
 import { testPageFolders } from "./pageFolders.mjs";
 import { testMatrixSpan } from "./matrixSpan.mjs";
-import { testPasteClipboard } from "./pasteClipboard.mjs";
-import { testNoteSlash } from "./noteSlash.mjs";
+import { testPasteClipboard, testSafeClipboard } from "./pasteClipboard.mjs";
+import { testDeferredMath, testNoteSlash } from "./noteSlash.mjs";
 import { testNoteTable } from "./noteTable.mjs";
+import { testInterruptedHandbook, testLongBranch, testSmallTableMenu } from "./interruptedMotion.mjs";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
 import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
-import { testRails, testNarrowCanvas } from "./rails.mjs";
+import { testLumenLoading, testLiveMotion, testRails, testNarrowCanvas } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
-import { testDesktopStartup, testDesktopExitFailures, testStaleModule } from "./desktopStartup.mjs";
+import { testDesktopStartup, testDesktopExitFailures, testDraftExit, testStaleModule } from "./desktopStartup.mjs";
 import { testLumenCjk } from "./cjk.mjs";
 import { testDirectory } from "./directory.mjs";
-import { testDesktopLumen, testWindowsPicker } from "./lumenDesktop.mjs";
+import { testDesktopLumen, testIndexProgress, testVaultDuringChat, testWindowsPicker } from "./lumenDesktop.mjs";
 import { testComposerMotion } from "./composerMotion.mjs";
 import { testCanvasMotion } from "./canvasMotion.mjs";
 import { testPolish, testSettingsMotion } from "./polish.mjs";
-import { testLumenFollowup, testLumenStopEdit, testLumenPaused } from "./lumenFollowup.mjs";
+import { testLumenFollowup, testLumenStopEdit, testLumenPaused, testSessionDrafts } from "./lumenFollowup.mjs";
 import { testLumenWeb } from "./lumenWeb.mjs";
+import { testLegacyScope, testLumenTextEdges, testPortableSources } from "./lumenBoundaries.mjs";
 import { testRichNotes } from "./richNotes.mjs";
 import { testStreamMarkdown } from "./streamMarkdown.mjs";
 import { testUpdater } from "./update.mjs";
@@ -39,13 +41,15 @@ import { testMatrixOptions } from "./matrixOptions.mjs";
 import { testDragScroll, testResizeScroll } from "./resizeScroll.mjs";
 import { testFlowMotion } from "./flowMotion.mjs";
 import { testEntryOrdering } from "./entryOrdering.mjs";
+import { testCompactTiles, testWideColumn } from "./narrowCards.mjs";
 import { testPanelContinuity } from "./panelContinuity.mjs";
-import { testSearchDuringResize, testSearchMotion } from "./searchMotion.mjs";
+import { historyFixture, testMenuContinuity } from "./menuContinuity.mjs";
+import { testRankedSearch, testSearchDuringResize, testSearchMotion, testSettingsRequests } from "./searchMotion.mjs";
 import { testDenseFind } from "./denseFind.mjs";
 import { testMatrixContinuity } from "./matrixContinuity.mjs";
 import { testListInsert, testMatrixInsert, testNarrowMatrix } from "./insertion.mjs";
 import { testLanguage, testRewrite } from "./m31.mjs";
-import { testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry } from "./lumen.mjs";
+import { testCitationVersions, testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry, testStageReplay } from "./lumen.mjs";
 import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
 
 let server;
@@ -280,19 +284,59 @@ for (const engine of [chromium, webkit]) {
       testDesktopStartup(t, browser, server.resolvedUrls.local[0], workspace()));
     test("desktop exit keeps unsaved changes until the user retries or confirms", async (t) =>
       testDesktopExitFailures(t, browser, server.resolvedUrls.local[0], workspace()));
+    test("desktop quit warns about unsent drafts and minimize keeps them alive", async t =>
+      testDraftExit(t, browser, server.resolvedUrls.local[0], workspace()));
+    test("desktop vault reads and exports keep Lumen streaming and make restore cancelable", async t =>
+      testVaultDuringChat(await open(t, workspace(), true)));
     if (engine === chromium) {
       test("Vite startup Retry refreshes a stale storage export", () => testStaleModule(browser));
     }
     test("desktop Lumen uses raw IPC, scoped semantic indexing and fallback", async (t) =>
       testDesktopLumen(await open(t, workspace(), true)));
+    test("desktop Lumen stops background embedding requests on a rejected batch", async (t) =>
+      testIndexProgress(await open(t, { ...workspace(), config: {
+        openrouterApiKey: "mock-only-secret", semanticSearch: true, embeddingModel: "test/model",
+      } }, true)));
     test("background update waits for a clean, explicit restart", async (t) =>
       testUpdater(await open(t, workspace())));
     test("[motion] Note table merging, splitting and column sizing survive reload", async (t) =>
       testNoteTable(await open(t, workspace())));
+    test("[motion] Short Note table menu keeps both removal choices visible and reachable", async t => {
+      const data = workspace();
+      const html = "<table><tbody><tr><th>Group</th><th>Cost</th></tr>" +
+        "<tr><td>Tea</td><td>10</td></tr><tr><td>Milk</td><td>20</td></tr></tbody></table>";
+      data.cards = [{ ...data.cards[0], y: 3, w: 12, data: { html } }];
+      await testSmallTableMenu(await open(t, data));
+    });
+    test("[motion] Interrupted handbook filters leave entries free to grow", async t => {
+      const data = workspace();
+      const entries = Array.from({ length: 6 }, (_, i) => ({
+        id: "item" + i, title: "Entry " + i, category: i % 2 ? "Home" : "Work",
+        detail: "First line\nSecond line " + "with some detail ".repeat(5), source: "",
+      }));
+      data.cards = [data.cards[0], { ...data.cards.find(c => c.type === "accordion"), y: 0, x: 6, h: 10, data: { entries } }];
+      await testInterruptedHandbook(await open(t, data));
+    });
+    test("[motion] Search reveals the last page of a deep and long branch", async t => {
+      const data = workspace();
+      data.cards = [data.cards[0]];
+      data.spaces[0].folders = Array.from({ length: 22 }, (_, i) => ({
+        id: "f" + i, name: "Shelf " + i, parentId: i ? "f" + (i - 1) : undefined,
+      }));
+      data.pages.push(...Array.from({ length: 135 }, (_, i) => ({
+        id: "nested" + i, title: i === 134 ? "Lighthouse" : "Entry " + i,
+        folderId: "f21", spaceId: "s", orderIndex: i + 1,
+      })));
+      await testLongBranch(await open(t, data));
+    });
     test("[motion] Note slash commands insert tables and editable formulas", async (t) =>
       testNoteSlash(await open(t, workspace())));
+    test("Note formulas keep the latest edit while the local typesetter loads", async (t) =>
+      testDeferredMath(await open(t, workspace())));
     test("[motion] Note clipboard handles Markdown and rendered equations", async (t) =>
       testPasteClipboard(await open(t, workspace())));
+    test("[motion] clipboard waits for a safe cut and pastes through matrix and Lumen handlers", async (t) =>
+      testSafeClipboard(await open(t, workspace())));
     test("[motion] Matrix column widths and vertical merges retain values", async (t) =>
       testMatrixSpan(await open(t, workspace())));
     test("[motion] Nested page folders, sorting and search preserve the tree", async (t) =>
@@ -315,8 +359,14 @@ for (const engine of [chromium, webkit]) {
       testFlowMotion(await open(t, workspace())));
     test("[motion] entry order follows pointer and keyboard without saving drafts", async (t) =>
       testEntryOrdering(await open(t, workspace())));
+    test("[motion] compact tiles keep confirmation controls inside each entry", async (t) =>
+      testCompactTiles(await open(t, workspace())));
+    test("[motion] wide matrix columns reveal focused controls and follow keyboard resizing", async (t) =>
+      testWideColumn(await open(t, workspace())));
     test("[motion] note focus, model filtering and switching keep their anchors", async (t) =>
       testPanelContinuity(await open(t, workspace())));
+    test("[motion] workspace files, Recent and chat models retain focus and scroll on cancel", async (t) =>
+      testMenuContinuity(await open(t, historyFixture(workspace()))));
     test("[motion] search during diagram measurement releases removed category bars", async (t) =>
       testSearchDuringResize(await open(t, workspace())));
     test("[motion] search tools expand in sync and navigation uses the latest input", async (t) => {
@@ -327,6 +377,14 @@ for (const engine of [chromium, webkit]) {
         data: { html: "<p>Remote " + i + "</p>" }, y: i * 6,
       }))];
       await testSearchMotion(await open(t, data));
+    });
+    test("[motion] late search and model rankings preserve selection beyond the first screen", async (t) => {
+      const data = workspace();
+      data.pages.push({ id: "g", spaceId: "t", title: "Chosen", orderIndex: 1 });
+      data.cards = [data.cards[0], ...Array.from({ length: 120 }, (_, i) => ({
+        ...data.cards[0], id: "gem" + i, pageId: i ? "q" : "g", title: "Quartz " + i, y: i * 6,
+      }))];
+      await testRankedSearch(await open(t, data, true));
     });
     test("[motion] matrix menus, types, selections and confirmed removal remain continuous", async (t) =>
       testMatrixContinuity(await open(t, workspace())));
@@ -358,6 +416,8 @@ for (const engine of [chromium, webkit]) {
       testWindowsPicker(await open(t, workspace(), true)));
     test("[motion] Settings collapse follows scroll and both model lists animate live matches", async (t) =>
       testSettingsMotion(await open(t, workspace(), true)));
+    test("[motion] Settings keep only current key checks and valid model choices during refresh", async (t) =>
+      testSettingsRequests(await open(t, workspace())));
     test("[motion] Canvas transitions, cancellation and bottom-card removal", async (t) =>
       testCanvasMotion(await open(t, workspace())));
     function planningWorkspace() {
@@ -372,10 +432,21 @@ for (const engine of [chromium, webkit]) {
     }
     test("[motion] Semantic grouping previews local coverage and shares only titles and group numbers", async (t) =>
       testSemanticGrouping(await open(t, groupingWorkspace(), true)));
+    test("[motion] Card headings keep the current row in view midway through a 100-page batch", async t => {
+      const data = organizationFixture(planningWorkspace(), 100);
+      data.cards = data.pages.map((p, i) => ({
+        ...data.cards[0], id: "note-" + i, pageId: p.id, title: "Card heading " + i,
+      }));
+      await testHeadingAnchor(await open(t, data, true));
+    });
     test("Semantic grouping ignores stale reads, falls back without groups and checks consent again before sending", async (t) =>
       testGroupingRace(await open(t, groupingWorkspace(), true)));
     test("Semantic grouping respects disabled indexing without changing the title-only request", async (t) =>
       testGroupingOff(await open(t, organizationFixture(planningWorkspace()), true)));
+    test("Semantic grouping combines reviewed card titles with groups for same-named pages", async (t) =>
+      testGroupedTitles(await open(t, blankPages(groupingWorkspace()), true)));
+    test("Workspace organization moves duplicate titles as distinct pages and keeps local labels private", async (t) =>
+      testDuplicateMoves(await open(t, blankPages(organizationFixture(planningWorkspace())))));
     test("[motion] Workspace organization reviews individual and group destinations before moving existing pages", async (t) =>
       testOrganization(await open(t, organizationFixture(planningWorkspace()))));
     test("Workspace organization catches live and stored conflicts, preserves edits and discards", async (t) =>
@@ -384,6 +455,8 @@ for (const engine of [chromium, webkit]) {
       testOrganizationNavigation(await open(t, organizationFixture(planningWorkspace()))));
     test("Workspace organization limits private inputs, requires consent and fails closed on malformed groups", async (t) =>
       testOrganizationPrivacy(await open(t, organizationFixture(planningWorkspace(), 108))));
+    test("Workspace plan keeps keyboard focus through limits, removing a page and canceling discard", async t =>
+      testPlanKeyboard(await open(t, planningWorkspace())));
     test("[motion] Workspace plan edits, pauses and previews before creating a Space", async (t) =>
       testWorkspacePlan(await open(t, planningWorkspace())));
     test("Workspace plan appends pages and folders atomically", async (t) =>
@@ -427,6 +500,14 @@ for (const engine of [chromium, webkit]) {
       testRichNotes(await open(t, workspace())));
     test("[motion] Lumen stabilizes streaming Markdown, math and citations", async (t) =>
       testStreamMarkdown(await open(t, workspace())));
+    test("Lumen keeps unknown legacy scopes out of both request histories", async t => testLegacyScope(open, t, workspace()));
+    test("Lumen keeps portable citations across a vault move, not a changed file", async t => testPortableSources(open, t, workspace()));
+    test("Lumen truncates titles, citations and request history without splitting ideographs", async t => testLumenTextEdges(open, t, workspace()));
+    test("Lumen citation versions survive cosmetic edits and reject stale evidence after reload", async (t) => {
+      const data = workspace();
+      data.cards = [{ ...data.cards[0], data: { html: "<p>Quartz archive</p>" } }];
+      await testCitationVersions(await open(t, data));
+    });
     test("Lumen streams, stops, isolates scope, jumps to citations and manages local history", async (t) => {
       const data = workspace();
       data.spaces[1].folders = [{ id: "shelf", name: "Shelf" }, { id: "box", name: "Box", parentId: "shelf" }];
@@ -435,6 +516,8 @@ for (const engine of [chromium, webkit]) {
     });
     test("Lumen retries failed turns once and never attributes uncited sources", async (t) =>
       testLumenRetry(await open(t, workspace())));
+    test("Lumen isolates drafts, files and stopped requests across chats in memory", async t =>
+      testSessionDrafts(await open(t, workspace())));
     test("Lumen queues a single editable follow-up and keeps attachments separate", async (t) =>
       testLumenFollowup(await open(t, workspace())));
     test("Lumen can revise a stopped question without resending files or losing a draft", async (t) =>
@@ -445,6 +528,8 @@ for (const engine of [chromium, webkit]) {
       testLumenWeb(await open(t, workspace())));
     test("Lumen attachment, Apply, Discard and reload", async (t) =>
       testLumenStaging(await open(t, workspace())));
+    test("Lumen refreshes committed cards instead of replaying an applied preview", async (t) =>
+      testStageReplay(await open(t, workspace())));
     test("Lumen blocks overwrites during streaming and inside the save debounce", async (t) =>
       testLumenConflict(await open(t, workspace())));
     test("Lumen validates document sources and restores pending previews after a failed write", async (t) =>
@@ -453,6 +538,10 @@ for (const engine of [chromium, webkit]) {
     test("[motion] corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
     test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));
     test("[motion] sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
+    test("[motion] OS settings switch live for rails and language without resetting drafts", async t =>
+      testLiveMotion(await open(t, workspace())));
+    test("[motion] Lumen opens while loading and protects the canvas on a missing module", async (t) =>
+      testLumenLoading(await open(t, workspace())));
     test("[motion] wide saved panels leave room for the page at minimum window size", async (t) =>
       testNarrowCanvas(await open(t)));
     test("[motion] keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));

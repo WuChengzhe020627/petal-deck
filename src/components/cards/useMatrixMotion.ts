@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { surfaceEasing } from "@/lib/motion";
 import type { TableCardData } from "@/types/workspace";
 
@@ -54,6 +54,24 @@ function fadeRemoved(table: HTMLTableElement, cells: Map<HTMLTableCellElement, D
   view.append(layer);
   const fade = layer.animate({ opacity: [0.75, 0] }, { duration: 130, easing: "ease-out", fill: "forwards" });
   fade.onfinish = fade.oncancel = () => layer.remove();
+}
+
+function horizontalShift(cell: Element, field: Element | undefined | null, left: number, right: number) {
+  // Prefer a complete cell. If a manual width exceeds the viewport, reveal
+  // the focused control instead of toggling between the two clipped edges.
+  let rect = cell.getBoundingClientRect();
+  if (field && rect.width > right - left) rect = field.getBoundingClientRect();
+  return rect.width > right - left || rect.left < left
+    ? rect.left - left : Math.max(0, rect.right - right);
+}
+
+function revealMatrixControl(view: HTMLElement, field: Element) {
+  const cell = field.closest("th, td");
+  if (!cell?.nextElementSibling) return;
+  const left = view.getBoundingClientRect().left;
+  const right = left + view.clientWidth - (cell.parentElement?.lastElementChild?.clientWidth ?? 0);
+  const dx = horizontalShift(cell, field, left, right);
+  if (Math.abs(dx) >= 1) view.scrollLeft += dx;
 }
 
 export function useMatrixMotion(data: TableCardData) {
@@ -113,11 +131,12 @@ export function useMatrixMotion(data: TableCardData) {
       if (cell) {
         const rect = (cell === controls && field ? field : cell).getBoundingClientRect();
         const top = box.top + (column ? 0 : grid.tHead?.offsetHeight ?? 0);
-        const dx = cell === controls ? 0 : rect.width > right - box.left || rect.left < box.left
-          ? rect.left - box.left : Math.max(0, rect.right - right);
+        const dx = cell === controls ? 0 : horizontalShift(cell, field, box.left, right);
         const dy = column ? 0 : Math.min(0, rect.top - top) + Math.max(0, rect.bottom - box.top - view.clientHeight);
         if (dx || dy) view.scrollBy({ left: dx, top: dy, behavior: reduced ? "instant" : "smooth" });
       }
+    } else if (document.activeElement?.matches('[role="separator"]:focus-visible') && grid.contains(document.activeElement)) {
+      revealMatrixControl(grid.parentElement!, document.activeElement);
     }
     if (!before || reduced) return;
     const after = positions(grid);
@@ -138,5 +157,12 @@ export function useMatrixMotion(data: TableCardData) {
     }
   }, [data, reduced]);
 
-  return { table, capture, focusCell, addRowButton };
+  function onFocus(event: React.FocusEvent<HTMLTableElement>) {
+    // Structural edits handle their own scroll after the focus change.
+    if (!focusCell.current && event.target.matches(":focus-visible")) {
+      revealMatrixControl(event.currentTarget.parentElement!, event.target);
+    }
+  }
+
+  return { table, capture, onFocus, focusCell, addRowButton };
 }

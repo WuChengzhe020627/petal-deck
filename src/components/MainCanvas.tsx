@@ -1,41 +1,20 @@
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import type { Layout } from "react-grid-layout/core";
 import { BentoGrid, GridDots } from "./BentoGrid";
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import "./canvas.css";
 import { useI18n } from "@/i18n";
 import { usePageFind } from "@/hooks/usePageFind";
 import { observePageFade } from "@/lib/cardFade";
 import { cardMenu } from "./cardMenu";
-import { TimelineCard } from "./cards/TimelineCard";
-import { AccordionCard } from "./cards/AccordionCard";
-import { MetricCard } from "./cards/MetricCard";
-import { BookmarkCard } from "./cards/BookmarkCard";
+import { CardBody, type CanvasActions } from "./CardBody";
 import type { SearchJump } from "@/lib/workspaceSearch";
 import type { AssetSnippet } from "@/lib/assetSearch";
-import type {
-  TimelineCardData,
-  AccordionCardData,
-  MetricCardData,
-  BookmarkCardData,
-  FlowchartCardData,
-  CardLayoutPatch,
-  CardRecord,
-  CardType,
-  DirectoryCardData,
-  MediaCardData,
-  MediaItem,
-  NoteCardData,
-  PageRecord,
-  TableCardData,
-} from "@/types/workspace";
+import type { CardLayoutPatch, CardRecord, CardType, PageRecord } from "@/types/workspace";
 import { BentoCardShell } from "./BentoCardShell";
-import { DirectoryCard } from "./cards/DirectoryCard";
-import { MediaCard } from "./cards/MediaCard";
-import { NoteCard } from "./cards/NoteCard";
-import { TableCard } from "./cards/TableCard";
 
-interface MainCanvasProps {
+interface MainCanvasProps extends CanvasActions {
   page: PageRecord | undefined;
   cards: CardRecord[];
   editMode: boolean;
@@ -45,19 +24,12 @@ interface MainCanvasProps {
   fileMatches?: Map<string, AssetSnippet>;
   onFind: (count: { current: number; total: number }) => void;
   uploads: Record<string, "busy" | "failed">;
-  onUpload: (cardId: string, files: (File | string)[], beforeItemId?: string) => void;
   onRenamePage: (pageId: string, title: string) => void;
   onAddCard: (type: CardType) => void;
-  onUpdateCard: (cardId: string, patch: Partial<CardRecord>) => void;
   onDuplicateCard: (cardId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onCommitLayout: (patches: CardLayoutPatch[]) => void;
-  onOpenLightbox: (images: MediaItem[], index: number) => void;
 }
-
-const FlowchartCard = lazy(async () => ({
-  default: (await import("./cards/FlowchartCard")).FlowchartCard,
-}));
 
 export function MainCanvas(props: MainCanvasProps) {
   return (
@@ -218,88 +190,23 @@ function CanvasPage({
               <BentoCardShell
                 key={card.id}
                 card={card}
-                  editMode={present && editMode}
+                editMode={present && editMode}
                 isSearchMatch={matchedCardIds.has(card.id)}
                 findQuery={findQuery}
                 onUpdateCard={(patch) => onUpdateCard(card.id, patch)}
                 onDuplicate={() => onDuplicateCard(card.id)}
                 onDelete={() => onDeleteCard(card.id)}
               >
-                {card.type === "note" && (
-                  <NoteCard
-                    data={card.data as NoteCardData}
-                    editMode={editMode}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                  />
-                )}
-                {card.type === "table" && (
-                  <TableCard
-                    data={card.data as TableCardData}
-                    editMode={editMode}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                  />
-                )}
-                {card.type === "media" && (
-                  <MediaCard
-                    findQuery={findQuery}
-                    fileMatches={fileMatches}
-                    upload={uploads[card.id]}
-                    onUpload={(files, before) => onUpload(card.id, files, before)}
-                    data={card.data as MediaCardData}
-                    editMode={editMode}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                    onOpenLightbox={onOpenLightbox}
-                  />
-                )}
-                {card.type === "timeline" && (
-                  <TimelineCard
-                    data={card.data as TimelineCardData}
-                    editMode={editMode}
-                    findQuery={findQuery}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                  />
-                )}
-                {card.type === "accordion" && (
-                  <AccordionCard
-                    data={card.data as AccordionCardData}
-                    editMode={editMode}
-                    findQuery={findQuery}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                  />
-                )}
-                {card.type === "metric" && (
-                  <MetricCard
-                    data={card.data as MetricCardData}
-                    editMode={editMode}
-                    findQuery={findQuery}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                  />
-                )}
-                {card.type === "bookmark" && (
-                  <BookmarkCard
-                    data={card.data as BookmarkCardData}
-                    editMode={editMode}
-                    findQuery={findQuery}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                  />
-                )}
-                <Suspense fallback={null}>
-                  {card.type === "flowchart" && (
-                    <FlowchartCard
-                      data={card.data as FlowchartCardData}
-                      editMode={editMode}
-                      findQuery={findQuery}
-                      onChange={(data) => onUpdateCard(card.id, { data })}
-                    />
-                  )}
-                </Suspense>
-                {card.type === "directory" && (
-                  <DirectoryCard
-                    data={card.data as DirectoryCardData}
-                    editMode={editMode}
-                    onChange={(data) => onUpdateCard(card.id, { data })}
-                  />
-                )}
+                <CardBody
+                  card={card}
+                  editMode={editMode}
+                  findQuery={findQuery}
+                  fileMatches={fileMatches}
+                  upload={uploads[card.id]}
+                  onUpdateCard={onUpdateCard}
+                  onUpload={onUpload}
+                  onOpenLightbox={onOpenLightbox}
+                />
               </BentoCardShell>
             ))}
           </BentoGrid>

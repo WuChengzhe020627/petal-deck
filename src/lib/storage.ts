@@ -32,7 +32,7 @@ export function fileType(name: string): string {
   return assetTypes[ext as keyof typeof assetTypes];
 }
 
-export const DEFAULT_CHAT_MODELS: SavedChatModel[] = [
+const DEFAULT_CHAT_MODELS: SavedChatModel[] = [
   {
     id: "preset-gemini-flash",
     displayName: "Gemini 2.5 Flash",

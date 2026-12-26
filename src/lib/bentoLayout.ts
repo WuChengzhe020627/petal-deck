@@ -2,7 +2,7 @@ import { collides, type LayoutItem, type Layout } from "react-grid-layout/core";
 
 export const columns = 12;
 export const gap = 16;
-export const rowHeight = 4;
+const rowHeight = 4;
 export const rowStep = rowHeight + gap;
 const crossing = 0.6;
 

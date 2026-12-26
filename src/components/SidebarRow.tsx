@@ -1,14 +1,16 @@
-import { useCallback, useState } from "react";
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useI18n } from "@/i18n";
 import { panelSpring } from "@/lib/motion";
+import { restoreFocus } from "@/lib/restoreFocus";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
-export function SidebarLabel({ children }: { children: string }) {
+export function SidebarLabel({ children, hint }: { children: string; hint?: string }) {
   const [clipped, setClipped] = useState(false);
 
   return (
-    <PetalTooltip label={clipped ? children : ""}>
+    <PetalTooltip label={clipped ? [children, hint].filter(Boolean).join(" · ") : ""}>
       <span
         className="truncate"
         onMouseEnter={({ currentTarget }) =>
@@ -16,6 +18,7 @@ export function SidebarLabel({ children }: { children: string }) {
         }
       >
         {children}
+        {hint && <span aria-hidden className="petal-fade-in ml-2 text-[11.5px] font-normal text-(--ink-muted)">{hint}</span>}
       </span>
     </PetalTooltip>
   );
@@ -55,6 +58,15 @@ export function SidebarRow({
   const { t } = useI18n();
   const reduced = useReducedMotion();
   const present = useIsPresent();
+  const origin = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (confirming && present) cancel.current?.focus({ preventScroll: true });
+  }, [confirming, present]);
+  function dismiss() {
+    restoreFocus(() => origin.current?.querySelector<HTMLButtonElement>("[data-danger]"));
+    onCancel();
+  }
   const transition = reduced
     ? { duration: 0 }
     : { ...panelSpring, opacity: { duration: 0.13 } };
@@ -104,6 +116,7 @@ export function SidebarRow({
           height without stretching the text or displacing the active dot. */}
       <div className="grid grid-cols-1 items-start">
         <div
+          ref={origin}
           inert={confirming}
           className={`col-start-1 row-start-1 transition-opacity duration-150 ${
             confirming ? "opacity-0" : ""
@@ -111,7 +124,15 @@ export function SidebarRow({
         >
           {children}
         </div>
-        <div inert={!confirming} className="col-start-1 row-start-1 relative z-20">
+        <div
+          inert={!confirming}
+          className="col-start-1 row-start-1 relative z-20"
+          onKeyDown={event => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            dismiss();
+          }}
+        >
           <AnimatePresence initial={false}>
             {confirming && (
               <motion.div
@@ -143,9 +164,9 @@ export function SidebarRow({
                   </div>
                   <div className="flex items-center justify-end gap-1">
                     <button
-                      autoFocus
+                      ref={cancel}
                       type="button"
-                      onClick={onCancel}
+                      onClick={dismiss}
                       className="px-2 py-0.5 rounded-[6px] text-[11px] text-(--ink-secondary) hover:bg-(--accent-soft)"
                     >
                       {t("sidebar.cancel")}

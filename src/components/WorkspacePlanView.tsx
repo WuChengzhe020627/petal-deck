@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CheckCircle2, CircleAlert, FileText, FolderTree, LoaderCircle, Pencil, Square, X } from "lucide-react";
+import { CheckCircle2, CircleAlert, FileText, FolderTree, LoaderCircle, Pencil, Square, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { selectionSpring, surfaceTransition } from "@/lib/motion";
+import { restoreFocus } from "@/lib/restoreFocus";
 import { observePageFade } from "@/lib/cardFade";
 import { newFolderCount, placementIndex, placementIssues, sameDestination, type PlacementIssue } from "@/lib/planFolders";
 import type { PageRecord, SpaceRecord } from "@/types/workspace";
@@ -14,7 +15,7 @@ import { PetalTooltip } from "./ui/PetalTooltip";
 import { PlanCanvas } from "./PlanCanvas";
 import { PlanEditor, PlanIcon } from "./PlanEditor";
 import { FolderLabel, folderChoices, locationName } from "./PlanLocation";
-import { OutlineRow, PagePanel, Sheet, usePlanMotion } from "./PlanSheet";
+import { OutlineRow, PagePanel, PlanActions, PlanTick, Sheet, usePlanReview } from "./PlanSheet";
 
 interface Props {
   plan: WorkspacePlan;
@@ -80,18 +81,14 @@ function modified(draft: WorkspacePlan, plan: WorkspacePlan) {
 export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating, onStop, onRun }: Props) {
   const { t, locale } = useI18n();
   const unique = useId();
-  const [open, setOpen] = useState(false);
-  const reduced = usePlanMotion(open);
-  const review = useRef<HTMLButtonElement>(null);
+  const outline = useRef<HTMLDivElement>(null);
+  const sheet = usePlanReview();
+  const { open, reduced, confirm } = sheet;
   const [editing, setEditing] = useState(false);
   const [selected, select] = useState(plan.pages[0].id);
-  const [confirm, setConfirm] = useState(false);
   const [price, setPrice] = useState<PlanPrice | null>();
   const [draft, setDraft] = useState(() => initial(plan));
   const [submitted, setSubmitted] = useState<Draft>();
-  useLayoutEffect(() => {
-    if (open) return () => review.current?.focus({ preventScroll: true });
-  }, [open]);
   const pending = plan.status === "pending";
   const { value, limited, budget } = draft;
   const { done, complete, total } = counts(value);
@@ -139,7 +136,7 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
     // A committed revision supersedes the local editor. Closing just the
     // sheet keeps unsaved input, including incomplete paths and decimal text.
     setDraft(initial(plan));
-    if (plan.status !== "pending") setOpen(false);
+    if (plan.status !== "pending") sheet.dismiss();
   }, [plan]);
 
   useEffect(() => {
@@ -151,11 +148,6 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
       .then(rate => { if (!task.signal.aborted) setPrice(rate); });
     return () => task.abort();
   }, [open, showCost, plan.model]);
-
-  function close() {
-    if (confirm) setConfirm(false);
-    else setOpen(false);
-  }
 
   function update(value: WorkspacePlan) {
     setDraft({ ...draft, value });
@@ -202,8 +194,8 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
             {!pending && <span role="status" className="text-[12px] text-(--ink-secondary)">
               {t(plan.status === "applied" ? "staging.applied" : "staging.discarded")}
             </span>}
-            <button ref={review} type="button" className="plan-button" aria-haspopup="dialog"
-              onClick={() => setOpen(true)}>{t(pending ? "plan.review" : "plan.view")}</button>
+            <button ref={sheet.review} type="button" className="plan-button" aria-haspopup="dialog"
+              onClick={sheet.show}>{t(pending ? "plan.review" : "plan.view")}</button>
             {generating && !open && stop}
           </div>
         </ContentHeight>
@@ -211,7 +203,7 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
       {createPortal(
         <AnimatePresence>
           {open && (
-            <Sheet label={t("plan.heading")} close={close} reduced={reduced}>
+            <Sheet label={t("plan.heading")} close={sheet.back} reduced={reduced}>
               <header className="plan-header">
                 <h2 className="font-display text-[22px] leading-tight text-(--ink-primary) font-medium">
                   {t("plan.heading")}
@@ -227,10 +219,10 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
                     </li>
                   ))}
                 </ol>
-                <PlanIcon icon={X} label={t("settings.close")} onClick={() => { setConfirm(false); setOpen(false); }} />
+                <PlanIcon icon={X} label={t("settings.close")} onClick={sheet.dismiss} />
               </header>
               <div className="plan-body">
-                <div className="plan-rail">
+                <div className="plan-rail" ref={outline}>
                   <div className="text-[11.5px] text-(--accent-hover) font-medium">{destination}</div>
                   {plan.target.fresh && pending && !generating && (!complete || editing) ? (
                     <div className="petal-name-line mt-1 flex items-center gap-1">
@@ -288,7 +280,11 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
                   <PagePanel id={page.id} reduced={reduced} key={page.id + (editingPage ? "-editor" : page.cards ? "-preview" : "-pending")}>
                     {editingPage ? (
                       <PlanEditor page={page} total={total} draft={value} choices={choices}
-                        issue={problems.get(page.id)} onChange={update} select={select} locked={busy} />
+                        issue={problems.get(page.id)} onChange={update} locked={busy || confirm}
+                        onRemove={id => {
+                          select(id);
+                          restoreFocus(() => outline.current?.querySelector<HTMLButtonElement>('.plan-row[aria-current="page"]'));
+                        }} />
                     ) : (
                       <div>
                         <p className="text-[11.5px] [overflow-wrap:anywhere] text-(--ink-secondary)">{locationName(page, choices, rootLabel)}</p>
@@ -334,7 +330,7 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
                         <button type="button" role="checkbox" disabled={busy} aria-checked={!limited}
                           className="flex shrink-0 items-center gap-1.5 text-(--ink-body) rounded-lg p-1"
                           onClick={() => setDraft({ ...draft, limited: !limited })}>
-                          <span className="plan-tick">{!limited && <Check className="petal-fade-in size-3" strokeWidth={1.5} />}</span>
+                          <PlanTick />
                           {t("plan.requestsOnly")}
                         </button>
                       </div>
@@ -355,54 +351,36 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
                       )}
                     </p>
                   )}
-                  {pending && (
-                    <div className="plan-actions">
-                      {confirm ? (
-                        <>
-                          <span className="text-(--danger) petal-fade-in">{t("plan.confirm")}</span>
-                          <button type="button" className="plan-button" autoFocus onClick={() => setConfirm(false)}>
-                            {t("sidebar.cancel")}
-                          </button>
-                          <button type="button" className="plan-button plan-danger" disabled={busy}
-                            onClick={() => { setConfirm(false); submit("discard"); }}>
-                            {t("plan.discard")}
-                          </button>
-                        </>
-                      ) : generating ? stop : (
-                        <>
-                          <button type="button" className="plan-button" disabled={busy} onClick={() => setConfirm(true)}>
-                            {t("staging.discard")}
-                          </button>
-                          <div className="flex-1 min-w-0">
-                            {showCost && !limited ? <span className="text-(--danger)">{t("plan.noCap")}</span> :
-                              dirty ? <span className="petal-fade-in">{t("plan.changed")}</span> :
-                              showCost && price === undefined && t("plan.estimating")}
-                          </div>
-                          {page.cards && (
-                            <button type="button" className="plan-button" disabled={busy}
-                              onClick={() => setEditing(!editing)}>
-                              {t(editing ? "plan.preview" : "plan.edit")}
-                            </button>
-                          )}
-                          {(!complete || editing || dirty) && (
-                            <button type="button" className="plan-button" disabled={busy || !dirty || !valid || !!problem || blocked}
-                              onClick={() => submit("save")}>{t("plan.save")}</button>
-                          )}
-                          {complete ? (
-                            <button type="button" className="plan-button plan-primary"
-                              disabled={busy || dirty || editing || !valid || !!notice} onClick={() => submit("apply")}>
-                              {t("plan.commit")}
-                            </button>
-                          ) : (
-                            <button type="button" className="plan-button plan-primary"
-                              disabled={busy || !!notice || !valid || (limited && !price)}
-                              onClick={() => { setEditing(false); submit("generate"); }}>
-                              {t(ready ? "plan.resume" : "plan.start")}
-                            </button>
-                          )}
-                        </>
+                  {pending && (generating ? <div className="plan-actions">{stop}</div> :
+                    <PlanActions sheet={sheet} busy={busy} prompt={t("plan.confirm")} onDiscard={() => submit("discard")}>
+                      <div className="flex-1 min-w-0">
+                        {showCost && !limited ? <span className="text-(--danger)">{t("plan.noCap")}</span> :
+                          dirty ? <span className="petal-fade-in">{t("plan.changed")}</span> :
+                          showCost && price === undefined && t("plan.estimating")}
+                      </div>
+                      {page.cards && (
+                        <button type="button" className="plan-button" disabled={busy}
+                          onClick={() => setEditing(!editing)}>
+                          {t(editing ? "plan.preview" : "plan.edit")}
+                        </button>
                       )}
-                    </div>
+                      {(!complete || editing || dirty) && (
+                        <button type="button" className="plan-button" disabled={busy || !dirty || !valid || !!problem || blocked}
+                          onClick={() => submit("save")}>{t("plan.save")}</button>
+                      )}
+                      {complete ? (
+                        <button type="button" className="plan-button plan-primary"
+                          disabled={busy || dirty || editing || !valid || !!notice} onClick={() => submit("apply")}>
+                          {t("plan.commit")}
+                        </button>
+                      ) : (
+                        <button type="button" className="plan-button plan-primary"
+                          disabled={busy || !!notice || !valid || (limited && !price)}
+                          onClick={() => { setEditing(false); submit("generate"); }}>
+                          {t(ready ? "plan.resume" : "plan.start")}
+                        </button>
+                      )}
+                    </PlanActions>
                   )}
                 </ContentHeight>
               </footer>

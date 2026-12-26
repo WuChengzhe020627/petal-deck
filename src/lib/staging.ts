@@ -1,8 +1,9 @@
 import { collides, type LayoutItem } from "react-grid-layout/core";
-import { createDefaultCardPayload } from "@/data/seed";
+import { createDefaultCardPayload } from "@/data/cardDefaults";
 import type { TranslationDict } from "@/i18n/en";
 import type { CardRecord, CardType, MediaCardData, NoteCardData, TableCardData } from "@/types/workspace";
 import { columns } from "./bentoLayout";
+import { removeMatrixRows } from "./matrixCells";
 import { cardTints, isHexColor } from "./color";
 import { STATUS_VALUES } from "./tableStatus";
 import { editNote, type NoteEdit } from "./noteEdits";
@@ -13,6 +14,7 @@ type Removals = Partial<Record<"rows" | "events" | "entries" | "nodes" | "edges"
 export interface EditPermission {
   passages: string[];
   ids: Record<string, string[]>;
+  primary?: string | false;
 }
 
 export class NoteMatchError extends Error {}
@@ -51,6 +53,7 @@ Data formats (values are strings unless noted, URL fields use HTTP(S) or empty s
 note {text} for creation. Use Markdown, including pipe tables and LaTeX when appropriate.
 metric {value,label,caption,citation,additional?:[{id,value,label,caption,citation}]}
 bookmark {title,url,note,additional?:[{id,title,url,note}]}
+Never clear an entire bookmark or metric. Only add nonempty extra items.
 timeline {events:[{id,date,title,detail}]}
 accordion {entries:[{id,category,title,detail,source}]}
 directory {entries:[{id,label,primary,secondary,tag}]}
@@ -112,7 +115,7 @@ const tint = (v: unknown) =>
 function link(value: unknown, previous: unknown) {
   if (!text(value)) return false;
   if (value === "" || value === previous) return true;
-  if (!/^https?:\/\//i.test(value) || /[\\\s\x00-\x1f]/.test(value)) return false;
+  if (!/^https?:\/\//i.test(value) || /[\\\s\p{Cc}]/u.test(value)) return false;
   const url = new URL(value);
   return !!url.hostname && !url.username && !url.password;
 }
@@ -258,7 +261,18 @@ function validateCard(card: unknown, pageId: string, original: unknown): asserts
   );
   const previous = object(original) && object(original.data) ? original.data : {};
   validateFields(card.data, previous, schemas[card.type]);
-  if (card.type === "flowchart") {
+  if (card.type === "bookmark" || card.type === "metric") {
+    // Read mode hides empty entries. Clearing the last field is effectively
+    // a deletion even when the ID and any extension fields survive.
+    const keys = card.type === "bookmark" ? ["title", "url", "note"] : ["value", "label", "caption", "citation"];
+    const visible = (row: Fields) => keys.some(k => text(row[k]) && row[k].trim());
+    const data = card.data as Fields;
+    check(!visible(previous) || visible(data));
+    const old = previous.additional as Fields[] | undefined;
+    (data.additional as Fields[] | undefined)?.forEach((item, i) => {
+      check(visible(item) || (old?.[i] && !visible(old[i])));
+    });
+  } else if (card.type === "flowchart") {
     const { nodes, edges } = card.data as { nodes: Fields[]; edges: Fields[] };
     const keys = new Set(nodes.map((n) => n.id));
     check(edges.every((e) => keys.has(e.source) && keys.has(e.target)));
@@ -335,7 +349,7 @@ function replay(before: CardRecord, remove?: Removals, noteEdits?: NoteEdit[]): 
     const ids = new Set(values);
     const old = data[key];
     check(Array.isArray(old));
-    const kept = old.filter((item) => !ids.has(item.id));
+    const kept = key === "rows" ? removeMatrixRows(old, ids) : old.filter(item => !ids.has(item.id));
     check(kept.length + ids.size === old.length && (key === "edges" || kept.length));
     data[key] = kept;
   }
@@ -474,6 +488,11 @@ function checkTargets(before: CardRecord, patch: Fields, permission: EditPermiss
     }
   }
   const data = before.data as unknown as Record<string, { id: string }[]>;
+  if ((before.type === "metric" || before.type === "bookmark") && data.additional?.length) {
+    // The root fields identify one specific entry, not the first visible
+    // result. Other hits may only address their own IDs or append new ones.
+    if (Object.keys(patch).some(key => key !== "additional")) check(permission.primary);
+  }
   const checkId = (key: string, value: unknown) => {
     check(id(value));
     if (key === "additional" && (before.type === "metric" || before.type === "bookmark") && data[key] === undefined) return;

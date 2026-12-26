@@ -1,3 +1,4 @@
+import { cardHints, pageLabels } from "./pageLabels";
 import { folderPath } from "./folders";
 import type {
   AccordionCardData,
@@ -29,6 +30,7 @@ interface SearchLocation {
 export interface SearchResult extends SearchLocation {
   title: string;
   path: string[];
+  hint?: string;
   excerpt?: string;
   documents?: MediaItem[];
 }
@@ -144,15 +146,18 @@ export function searchWorkspace(
   if (!term) return [];
 
   const spaceById = new Map(spaces.map((space) => [space.id, space]));
-  const pageById = new Map(pages.map((page) => [page.id, page]));
+  const pageById = pageLabels(pages, locale);
   const paths = new Map<string, string[]>();
   const firstPages = new Map<string, PageRecord>();
+  const repeated: PageRecord[] = [];
   const matches: Array<{ result: SearchResult; rank: number }> = [];
 
   function collect(result: SearchResult, card?: CardRecord) {
     const title = result.title.replace(/\s+/g, " ").toLowerCase();
     const index = title.indexOf(term);
-    let rank = title === term ? 0 : index === 0 ? 1 : 2;
+    const exactPage = !card && result.path.length &&
+      pageById.get(result.pageId)?.page.title.trim().toLowerCase() === term;
+    let rank = exactPage || title === term ? 0 : index === 0 ? 1 : 2;
     if (index < 0) {
       if (!card && result.path.slice(1).some(name => name.toLowerCase().includes(term))) {
         matches.push({ result, rank: 3 });
@@ -204,13 +209,20 @@ export function searchWorkspace(
     if (!first || first.orderIndex > page.orderIndex)
       firstPages.set(space.id, page);
     const path = [space.name, ...folderPath(space, page)];
-    paths.set(page.id, [...path, page.title]);
+    const { label, duplicate } = pageById.get(page.id)!;
+    paths.set(page.id, [...path, label]);
+    const count = matches.length;
     collect({
       spaceId: space.id,
       pageId: page.id,
-      title: page.title,
+      title: label,
       path,
     });
+    if (duplicate && count !== matches.length) repeated.push(page);
+  }
+  if (repeated.length) {
+    const hints = cardHints(repeated, cards);
+    for (const { result } of matches) result.hint = hints.get(result.pageId)?.[0];
   }
   for (const space of spaces) {
     const first = firstPages.get(space.id);
@@ -223,7 +235,7 @@ export function searchWorkspace(
       });
   }
   for (const card of cards) {
-    const page = pageById.get(card.pageId);
+    const page = pageById.get(card.pageId)?.page;
     const space = page && spaceById.get(page.spaceId);
     if (!page || !space) continue;
     collect(
@@ -237,7 +249,7 @@ export function searchWorkspace(
       card,
     );
   }
-  const activeSpace = pageById.get(activePageId)?.spaceId;
+  const activeSpace = pageById.get(activePageId)?.page.spaceId;
   const distance = (hit: SearchResult) =>
     hit.pageId === activePageId ? 0 : hit.spaceId === activeSpace ? 1 : 2;
   matches.sort(

@@ -4,7 +4,7 @@
 import { encodeText as encode, parseFragment, plainText } from "./noteMarkup";
 
 export type NoteEdit = { find: string; replace: string } | { find: string; inlineHtml: string } | { deleteParagraph: string };
-export type NoteDiff = { index: number; before: string; after: string | null };
+type NoteDiff = { index: number; before: string; after: string | null };
 
 type Run = { offset: number; start: number; text: string; raw: string; code: boolean };
 type Block = { start: number; end: number; removable: boolean; text: string; runs: Run[] };

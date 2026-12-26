@@ -1,5 +1,132 @@
 import assert from "node:assert/strict";
 
+export async function testRankedSearch(page) {
+  await page.setViewportSize({ width: 1240, height: 850 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    const original = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+      if (cmd !== "search_cards" || window.published) return original(cmd, args);
+      return new Promise(resolve => {
+        window.publish = () => {
+          window.published = true;
+          resolve(Array.from({ length: 120 }, (_, i) => "gem" + ((i + 1) % 120)));
+        };
+      });
+    };
+  });
+  const search = page.getByRole("combobox").first();
+  await search.fill("quartz");
+  await search.press("ArrowDown");
+  await page.waitForFunction(() => !!window.publish);
+  const selected = page.locator('#workspace-results [aria-selected="true"]:not([inert])');
+  const first = await selected.elementHandle();
+  assert.match(await first.textContent(), /Quartz 0/);
+  await page.evaluate(() => window.publish());
+  await page.locator("#workspace-result-119").waitFor();
+  assert.equal(await search.getAttribute("aria-activedescendant"), "workspace-result-119");
+  assert.match(await selected.innerText(), /Quartz 0/);
+  const liveOptions = page.locator("#workspace-results [role=option]:not([inert])");
+  assert.ok(await liveOptions.count() < 20);
+  assert.ok(await selected.evaluate(el => {
+    const view = el.closest("[role=listbox]");
+    return el.offsetTop + el.offsetHeight <= view.scrollTop + view.clientHeight + 1;
+  }));
+  await search.press("ArrowDown");
+  assert.match(await selected.innerText(), /Quartz 1\b/);
+  await page.locator("#workspace-results").evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+  await page.locator("#workspace-result-60").waitFor();
+  assert.ok(await liveOptions.count() < 20);
+  await search.press("ArrowUp");
+  assert.match(await selected.innerText(), /Quartz 0/);
+  await search.press("Enter");
+  await page.getByRole("heading", { name: "Chosen", exact: true }).waitFor();
+  await search.press("Escape");
+
+  // Opening Fetch must not repurpose the active option while it is in flight.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.evaluate(() => {
+    window.fetch = () => new Promise(resolve => {
+      window.catalog = () => resolve(Response.json({ data: [
+        ...Array.from({ length: 128 }, (_, i) => ({ id: "demo/catalog-" + i })),
+        { id: "openai/text-embedding-3-small", name: "Remembered" },
+      ] }));
+    });
+  });
+  const picker = page.locator("[data-model-picker=embedding]");
+  await picker.locator("#embedding-trigger").click();
+  await picker.getByRole("button", { name: "Fetch", exact: true }).click();
+  const input = picker.getByRole("combobox");
+  await input.press("ArrowDown");
+  assert.equal(await input.getAttribute("aria-activedescendant"), "embedding-options-0");
+  await page.evaluate(() => window.catalog());
+  await page.waitForFunction(() => {
+    const key = document.querySelector("[data-model-picker=embedding] input[role=combobox]")?.getAttribute("aria-activedescendant");
+    return key && document.getElementById(key)?.textContent.includes("Remembered");
+  });
+  assert.ok(await picker.getByRole("option").count() < 20);
+  await input.press("Enter");
+  await input.waitFor({ state: "hidden" });
+  assert.match(await picker.locator("#embedding-trigger").innerText(), /Remembered/);
+}
+
+export async function testSettingsRequests(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const key = dialog.locator("#settings-api-key");
+  const test = dialog.getByRole("button", { name: "Test Connection" });
+  await key.fill("mock-alpha");
+  // A delayed provider can finish even after cancellation.
+  await page.evaluate(() => {
+    window.calls = [];
+    window.fetch = (_url, options) => new Promise(resolve => {
+      window.calls.push({ options, complete: (data, status = 200) => resolve(Response.json({ data }, { status })) });
+    });
+  });
+  await test.click();
+  await dialog.getByText("Testing…").waitFor();
+  await key.fill("mock-beta");
+  await test.click();
+  assert.ok(await page.evaluate(() => window.calls[0].options.signal.aborted));
+  await page.evaluate(() => window.calls[1].complete({}, 401));
+  await dialog.getByText("Key rejected").waitFor();
+  await page.evaluate(() => window.calls[0].complete({ usage: 0 }));
+  assert.equal(await dialog.getByText("Connected", { exact: true }).count(), 0);
+  await key.fill("");
+  await dialog.getByText("Key rejected").waitFor({ state: "detached" });
+  for (const mode of ["chat", "embedding"]) {
+    const picker = dialog.locator("[data-model-picker=" + mode + "]");
+    const toggle = picker.locator("#" + mode + "-trigger");
+    const fetch = picker.getByRole("button", { name: "Fetch", exact: true });
+    await toggle.click();
+    const field = picker.getByRole("combobox");
+    const width = (await field.boundingBox()).width;
+    await fetch.click();
+    await field.press("Escape");
+    await field.waitFor({ state: "detached" });
+    assert.ok(await page.evaluate(() => window.calls.at(-1).options.signal.aborted));
+    await toggle.click();
+    await fetch.click();
+    await page.evaluate(() => window.calls.at(-1).complete([
+      null, { id: 1 }, { id: "  " }, { id: " demo/stable ", name: "Stable" },
+      { id: "demo/stable", name: "Duplicate" }, { id: "demo/fallback", name: 17 },
+    ]));
+    await picker.getByText("2 models", { exact: true }).waitFor();
+    await page.evaluate(() => window.calls.at(-2).complete([{ id: "demo/late" }]));
+    await fetch.click();
+    await page.evaluate(() => window.calls.at(-1).complete(null, 500));
+    await picker.getByText("Refresh failed", { exact: true }).waitFor();
+    assert.equal((await field.boundingBox()).width, width);
+    assert.equal(await picker.getByText("Stable", { exact: true }).count(), 1);
+    assert.equal(await picker.getByText("Duplicate", { exact: true }).count(), 0);
+    assert.ok(await page.evaluate(() => window.calls.every(({ options }) =>
+      options.redirect === "error" && options.cache === "no-store" && options.credentials === "omit")));
+    await field.press("Escape");
+    await field.waitFor({ state: "detached" });
+  }
+}
+
 export async function testSearchDuringResize(page) {
   // A lazy diagram can finish measuring while React commits the first
   // search. Reproduce that delivery order with a real, deep resize target.

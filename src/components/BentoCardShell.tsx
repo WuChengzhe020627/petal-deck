@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { Copy, Eye, EyeOff, GripHorizontal, Trash2 } from "lucide-react";
 import { cardInk, cardSurface } from "@/lib/color";
 import { observeCardFade } from "@/lib/cardFade";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
+import { restoreFocus } from "@/lib/restoreFocus";
 import { CardTintPicker } from "./ui/CardTintPicker";
 import { useI18n } from "@/i18n";
 import type { CardRecord, CardTint } from "@/types/workspace";
@@ -53,9 +55,9 @@ export function BentoCardShell({
     if (confirmDelete) cancel.current?.focus({ preventScroll: true });
   }, [confirmDelete]);
 
-  function dismiss(restoreFocus: boolean) {
+  function dismiss(restore: boolean) {
     setConfirmDelete(false);
-    if (restoreFocus) requestAnimationFrame(() => trash.current?.focus({ preventScroll: true }));
+    if (restore) restoreFocus(() => trash.current);
   }
 
   return (

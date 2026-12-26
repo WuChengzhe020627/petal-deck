@@ -13,6 +13,71 @@ async function attach(page, name, text) {
   await chip(page, name).waitFor();
 }
 
+export async function testSessionDrafts(page) {
+  await start(page);
+  const input = editor(page);
+  const history = button(page, "Recent");
+  const list = page.locator("[data-history-list]:visible");
+  const pick = async name => {
+    await history.click();
+    await button(list, name).click();
+    await list.waitFor({ state: "hidden" });
+  };
+  await ask(page, "Archive");
+  await answer(page, { answer: "Stored", operations: [] });
+  await button(page, "Global").click();
+  await input.fill("Unsent idea");
+  await attach(page, "private.md", "First chat material");
+  await pick("Archive");
+  assert.equal(await input.inputValue(), "Unsent idea", "Refreshing the active chat should preserve live input");
+  assert.equal(await button(page, "Global").getAttribute("aria-pressed"), "true");
+  await button(page, "New chat").click();
+  assert.equal(await input.inputValue(), "");
+  assert.equal(await chip(page, "private.md").count(), 0);
+  assert.equal(await button(page, "Current Page").getAttribute("aria-pressed"), "true");
+
+  await input.fill("Not yet sent");
+  await attach(page, "next.md", "Different sample");
+  await history.click();
+  await list.getByText("Draft", { exact: true }).waitFor();
+  await button(list, "Archive").click();
+  await chip(page, "private.md").waitFor();
+  assert.equal(await input.inputValue(), "Unsent idea");
+  assert.equal(await chip(page, "next.md").count(), 0);
+  assert.equal(await button(page, "Global").getAttribute("aria-pressed"), "true");
+  assert.equal((await requests(page)).length, 1);
+  assert.doesNotMatch(JSON.stringify((await snapshot(page)).chat), /private.md|Unsent idea|Not yet sent|next.md/);
+  await pick("Resume unsent chat");
+  await chip(page, "next.md").waitFor();
+  assert.equal(await input.inputValue(), "Not yet sent");
+  await input.press("Enter");
+  await page.waitForFunction(() => !!window.sendPart);
+  const sent = JSON.stringify((await requests(page)).at(-1));
+  assert.match(sent, /Different sample/);
+  assert.doesNotMatch(sent, /private.md|First chat material|Unsent idea|Archive/);
+  await answer(page, { answer: "Done", operations: [] });
+  await history.click();
+  const row = list.locator("[data-chat-row]").filter({ hasText: "Archive" });
+  await button(row, "Delete conversation").click();
+  await page.getByRole("alertdialog").getByText(/unsent draft/).waitFor();
+  await page.keyboard.press("Escape");
+  await row.getByText("Draft", { exact: true }).waitFor();
+  await button(row, "Delete conversation").click();
+  await button(page.getByRole("alertdialog"), "Delete").click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).chat.sessions.length === 1);
+
+  await attach(page, "stopped.md", "Retry material");
+  await ask(page, "Interrupted question");
+  await button(page, "Stop streaming").click();
+  await button(page, "Edit stopped request").waitFor();
+  await button(page, "New chat").click();
+  await pick("Not yet sent");
+  await button(page, "Edit stopped request").click();
+  await chip(page, "stopped.md").waitFor();
+  assert.equal(await input.inputValue(), "Interrupted question");
+  assert.equal((await requests(page)).length, 3);
+}
+
 export async function testLumenFollowup(page) {
   await start(page);
   const input = editor(page);

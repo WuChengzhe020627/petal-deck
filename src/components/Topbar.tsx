@@ -1,5 +1,7 @@
+import { PetalPopover } from "@/components/ui/PetalPopover";
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Check,
@@ -14,7 +16,7 @@ import {
 } from "lucide-react";
 import { useButtonMenu } from "@/hooks/useButtonMenu";
 import { useI18n } from "@/i18n";
-import { popoverMotion, railTransition } from "@/lib/motion";
+import { railTransition } from "@/lib/motion";
 import { getModKeyLabel, isTauriRuntime, type HostPlatform } from "@/lib/platform";
 import type { CardType } from "@/types/workspace";
 import { cardMenu } from "./cardMenu";
@@ -113,7 +115,8 @@ export function Topbar({
       className="h-[44px] w-full flex items-center justify-between px-2 select-none shrink-0"
     >
       {/* Left: Traffic-light clearance (macOS) + Sidebar Toggle */}
-      <div data-tauri-drag-region className="flex items-center gap-1.5 shrink-0">
+      <div inert={!updater.ready} aria-hidden={!updater.ready} data-tauri-drag-region
+        className="flex items-center gap-1.5 shrink-0 inert:opacity-0">
         <motion.div
           data-tauri-drag-region
           className="shrink-0 h-6"
@@ -142,7 +145,7 @@ export function Topbar({
       <div data-tauri-drag-region className="flex-1 h-full min-w-[40px]" />
 
       {/* Right: Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div inert={!updater.ready} aria-hidden={!updater.ready} className="flex items-center gap-1.5 shrink-0 inert:opacity-0">
         <UpdatePill {...updater} />
         <WorkspaceSearch
           searchQuery={searchQuery}
@@ -192,8 +195,7 @@ export function Topbar({
 
           <AnimatePresence>
             {addMenu.open && (
-              <motion.div
-                {...popoverMotion(prefersReduced)}
+              <PetalPopover
                 {...addMenu.listProps}
                 style={{ transformOrigin: "top right" }}
                 className="absolute right-0 mt-1.5 w-60 rounded-[15px] petal-popover petal-scroll max-h-[calc(100vh-60px)] p-1.5 z-40"
@@ -226,7 +228,7 @@ export function Topbar({
                     </button>
                   );
                 })}
-              </motion.div>
+              </PetalPopover>
             )}
           </AnimatePresence>
         </div>
@@ -249,51 +251,51 @@ export function Topbar({
             <span>{t("lumen.title")}</span>
           </button>
         </PetalTooltip>
-
-        {/* Windows Custom Window Controls */}
-        {hostPlatform === "windows" && (
-          <div className="flex items-center gap-0.5 ml-1 pl-1.5 border-l border-[#E4D1D8]">
-            <PetalTooltip label={t("topbar.minimize")}>
-              <button
-                type="button"
-                onClick={handleMinimize}
-                aria-label={t("topbar.minimize")}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-white/85 hover:text-(--ink-primary) transition-colors"
-              >
-                <Minus className="w-3.5 h-3.5" strokeWidth={1.6} />
-              </button>
-            </PetalTooltip>
-            <PetalTooltip
-              label={isMaximized ? t("topbar.restore") : t("topbar.maximize")}
-            >
-              <button
-                type="button"
-                onClick={handleToggleMaximize}
-                aria-label={
-                  isMaximized ? t("topbar.restore") : t("topbar.maximize")
-                }
-                className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-white/85 hover:text-(--ink-primary) transition-colors"
-              >
-                {isMaximized ? (
-                  <Copy className="w-3 h-3" strokeWidth={1.6} />
-                ) : (
-                  <Square className="w-3 h-3" strokeWidth={1.6} />
-                )}
-              </button>
-            </PetalTooltip>
-            <PetalTooltip label={t("topbar.close")}>
-              <button
-                type="button"
-                onClick={handleClose}
-                aria-label={t("topbar.close")}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-(--danger) hover:text-white transition-colors"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.6} />
-              </button>
-            </PetalTooltip>
-          </div>
-        )}
       </div>
+
+      {/* Keep the native window controls usable even if loading fails. */}
+      {hostPlatform === "windows" && (
+        <div className="flex items-center gap-0.5 ml-2.5 pl-1.5 border-l border-[#E4D1D8]">
+          <PetalTooltip label={t("topbar.minimize")}>
+            <button
+              type="button"
+              onClick={handleMinimize}
+              aria-label={t("topbar.minimize")}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-white/85 hover:text-(--ink-primary) transition-colors"
+            >
+              <Minus className="w-3.5 h-3.5" strokeWidth={1.6} />
+            </button>
+          </PetalTooltip>
+          <PetalTooltip
+            label={isMaximized ? t("topbar.restore") : t("topbar.maximize")}
+          >
+            <button
+              type="button"
+              onClick={handleToggleMaximize}
+              aria-label={
+                isMaximized ? t("topbar.restore") : t("topbar.maximize")
+              }
+              className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-white/85 hover:text-(--ink-primary) transition-colors"
+            >
+              {isMaximized ? (
+                <Copy className="w-3 h-3" strokeWidth={1.6} />
+              ) : (
+                <Square className="w-3 h-3" strokeWidth={1.6} />
+              )}
+            </button>
+          </PetalTooltip>
+          <PetalTooltip label={t("topbar.close")}>
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label={t("topbar.close")}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-(--danger) hover:text-white transition-colors"
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={1.6} />
+            </button>
+          </PetalTooltip>
+        </div>
+      )}
     </header>
   );
 }

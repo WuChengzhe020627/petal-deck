@@ -137,7 +137,7 @@ export async function testComposerMotion(page) {
     // The whole rail may still be moving. Read both edges in the same
     // animation frame, including the frames before the rail settles.
     const gaps = await button(panel, search).evaluate(async (globe) => {
-      const model = globe.form.querySelector('button[aria-haspopup="menu"]');
+      const model = globe.form.querySelector('button[data-lumen-model][aria-haspopup="menu"]');
       const start = performance.now();
       const gaps = [];
       do {

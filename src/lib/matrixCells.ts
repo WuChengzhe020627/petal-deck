@@ -78,23 +78,29 @@ export function removeMatrixColumn(row: TableRowItem, column: string) {
   return { ...(row.mergeKeys ? setGroup(row, column) : row), cells };
 }
 
-// Removing a row with the sole label of a multi-row theme should leave
-// that theme on the remaining blank member. Other columns remain independent.
-export function removeMatrixRow(rows: TableRowItem[], index: number) {
+// Inspect the original spans once, before any rows move. When all surviving
+// members are blank, carry the span's one unambiguous label forward. Never
+// merge labels across separate runs with the same key after a batch removal.
+export function removeMatrixRows(rows: TableRowItem[], removed: ReadonlySet<string>) {
   const next = rows.slice();
-  const removed = rows[index];
-  for (const column of Object.keys(removed.mergeKeys ?? {})) {
-    const key = group(removed, column);
-    if (!key || !removed.cells[column]) continue;
-    let start = index;
-    let end = index;
-    while (group(rows[start - 1], column) === key) start--;
-    while (group(rows[end + 1], column) === key) end++;
-    if (end === start || rows.slice(start, end + 1).some(row => row !== removed && row.cells[column])) continue;
-    const target = start === index ? start + 1 : start;
-    const row = next[target];
-    next[target] = { ...row, cells: { ...row.cells, [column]: removed.cells[column] } };
+  for (const [start, head] of rows.entries()) {
+    for (const column of Object.keys(head.mergeKeys ?? {})) {
+      const size = spanAt(rows, start, column);
+      if (size < 2) continue;
+      let target = -1;
+      const labels = new Set<string>();
+      for (let i = start; i < start + size; i++) {
+        const value = rows[i].cells[column];
+        if (!removed.has(rows[i].id)) {
+          if (value) { target = -1; break; }
+          if (target < 0) target = i;
+        } else if (value) labels.add(value);
+      }
+      if (target < 0 || labels.size !== 1) continue;
+      const row = next[target];
+      const [label] = labels;
+      next[target] = { ...row, cells: { ...row.cells, [column]: label } };
+    }
   }
-  next.splice(index, 1);
-  return next;
+  return next.filter(row => !removed.has(row.id));
 }

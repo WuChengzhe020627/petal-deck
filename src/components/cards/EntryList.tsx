@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { surfaceTransition } from "@/lib/motion";
@@ -23,10 +24,13 @@ export function AnimatedEntry({ count, className, children, entryId, mediaId }: 
       data-entry={present ? entryId : undefined}
       data-media-id={present ? mediaId : undefined}
       data-find-ignore={present ? undefined : ""}
-      className={className}
+      className={className + " motion-safe:transition-[padding-block] motion-safe:duration-200"}
+      style={present ? undefined : { paddingBlock: 0, overflow: "hidden" }}
       initial={reduced ? false : { opacity: 0, y: 9 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, height: 0, paddingBlock: 0, overflow: "hidden" }}
+      // A filter can restore this key mid-exit. Always hand height back to
+      // layout so the next disclosure or line wrap can grow naturally.
+      animate={{ opacity: 1, y: 0, height: "auto" }}
+      exit={{ opacity: 0, height: 0 }}
       layout={reduced ? false : "position"}
       layoutDependency={count}
       transition={reduced ? { duration: 0 } : {

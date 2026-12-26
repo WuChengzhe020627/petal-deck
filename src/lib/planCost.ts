@@ -1,3 +1,4 @@
+import { routerGet } from "./openrouter";
 import { pageTokens, type WorkspacePlan, type PlanPage } from "./workspacePlan";
 import { generationPath } from "./planFolders";
 
@@ -17,10 +18,7 @@ function rate(value: unknown) {
 export async function fetchPlanPrice(model: string, signal: AbortSignal): Promise<PlanPrice | null> {
   try {
     // Public catalog only. No API key, prompt, Space name or query.
-    const result = await fetch("https://openrouter.ai/api/v1/models", {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-      redirect: "error", credentials: "omit",
-    });
+    const result = await routerGet("models", AbortSignal.any([signal, AbortSignal.timeout(10000)]));
     if (!result.ok) return null;
     const catalog = await result.json();
     const p = catalog.data?.find((item: {id?: string}) => item?.id === model)?.pricing;

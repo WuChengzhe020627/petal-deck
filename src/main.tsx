@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { MotionConfig } from "framer-motion";
+import { MotionPreference, useMotionPreference } from "./hooks/useReducedMotion";
 import { I18nProvider, startupLanguage, useI18n } from "./i18n";
 import { isTauriRuntime } from "./lib/platform";
 import "./index.css";
@@ -31,13 +32,24 @@ function StartupFailure() {
   );
 }
 
+function MotionRoot({ children }: React.PropsWithChildren) {
+  const reduced = useMotionPreference();
+  // Motion caches reducedMotion when each element mounts. A live default
+  // transition lets a window opened with motion off re-enable it in place.
+  return (
+    <MotionPreference value={reduced}>
+      <MotionConfig transition={reduced ? { duration: 0 } : undefined}>{children}</MotionConfig>
+    </MotionPreference>
+  );
+}
+
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 void import("./App").then(
   ({ default: App }) => root.render(
     <React.StrictMode>
-      <MotionConfig reducedMotion="user">
+      <MotionRoot>
         <App />
-      </MotionConfig>
+      </MotionRoot>
     </React.StrictMode>,
   ),
   () => {

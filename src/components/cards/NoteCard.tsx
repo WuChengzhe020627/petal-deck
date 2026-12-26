@@ -1,7 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, useReducedMotion } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { surfaceEasing } from "@/lib/motion";
+import { warmMath } from "@/lib/renderMath";
 import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { createTable } from "@tiptap/extension-table";
@@ -25,7 +27,7 @@ import {
 import { useI18n } from "@/i18n";
 import type { NoteCardData } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
-import { EditPopover } from "./EditTools";
+import { PetalPopover } from "../ui/PetalPopover";
 import { FormulaEditor, type FormulaTarget } from "./FormulaEditor";
 import { insertNoteNode } from "./noteInsert";
 import { isFormula, noteExtensions, parseNote, previewNote } from "./tiptapRich";
@@ -344,6 +346,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     if (!editor) return;
     editorRef.current = editor;
     editor.setEditable(editMode, false);
+    if (editMode) void warmMath();
     if (!editMode) {
       setFocused(false);
       setFormula(null);
@@ -538,7 +541,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       {/* Subtle formatting bar shown only while focused in Edit mode */}
       <AnimatePresence>
         {toolbarOpen && (
-          <EditPopover className="petal-fixed-ink bento-no-drag absolute -top-3.5 left-2 @max-[190px]/card:left-0.5 z-20">
+          <PetalPopover className="petal-fixed-ink bento-no-drag absolute -top-3.5 left-2 @max-[190px]/card:left-0.5 z-20">
             <div
               ref={toolbar}
               onBlur={(event) => {
@@ -567,7 +570,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
               ))}
               <NoteTableTools editor={editor} />
             </div>
-          </EditPopover>
+          </PetalPopover>
         )}
       </AnimatePresence>
 
@@ -589,7 +592,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
       {createPortal(
         <AnimatePresence>
           {showSlash && (
-            <EditPopover
+            <PetalPopover
               ref={menuRef}
               className="petal-fixed-ink petal-scroll fixed w-52 max-w-[calc(100vw-16px)] overscroll-contain rounded-[12px] petal-popover p-1 z-40"
             >
@@ -616,7 +619,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
                   </button>
                 );
               })}
-            </EditPopover>
+            </PetalPopover>
           )}
         </AnimatePresence>,
         document.body,

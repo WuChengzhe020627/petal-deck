@@ -7,6 +7,7 @@ import { observeSize } from "@/lib/observeSize";
 import {
   availableLevels, sameDestination, sameTrail, validFolderPart, type Destination, type FolderTrail, type PlacementIssue,
 } from "@/lib/planFolders";
+import { numberDuplicates } from "@/lib/pageLabels";
 import type { FolderRecord } from "@/types/workspace";
 import { orderedTree } from "./pageOrder";
 import { FilterOption, revealOption } from "./ui/FilterOption";
@@ -29,28 +30,13 @@ const rowStyle = { "--plan-option-height": rowHeight + "px", "--plan-option-inse
 const windowStart = (top: number, count: number) =>
   Math.max(0, Math.min(Math.floor(top / rowHeight) - 9, count - windowRows));
 
-// Reuse the sidebar order even when ancestors are folded. A display label
-// is never a lookup key. Identical visible paths get an ordinal in tree order.
 export function folderChoices(folders: FolderRecord[] = [], commands: string[] = []) {
   const choices = new Map<string, Choice>();
-  const totals = new Map(commands.map(label => [label, 1]));
   for (const node of orderedTree(folders, [])) {
     const trail = [...node.path.map(({ id, name }) => ({ id, name })), { id: node.id, name: node.label }];
-    const label = trailName(trail);
-    totals.set(label, (totals.get(label) ?? 0) + 1);
-    choices.set(node.id, { label, trail });
+    choices.set(node.id, { label: trailName(trail), trail });
   }
-  const seen = new Map<string, number>();
-  for (const choice of choices.values()) {
-    const { label } = choice;
-    if (totals.get(label)! < 2) continue;
-    let n = (seen.get(label) ?? 0) + 1;
-    // The suffix itself may be part of another real folder name.
-    while (totals.has(label + " · " + n)) n++;
-    seen.set(label, n);
-    choice.label = label + " · " + n;
-  }
-  return choices;
+  return numberDuplicates(choices, commands);
 }
 
 function parentName(trail: FolderTrail, choices: Map<string, Choice>) {
@@ -224,13 +210,10 @@ export function PlanLocation<T extends Located>({ page, pages, fresh, group, cho
       else if (top < bounds.top + gap) pane.scrollTop += top - bounds.top - gap;
     };
     reveal();
-    const stops = [observeSize(el, reveal), observeSize(pane, reveal)];
-    if (sub && !open) {
-      stops.push(observeSize(sub, reveal));
-      sub.addEventListener("focusin", reveal);
-    }
+    const stop = observeSize(sub && !open ? [el, pane, sub] : [el, pane], reveal);
+    if (!open) sub?.addEventListener("focusin", reveal);
     return () => {
-      stops.forEach(stop => stop());
+      stop();
       sub?.removeEventListener("focusin", reveal);
     };
   }, [open, showChild]);

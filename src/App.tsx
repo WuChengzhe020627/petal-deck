@@ -7,23 +7,26 @@ import { organizationIssues, type Organization, type OrganizationAction } from "
 import { planConflict, type WorkspacePlan } from "@/lib/workspacePlan";
 import { deletionCount, mergeStage, stageMatches } from "@/lib/staging";
 import { CloseBehaviorModal, type CloseChoice, type CloseMode } from "@/components/CloseBehaviorModal";
-import { LumenPanel } from "@/components/LumenPanel";
+import { LumenRail } from "@/components/LumenRail";
 import { MainCanvas } from "@/components/MainCanvas";
 import { SettingsModal } from "@/components/SettingsModal";
+import type { VaultAction } from "@/components/VaultSettings";
+import { restoreFocus } from "@/lib/restoreFocus";
 import { Sidebar } from "@/components/Sidebar";
 import { SplashOverlay } from "@/components/SplashOverlay";
 import { Topbar } from "@/components/Topbar";
 import { LightboxModal } from "@/components/cards/LightboxModal";
 import { PetalContextMenu } from "@/components/ui/PetalContextMenu";
 import { usePetalScrollbars } from "@/hooks/usePetalScrollbars";
+import { createDefaultCardPayload } from "@/data/cardDefaults";
 import {
   buildCardsFromTemplate,
-  createDefaultCardPayload,
   createSampleWorkspaceSeed,
 } from "@/data/seed";
 import { searchWorkspace, type SearchJump } from "@/lib/workspaceSearch";
 import { dictionary, I18nProvider, rememberLanguage, startupLanguage, translate } from "@/i18n";
 import { SaveQueue } from "@/lib/saveQueue";
+import { warmMath } from "@/lib/renderMath";
 import { useIndexedMatches } from "@/hooks/useIndexedMatches";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import {
@@ -77,7 +80,8 @@ export function App() {
   const [saves] = useState(() => new SaveQueue(setSaveError));
   const [uploads, setUploads] = useState<Record<string, "busy" | "failed">>({});
   const [vaultVersion, setVaultVersion] = useState(0);
-  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultAction, setVaultAction] = useState<VaultAction | "install">();
+  const vaultBusy = !!vaultAction;
   const [applying, setApplying] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
   const [lumenUnfinished, setLumenUnfinished] = useState(false);
@@ -103,6 +107,7 @@ export function App() {
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeMode, setCloseMode] = useState<CloseMode>(null);
+  const closeOrigin = useRef<HTMLElement | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
   const [lightboxState, setLightboxState] = useState<{
@@ -115,9 +120,14 @@ export function App() {
     translate(config.locale, key, params);
 
   const onNativeClose = useEffectEvent((quit: boolean) => {
-    if (busy || closingNow.current) return;
-    if (quit) void finishClose("quit");
-    else setCloseMode(mode => mode ?? "ask");
+    if (busy || closingNow.current || closeMode) return;
+    closeOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (quit && !lumenUnfinished) void finishClose("quit");
+    else {
+      setCloseMode(lumenUnfinished ? "drafts" : "ask");
+      // Quit may originate from the tray while the window is hidden.
+      if (quit) void emit("petal:exit-blocked").catch(() => window.focus());
+    }
   });
 
   useEffect(() => {
@@ -149,6 +159,13 @@ export function App() {
       }
 
       const firstSpaceId = loadedSpaces[0]?.id ?? "";
+      const initialPage = firstPageId(loadedPages, firstSpaceId);
+      // Only the visible page needs to be fully typeset on the first paint.
+      if (loadedCards.some(c => c.pageId === initialPage && c.type === "note" &&
+        "html" in c.data && c.data.html.includes("data-petal-math"))) {
+        await warmMath();
+        if (!active) return;
+      }
 
       // Leave native quit available until the workspace and both handlers
       // are ready. A failed load must never persist the default config.
@@ -170,7 +187,7 @@ export function App() {
       setConfig({ ...snap.config, aiPanelCollapsed: true });
       setDataDir(snap.dataDir);
       setActiveSpaceId(firstSpaceId);
-      setActivePageId(firstPageId(loadedPages, firstSpaceId));
+      setActivePageId(initialPage);
       setReady(true);
     }
 
@@ -287,6 +304,7 @@ export function App() {
     if (!restore) return;
     // An earlier backup can reuse the current IDs. Remount editor and diagram state.
     setVaultVersion((value) => value + 1);
+    setLumenUnfinished(false);
     const first = snap.spaces[0];
     setConfig({ ...snap.config, aiPanelCollapsed: true });
     setSpaces(snap.spaces);
@@ -560,9 +578,30 @@ export function App() {
     setSearchJump({ spaceId, pageId, cardId, mediaId, query: "" });
   };
 
+  // A completed decision can come from another window. After the save
+  // barrier, refresh from storage without replaying an old proposal locally.
+  async function readCommittedWorkspace() {
+    const next = await loadWorkspace().catch(() => undefined);
+    if (!next) {
+      setReady(false);
+      setLoadError(true);
+      return;
+    }
+    setSpaces(next.spaces);
+    setPages(next.pages);
+    refreshWorkspace(next, false);
+    if (!next.pages.some(p => p.id === activePageId && p.spaceId === activeSpaceId)) {
+      const page = next.pages.find(p => p.spaceId === activeSpaceId) ?? next.pages[0];
+      setActiveSpaceId(page?.spaceId ?? next.spaces[0]?.id ?? "");
+      setActivePageId(page?.id ?? "");
+      changeSearch("");
+    }
+    return next;
+  }
+
   async function decideStage(message: Message, apply: boolean, confirmedDeletions: number): Promise<Decision> {
     const stage = message.stage;
-    if (!stage || "kind" in stage || busy || stage.status !== "pending") return "conflict";
+    if (!stage || "kind" in stage || busy || closingNow.current || stage.status !== "pending") return "conflict";
     if (apply && deletionCount(stage) !== confirmedDeletions) return "conflict";
     const matches = () => livePages.current.some(p => p.id === stage.pageId && p.spaceId === stage.spaceId)
       && stageMatches(stage, liveCards.current);
@@ -582,6 +621,14 @@ export function App() {
       return await saves.transaction(async () => {
         if (apply && !matches()) return "conflict";
         const status = await resolveStage(message.id, stage, apply, confirmedDeletions);
+        if (status === "alreadyApplied") {
+          const next = await readCommittedWorkspace();
+          const id = stage.changes[0].after.id;
+          if (apply && next?.cards.some(c => c.id === id && c.pageId === stage.pageId) &&
+            next.pages.some(p => p.id === stage.pageId && p.spaceId === stage.spaceId))
+            revealCard(stage.spaceId, stage.pageId, id);
+          return "applied";
+        }
         if (apply && status === "applied") {
           setCards(prev => mergeStage(stage, prev));
           revealCard(stage.spaceId, stage.pageId, stage.changes[0].after.id);
@@ -620,26 +667,16 @@ export function App() {
 
   async function decideWorkspace(id: string, plan: WorkspacePlan, apply: boolean): Promise<Decision> {
     if (busy || closingNow.current || plan.status !== "pending") return "conflict";
-    if (!apply) return saves.transaction(() => resolveWorkspacePlan(id, plan, false));
     flushSync(() => setApplying(true));
     try {
       return await saves.transaction(async () => {
-        const conflict = planConflict(plan, {
+        if (apply && planConflict(plan, {
           spaces: liveSpaces.current, pages: livePages.current, cards: liveCards.current,
-        });
-        if (conflict) return "conflict";
-        const result = await resolveWorkspacePlan(id, plan, true);
+        })) return "conflict";
+        const result = await resolveWorkspacePlan(id, plan, apply);
         if (result === "applied") {
-          // A second window can already have applied the plan and even
-          // changed its pages. Read the committed tree, never replay the draft.
-          const next = await loadWorkspace().catch(() => undefined);
-          if (!next) {
-            setLoadError(true);
-            return result;
-          }
-          setSpaces(next.spaces);
-          setPages(next.pages);
-          refreshWorkspace(next, false);
+          const next = await readCommittedWorkspace();
+          if (!next || !apply) return result;
           setEditMode(false);
           const destination = next.pages.find(p => p.id === plan.pages[0].id && p.spaceId === plan.target.id)
             ?? next.pages.find(p => p.spaceId === plan.target.id) ?? next.pages[0];
@@ -726,7 +763,7 @@ export function App() {
             blocked: dialogOpen || closingNow.current,
             unfinished: lumenUnfinished || Object.values(uploads).includes("busy"),
             flush: () => saves.flush(),
-            setLocked: setVaultBusy,
+            setLocked: locked => setVaultAction(locked ? "install" : undefined),
           }}
           hostPlatform={hostPlatform}
           sidebarCollapsed={config.sidebarCollapsed}
@@ -772,6 +809,7 @@ export function App() {
                 spaces={spaces}
                 activeSpaceId={activeSpaceId}
                 pages={spacePages}
+                cards={cards}
                 activePageId={activePage?.id ?? ""}
                 onWidthChange={(sidebarWidth) =>
                   setConfig((prev) => ({ ...prev, sidebarWidth }))
@@ -820,14 +858,14 @@ export function App() {
                   }
                 />
 
-                <LumenPanel
+                <LumenRail
                   config={config}
                   cards={cards}
                   pages={pages}
                   spaces={spaces}
                   pageId={activePage?.id ?? ""}
                   saves={saves}
-                  vaultBusy={vaultBusy}
+                  vaultBusy={vaultAction === "import" || vaultAction === "reindex" || vaultAction === "install"}
                   onUnfinished={setLumenUnfinished}
                   indexVersion={indexVersion}
                   onResolve={decideStage}
@@ -873,7 +911,8 @@ export function App() {
           config={config}
           dataDir={dataDir}
           busy={vaultBusy || closing || !!closeMode}
-          onBusy={setVaultBusy}
+          unfinished={lumenUnfinished}
+          onBusy={setVaultAction}
           flush={() => saves.flush()}
           onRefresh={refreshWorkspace}
           onClose={() => setSettingsOpen(false)}
@@ -884,7 +923,11 @@ export function App() {
           mode={closeMode}
           pending={closing}
           onChoose={(choice, remember) => void finishClose(choice, remember)}
-          onCancel={() => { if (!closingNow.current) setCloseMode(null); }}
+          onCancel={() => {
+            if (closingNow.current) return;
+            setCloseMode(null);
+            restoreFocus(() => closeOrigin.current);
+          }}
         />
 
         <LightboxModal

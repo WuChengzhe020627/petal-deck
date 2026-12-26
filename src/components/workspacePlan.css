@@ -203,7 +203,13 @@
   background-color: white;
   transition: background-color 160ms;
 }
+.plan-tick svg {
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 150ms, transform 150ms ease-out;
+}
 [aria-checked="true"] > .plan-tick { background-color: var(--accent); }
+[aria-checked="true"] > .plan-tick svg { opacity: 1; transform: scale(1); }
 .plan-icon, .plan-button {
   display: inline-flex;
   align-items: center;

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 interface PetalTooltipProps {
   label: string;
@@ -116,7 +117,7 @@ export function PetalTooltip({
                     : { opacity: 0, scale: 0.96, y: 0 }
                 }
                 exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
-                transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: prefersReduced ? 0 : 0.14, ease: [0.22, 1, 0.36, 1] }}
                 style={{
                   position: "fixed",
                   left: pos.left,

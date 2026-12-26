@@ -2,8 +2,8 @@
 //! updates that one row. Only the final, reviewed snapshot can create records.
 use super::paths::{name, valid_path, FolderPart, FolderTree};
 use super::{
-    apply_changes, contains_key, matching_stage, same_json, validate_proposal, CardRecord, Change,
-    DbState, Proposal, StorageResult,
+    apply_changes, contains_key, finish_stage, matching_stage, same_json, update_stage,
+    validate_proposal, CardRecord, Change, DbState, Proposal, StorageResult,
 };
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -89,61 +89,6 @@ fn safe(n: i64) -> bool {
     (0..=SAFE_INTEGER).contains(&n)
 }
 
-// Imported previews can bypass the webview's provider decoder. Match the
-// same restrictions on new links and on sparse matrices before displaying one.
-fn safe_content(card: &CardRecord) -> bool {
-    fn link(value: &Value) -> bool {
-        let Some(raw) = value.as_str() else {
-            return false;
-        };
-        if raw.is_empty() {
-            return true;
-        }
-        let Some((scheme, _)) = raw.split_once("://") else {
-            return false;
-        };
-        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
-            && !raw.contains('\\')
-            && !raw.contains(char::is_whitespace)
-            && !raw.contains(char::is_control)
-            && tauri::Url::parse(raw).is_ok_and(|url| {
-                url.has_host() && url.username().is_empty() && url.password().is_none()
-            })
-    }
-    let data = &card.data;
-    if card.title.contains('\0') || contains_key(data, "\0") {
-        return false;
-    }
-    match card.card_type.as_str() {
-        "bookmark" => {
-            link(&data["url"])
-                && data["additional"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .all(|item| link(&item["url"]))
-        }
-        "accordion" => data["entries"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().all(|row| link(&row["source"]))),
-        "table" => {
-            let (Some(columns), Some(rows)) = (data["columns"].as_array(), data["rows"].as_array())
-            else {
-                return false;
-            };
-            let keys: HashSet<_> = columns.iter().filter_map(|c| c["id"].as_str()).collect();
-            !keys.is_empty()
-                && keys.len().saturating_mul(rows.len()) <= 4096
-                && rows.iter().all(|row| {
-                    row["cells"]
-                        .as_object()
-                        .is_some_and(|cells| cells.keys().all(|key| keys.contains(key.as_str())))
-                })
-        }
-        _ => true,
-    }
-}
-
 impl Plan {
     fn parse(value: &Value) -> Option<Self> {
         if value["kind"] != "workspace" {
@@ -215,7 +160,6 @@ impl Plan {
                     || !safe(card.created_at)
                     || !safe(card.updated_at)
                     || card.tint != "white"
-                    || !safe_content(card)
                     || cards[..index].iter().any(|other| {
                         card.x < other.x + other.w
                             && other.x < card.x + card.w
@@ -356,10 +300,9 @@ impl DbState {
             {
                 return Ok("conflict".into());
             }
-            tx.execute(
-                "UPDATE chat_messages SET staging_payload_json=?1 WHERE id=?2",
-                params![next.to_string(), message_id],
-            )?;
+            if !update_stage(&tx, message_id, &next)? {
+                return Ok("conflict".into());
+            }
             tx.commit()?;
             Ok("saved".into())
         })
@@ -373,7 +316,7 @@ impl DbState {
     ) -> Result<String, String> {
         self.chat_db(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(mut stored) = matching_stage(&tx, message_id, expected)? else {
+            let Some(stored) = matching_stage(&tx, message_id, expected)? else {
                 return Ok("conflict".into());
             };
             let Some(plan) = Plan::parse(&stored) else {
@@ -392,14 +335,7 @@ impl DbState {
                     return Ok("conflict".into());
                 }
             }
-            let status = if apply { "applied" } else { "discarded" };
-            stored["status"] = Value::String(status.into());
-            tx.execute(
-                "UPDATE chat_messages SET staging_payload_json=?1 WHERE id=?2",
-                params![stored.to_string(), message_id],
-            )?;
-            tx.commit()?;
-            Ok(status.into())
+            finish_stage(tx, message_id, stored, apply)
         })
     }
 }

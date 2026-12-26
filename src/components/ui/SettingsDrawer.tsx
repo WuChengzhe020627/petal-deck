@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react";
-import { motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 // Interpolating a grid track keeps the dialog's scroll range in sync with
 // each frame. Measuring height:auto against zero can clamp scrollTop at once.

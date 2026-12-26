@@ -145,6 +145,51 @@ fn moves_only_folder_ids_preserving_live_content_attachments_indexes_and_order()
 }
 
 #[test]
+fn same_named_pages_move_by_id_but_a_resident_page_still_blocks_apply() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = setup(root.path())?;
+    db.conn.lock().unwrap().execute_batch(
+        "UPDATE pages SET title='Blank' WHERE space_id='s';
+         UPDATE pages SET folder_id='peer' WHERE id='r';",
+    )?;
+    let mut draft = plan();
+    for p in draft["pages"].as_array_mut().unwrap() {
+        p["title"] = json!("Blank");
+    }
+    db.append_turn(
+        session(),
+        question("blank-q"),
+        message("blank", Some(draft.clone())),
+        false,
+    )?;
+    let before = contents(&db)?;
+    let mut occupied = draft.clone();
+    for p in &mut occupied["pages"].as_array_mut().unwrap()[..2] {
+        p["path"] = json!([]);
+        p["existingFolder"] = json!([{"id":"peer","name":"Filed"}]);
+    }
+    for action in ["save", "apply"] {
+        assert_eq!(
+            db.decide_organization("blank", draft.clone(), occupied.clone(), action)?
+                .status,
+            "conflict"
+        );
+    }
+    let result = db.decide_organization("blank", draft.clone(), draft, "apply")?;
+    assert_eq!(result.status, "applied");
+    let nav = result.navigation.unwrap();
+    let folder = nav.spaces[0].folders.last().unwrap();
+    assert_eq!(folder.name, "Light");
+    for id in ["p", "q"] {
+        let page = nav.pages.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(page.title, "Blank");
+        assert_eq!(page.folder_id.as_ref(), Some(&folder.id));
+    }
+    assert_eq!(before, contents(&db)?);
+    Ok(())
+}
+
+#[test]
 fn stale_branches_titles_replacements_and_foreign_pages_block_whole_batch() -> StorageResult<()> {
     for sql in [
         "DELETE FROM pages WHERE id='q'",

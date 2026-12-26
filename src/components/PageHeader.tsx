@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEventHandler } from "react";
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { FolderPlus, Plus, type LucideIcon } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
@@ -40,12 +41,13 @@ const TEMPLATE_OPTIONS: Array<{
 ];
 
 export interface Creation {
+  opener: HTMLButtonElement;
   kind: PageNode["kind"];
   parent?: PageNode;
 }
 
 interface Props {
-  creation?: Creation;
+  creation?: Creation & { session: number };
   onOpen: (creation?: Creation) => void;
   onCreate: (name: string, template: PageTemplateId) => void;
   rootTarget: boolean;
@@ -57,13 +59,13 @@ interface Props {
 export function PageHeader({ creation, onOpen, onCreate, rootTarget, ...drop }: Props) {
   const { t } = useI18n();
   const header = useRef<HTMLDivElement>(null);
-  useDismissMenu(!!creation, header, () => onOpen());
+  useDismissMenu(!!creation, header, () => onOpen(), undefined, creation?.opener);
   const trigger = (kind: Creation["kind"], Icon: LucideIcon) => {
     const label = t(kind === "page" ? "sidebar.newPage" : "sidebar.newFolder");
     const open = kind === creation?.kind && !creation.parent;
     return <PetalTooltip label={label}>
       <button type="button" aria-expanded={open} aria-label={label}
-        onClick={() => onOpen(open ? undefined : { kind })}
+        onClick={event => onOpen(open ? undefined : { kind, opener: event.currentTarget })}
         className="size-5 grid place-items-center rounded-full text-(--ink-secondary) hover:bg-white/80 hover:text-(--accent) aria-expanded:text-(--accent) transition-colors">
         <Icon className="size-3.5" strokeWidth={1.5} />
       </button>
@@ -76,7 +78,7 @@ export function PageHeader({ creation, onOpen, onCreate, rootTarget, ...drop }: 
       {trigger("folder", FolderPlus)}
       {trigger("page", Plus)}
       <AnimatePresence>
-        {creation && <CreateItem key={creation.kind} {...creation} onCreate={onCreate} />}
+        {creation && <CreateItem key={creation.session} {...creation} onCreate={onCreate} />}
       </AnimatePresence>
     </div>
   );

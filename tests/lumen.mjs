@@ -54,6 +54,72 @@ async function answer(page, result) {
   await button(page, "Stop streaming").waitFor({ state: "hidden" });
 }
 
+export async function testCitationVersions(page) {
+  await start(page);
+  await ask(page, "Quartz archive");
+  await answer(page, { answer: "From the archive [1]", operations: [] });
+  const source = page.getByRole("button", { name: "[1] Home / Board / note", exact: true }).first();
+  const changed = page.getByRole("button", { name: "[1] Source changed or removed", exact: true }).first();
+  await source.waitFor();
+  const saved = (await snapshot(page)).chat.messages.at(-1).citations.sources[0];
+  assert.match(saved.contentVersion, /^[0-9a-f]{64}$/);
+  const card = page.locator('[data-card-id="note"]');
+  await button(page, "Edit").click();
+  await button(card, "Hide title").click();
+  await button(card, "Card tint").click();
+  await button(page, "Sakura").click();
+  await page.waitForFunction(() => {
+    const card = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards[0];
+    return card.tint === "sakura" && !card.showTitle && card.updatedAt > 1;
+  });
+  assert.ok(await source.isEnabled());
+  await source.click();
+  const note = card.locator(".petal-prosemirror");
+  await note.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" changed");
+  await changed.waitFor();
+  assert.ok(await changed.isDisabled(), "Live typing must revoke the link before the debounce expires");
+  await page.keyboard.press("ControlOrMeta+z");
+  await source.waitFor();
+  await button(page, "Done").click();
+  await page.waitForFunction(() => {
+    const local = JSON.parse(localStorage.getItem("petaldeck.workspace.v1"));
+    return local.cards[0].data.html === "<p>Quartz archive</p>";
+  });
+
+  const reopen = async mutate => {
+    await page.evaluate(mutate);
+    await page.reload();
+    await button(page, "Toggle Lumen").click();
+    await button(page, "Recent").click();
+    await button(page, "Quartz archive").click();
+    await page.getByRole("log").getByText("From the archive", { exact: false }).waitFor();
+  };
+  await reopen(() => {
+    const key = "petaldeck.workspace.v1";
+    const state = JSON.parse(localStorage.getItem(key));
+    state.cards[0].x = 1;
+    state.cards[0].h += 3;
+    state.cards[0].updatedAt++;
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await source.waitFor();
+  await source.click();
+  await reopen(() => {
+    // Simulate a different snapshot with the same ID and millisecond timestamp.
+    const key = "petaldeck.workspace.v1";
+    const state = JSON.parse(localStorage.getItem(key));
+    state.cards[0].updatedAt = state.chat.messages[1].citations.sources[0].revision;
+    state.cards[0].data.html = "<p>Unrelated</p>";
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await changed.waitFor();
+  await page.waitForTimeout(450);
+  assert.ok(await changed.isDisabled());
+  assert.equal(await source.count(), 0);
+}
+
 export async function testLumen(page) {
   await button(page, "Toggle Lumen").click();
   await editor(page).fill("Private");
@@ -180,6 +246,40 @@ export async function testLumenStaging(page) {
   assert.equal(await button(page, "Apply to Canvas").count(), 0);
 }
 
+export async function testStageReplay(page) {
+  await start(page);
+  await ask(page, "Update note and create a card");
+  await answer(page, { answer: "Check first", operations: [update, create] });
+  await button(page, "Apply to Canvas").waitFor();
+  // A second window applied the proposal, edited the note and then deleted
+  // the newly created card. Replaying it cannot recreate the old UI either.
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const snap = JSON.parse(localStorage.getItem(key));
+    const plan = snap.chat.messages.at(-1).stage;
+    plan.status = "applied";
+    const note = snap.cards.find(c => c.id === "note");
+    Object.assign(note, structuredClone(plan.changes.find(c => c.after.id === "note").after));
+    note.data.html = "<p>Later edit</p>";
+    note.updatedAt++;
+    localStorage.setItem(key, JSON.stringify(snap));
+  });
+  const committed = await snapshot(page);
+  await button(page, "Apply to Canvas").click();
+  await page.getByText("Applied", { exact: true }).waitFor();
+  const canvas = page.locator(".petal-canvas");
+  await canvas.getByText("Later edit", { exact: true }).waitFor();
+  assert.equal(await canvas.getByText("From Lumen", { exact: true }).count(), 0);
+  assert.deepEqual((await snapshot(page)).cards, committed.cards);
+  await button(page, "Edit").click();
+  await canvas.locator('[data-card-id="note"] .petal-prosemirror p').click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" preserved");
+  await page.waitForFunction(() =>
+    JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards
+      .find(c => c.id === "note").data.html === "<p>Later edit preserved</p>");
+}
+
 export async function testLumenConflict(page) {
   await start(page);
   await button(page, "Edit").click();
@@ -234,7 +334,7 @@ export async function testLumenConflict(page) {
 export async function testLumenRecovery(page) {
   await start(page);
   await button(page, "Workspace files").click();
-  await page.getByRole("button", { name: /example\.txt.*Home/ }).click();
+  await page.getByRole("menuitem", { name: /example\.txt.*Home/ }).click();
   await button(page, "Remove attachment example.txt").waitFor();
   await ask(page, "Review the attached document");
   const request = await page.evaluate(() => window.requests.at(-1));

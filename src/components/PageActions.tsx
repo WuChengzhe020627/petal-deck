@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
-import { motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { motion, useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ArrowDown, ArrowUp, FilePlus2, Folder, FolderPlus, Layers } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";

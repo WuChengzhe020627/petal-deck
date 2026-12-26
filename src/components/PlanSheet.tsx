@@ -1,22 +1,73 @@
-import { useEffectEvent, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useIsPresent } from "framer-motion";
+import { Check } from "lucide-react";
 import { panelSpring } from "@/lib/motion";
 import { observePageFade } from "@/lib/cardFade";
 import { observeSize } from "@/lib/observeSize";
+import { restoreFocus } from "@/lib/restoreFocus";
+import { useI18n } from "@/i18n";
 import "./workspacePlan.css";
 
-// Generation may span an OS motion preference change. Subscribe only while
-// the sheet is open and share one live setting across the rail and preview.
-const motionPreference = typeof window === "undefined" ? null : window.matchMedia("(prefers-reduced-motion: reduce)");
-function watchMotion(update: () => void) {
-  motionPreference?.addEventListener("change", update);
-  return () => motionPreference?.removeEventListener("change", update);
+// The parent checkbox owns the state. Keep the mark mounted to animate
+// deselection and mid-transition reversals as well as selection.
+export function PlanTick() {
+  return <span aria-hidden className="plan-tick shrink-0"><Check className="size-3" strokeWidth={1.5} /></span>;
 }
-const noWatch = () => () => {};
-const readMotion = () => motionPreference?.matches ?? true;
 
-export function usePlanMotion(open: boolean) {
-  return useSyncExternalStore(open ? watchMotion : noWatch, readMotion);
+// Outline creation and page organization have the same two-step discard
+// flow. Escape backs out one level, including if the footer changed size.
+export function usePlanReview() {
+  const [step, setStep] = useState<"closed" | "review" | "confirm">("closed");
+  const open = step !== "closed";
+  const confirm = step === "confirm";
+  const reduced = useReducedMotion();
+  const review = useRef<HTMLButtonElement>(null);
+  const discard = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    if (open) return () => review.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  const show = () => setStep("review");
+  const dismiss = () => setStep("closed");
+  function back() {
+    if (!confirm) return dismiss();
+    show();
+    restoreFocus(() => discard.current);
+  }
+
+  return { open, confirm, reduced, review, discard, show, dismiss, back, ask: () => setStep("confirm") };
+}
+
+export function PlanActions({ sheet, busy, prompt, onDiscard, children }: {
+  sheet: ReturnType<typeof usePlanReview>;
+  busy: boolean;
+  prompt: string;
+  onDiscard: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const description = useId();
+  return (
+    <div key={String(sheet.confirm)} className="plan-actions petal-fade-in">
+      {sheet.confirm ? <>
+        <span id={description} className="text-(--danger)">{prompt}</span>
+        <button type="button" className="plan-button" autoFocus aria-describedby={description} onClick={sheet.back}>
+          {t("sidebar.cancel")}
+        </button>
+        <button type="button" className="plan-button plan-danger" disabled={busy}
+          onClick={() => { sheet.show(); onDiscard(); }}>
+          {t("plan.discard")}
+        </button>
+      </> : <>
+        <button ref={sheet.discard} type="button" className="plan-button" disabled={busy} onClick={sheet.ask}>
+          {t("staging.discard")}
+        </button>
+        {children}
+      </>}
+    </div>
+  );
 }
 
 export function Sheet({ children, close, reduced, label }: {
@@ -108,7 +159,7 @@ export function OutlineRow({ title, active, index, onSelect, children }: {
   }, [active, present, index]);
   return (
     <button ref={row} type="button" inert={!present} aria-hidden={!present} aria-label={title}
-      aria-current={active ? "page" : undefined} className="plan-row" onClick={onSelect}>
+      aria-current={active && present ? "page" : undefined} className="plan-row" onClick={onSelect}>
       {children}
     </button>
   );

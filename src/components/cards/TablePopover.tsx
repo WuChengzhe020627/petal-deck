@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { useIsPresent, useReducedMotion } from "framer-motion";
+import { useIsPresent } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
 import { surfaceEasing } from "@/lib/motion";
-import { EditPopover } from "./EditTools";
+import { PetalPopover } from "../ui/PetalPopover";
 
 type Placement = "column" | "cell" | "row";
 
@@ -165,7 +166,7 @@ export function TablePopover({ anchor, placement, children, onClose, position }:
   }
 
   return (
-    <EditPopover
+    <PetalPopover
       anchored
       ref={panel}
       className="petal-matrix-menu fixed z-50 petal-popover petal-scroll overscroll-contain rounded-[15px] p-2 text-[12px] text-(--ink-body) [scrollbar-gutter:stable]"
@@ -175,7 +176,7 @@ export function TablePopover({ anchor, placement, children, onClose, position }:
       }}>
         {children}
       </div>
-    </EditPopover>
+    </PetalPopover>
   );
 }
 

@@ -88,7 +88,7 @@ impl DbState {
         let db_path = stage.path().join(DATABASE);
         // Asset and config writers share the same lock. SQLite's online backup
         // includes committed WAL pages without copying the WAL or SHM files.
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         conn.backup(MAIN_DB, &db_path, None)?;
         // A system editor can have changed a document's size since ingestion.
         // Refresh the snapshot, and fail export if any tracked file is missing.
@@ -172,7 +172,7 @@ impl DbState {
         let stage = tempdir_in(&self.data_dir)?;
         let root = stage.path();
         unpack(input, root)?;
-        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let mut conn = self.lock_connection()?;
         recover(&conn, &self.data_dir)?;
         let source = open_snapshot(&root.join(DATABASE), &conn)?;
         let path = root.join(CONFIG);
@@ -870,7 +870,11 @@ mod tests {
         assert!(upgraded.pages[0].folder_id.is_none());
         source.import_vault_bytes(&fs::read(path)?)?;
         assert!(!source.load_config()?.semantic_search);
-        assert_eq!(source.valid_chunks(vec![hit.id.clone()])?, [hit.id]);
+        let owners = source.valid_chunks(vec![hit.id.clone()])?;
+        assert_eq!(owners.len(), 1);
+        assert_eq!(owners[0].id, hit.id);
+        assert_eq!(owners[0].page_id, hit.page_id);
+        assert_eq!(owners[0].card_id, hit.card_id);
         assert!(source.conn.lock().unwrap().query_row(
             "SELECT model='' AND embedding_blob IS NULL FROM chunks",
             [],

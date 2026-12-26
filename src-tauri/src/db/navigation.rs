@@ -170,7 +170,7 @@ impl DbState {
         }) {
             return Err("Invalid page placement".into());
         }
-        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let count: i64 = tx
             .query_row(
@@ -257,6 +257,18 @@ mod tests {
         nested.id = "invalid".into();
         nested.space_id = "t".into();
         assert!(db.seed_workspace(&[], &[nested], &[]).is_err());
+        let mut wrong = moved.clone();
+        wrong.space_id = "t".into();
+        wrong.folder_id = None;
+        wrong.title = "Wrong owner".into();
+        assert!(db.upsert_page(&wrong).is_err());
+        let mut renamed = moved.clone();
+        renamed.title = "Not committed".into();
+        assert!(db.seed_workspace(&[], &[renamed, wrong], &[]).is_err());
+        let snap = db.load_workspace()?;
+        let after = snap.pages.iter().find(|p| p.id == moved.id).unwrap();
+        assert_eq!(after.title, moved.title);
+        assert_eq!(after.folder_id, moved.folder_id);
         assert_eq!(db.load_workspace()?.pages.len(), 4);
         Ok(())
     }

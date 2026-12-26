@@ -68,10 +68,11 @@ function TreeRow({ children, depth }: { children: ReactNode; depth: number }) {
   );
 }
 
-export function OrganizationTree({ moves, pages, choices, issues, reduced, onSelect }: {
+export function OrganizationTree({ moves, pages, choices, captions, issues, reduced, onSelect }: {
   moves: PageMove[];
   pages: PageRecord[];
   choices: Choices;
+  captions: Map<string, string>;
   issues?: Map<string, MoveIssue>;
   reduced: boolean;
   onSelect: (id: string) => void;
@@ -83,15 +84,16 @@ export function OrganizationTree({ moves, pages, choices, issues, reduced, onSel
     <div className="plan-editor">
       <h3 className="org-heading font-display">{t("organize.structure")}</h3>
       <p className="org-detail mt-1">{t("organize.structureHint")}</p>
+      {captions.size > 0 && <p className="org-detail petal-fade-in">{t("organize.duplicates")}</p>}
       <ul className="org-tree">
         <AnimatePresence initial={false}>
           {rows.map(({ key, depth, folder, page }) => {
             const Icon = folder?.saved ? FolderOpen : FolderPlus;
-            const title = page?.title || t("canvas.untitledPage");
+            const title = (page && (captions.get(page.id) || page.title)) || t("canvas.untitledPage");
             return (
               <motion.li key={key}
                 initial={reduced ? false : { opacity: 0, height: 0, y: 5 }}
-                animate={{ opacity: 1, height: "auto", y: 0 }}
+                animate={{ opacity: 1, height: "auto", y: 0, pointerEvents: "auto" }}
                 exit={{ height: 0, opacity: 0, pointerEvents: "none" }}
                 transition={reduced ? { duration: 0 } : { ...surfaceTransition, opacity: { duration } }}>
                 <TreeRow depth={depth}>

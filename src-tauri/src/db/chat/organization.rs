@@ -1,7 +1,7 @@
 //! A title-based classification has no content-writing capability. The only
 //! allowed workspace mutations are folder additions and exact page placements.
 use super::paths::{valid_path, FolderPart, FolderTree};
-use super::{contains_key, matching_stage, same_json, DbState, StorageResult};
+use super::{contains_key, matching_stage, same_json, update_stage, DbState, StorageResult};
 use crate::db::navigation;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -109,13 +109,13 @@ impl Organization {
             if !tree.matches(page.source.as_deref(), &[])
                 || !tree.matches(page.existing_folder.as_deref(), &page.path)
                 || (page.path.is_empty() && page.source == page.existing_folder)
-                || !destinations.insert((
-                    leaf(&page.existing_folder),
-                    page.path.as_slice(),
-                    page.title.trim(),
-                ))
             {
                 return Ok(false);
+            }
+            // The reviewed batch can contain same-named pages with distinct
+            // identities. Only a page staying at a destination can occupy it.
+            if page.path.is_empty() {
+                destinations.insert((leaf(&page.existing_folder), page.title.trim()));
             }
             selected.insert(page.id.as_str(), page);
         }
@@ -137,7 +137,7 @@ impl Organization {
                     {
                         return Ok(false);
                     }
-                } else if destinations.contains(&(parent.as_deref(), &[][..], title.trim())) {
+                } else if destinations.contains(&(parent.as_deref(), title.trim())) {
                     // A skipped page still occupies its place. Pages actually
                     // moving away may exchange places in this transaction.
                     return Ok(false);
@@ -258,11 +258,7 @@ impl DbState {
             if status != "saved" {
                 next["status"] = Value::String(status.into());
             }
-            if tx.execute(
-                "UPDATE chat_messages SET staging_payload_json=?1 WHERE id=?2 AND role='assistant'",
-                params![next.to_string(), message_id],
-            )? != 1
-            {
+            if !update_stage(&tx, message_id, &next)? {
                 return Ok(conflict());
             }
             let navigation = (status == "applied")

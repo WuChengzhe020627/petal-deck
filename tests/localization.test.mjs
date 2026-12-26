@@ -33,6 +33,9 @@ test("English and Simplified Chinese have the same keys and placeholders", async
       assert.equal(locale.settings.languageChinese, "简体中文");
     }
     assert.equal(translate("zh-CN", "staging.removed", { item: "第 2 行" }), "删除第 2 行");
+    const label = "$& / $` / $' / {target}";
+    assert.equal(translate("en", "flowchartCard.connection", { source: label, target: "End" }),
+      `From ${label} to End`);
   } finally {
     await vite.close();
   }

@@ -29,7 +29,6 @@ export interface SavedChatModel {
 export interface OpenRouterModelOption {
   id: string;
   name: string;
-  contextLength?: number;
 }
 
 export interface FolderRecord {
@@ -198,8 +197,6 @@ export type TileData<T> = T & {
   primaryIndex?: number;
   additional?: (T & { id: string })[];
 };
-export type BookmarkEntry = BookmarkFields & { id: string };
-export type MetricEntry = MetricFields & { id: string };
 export type BookmarkCardData = TileData<BookmarkFields>;
 export type MetricCardData = TileData<MetricFields>;
 

@@ -41,7 +41,29 @@ export async function testPageFolders(page) {
   };
 
   await button("Board", nav).waitFor();
+  const focused = async target => {
+    await target.waitFor();
+    await page.waitForFunction(el => el === document.activeElement, await target.elementHandle());
+  };
+  const title = sidebar.getByRole("textbox", { name: "Page title" });
+  await button("New Page").click();
+  await title.fill("Cancelled draft");
+  // Reopen inside the exit animation, without waiting for a layout frame.
+  await title.evaluate(input => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  await focused(button("New Page"));
+  await page.keyboard.press("Enter");
+  await focused(title);
+  assert.equal(await title.inputValue(), "");
+  await title.press("Escape");
+  await focused(button("New Page"));
   await create("Folder", "Library");
+  await open("Library");
+  await item("New Page").click();
+  await title.fill("Another draft");
+  await title.press("Escape");
+  await focused(button("Folder actions", row("Library")));
   await create("Folder", "Science", "Library");
   await create("Folder", "Light", "Science");
   await create("Page", "Optics", "Light");
@@ -93,6 +115,7 @@ export async function testPageFolders(page) {
   await edit.fill("Physics");
   await edit.press("Enter");
   await waitStored("Optics", "Physics");
+  await focused(button("Rename folder", row("Physics")));
   await move("Physics", "Top level", "Folder");
   await move("Physics", "Move up", "Folder");
   assert.deepEqual((await labels()).slice(0, 2), ["Physics", "Optics"]);
@@ -102,6 +125,11 @@ export async function testPageFolders(page) {
   await button("Cancel", nav).click();
   await button("Science", nav).waitFor();
   await button("Cancel", nav).waitFor({ state: "detached" });
+  await focused(button("Delete folder", row("Science")));
+  await page.keyboard.press("Enter");
+  await focused(button("Cancel", nav));
+  await page.keyboard.press("Escape");
+  await focused(button("Delete folder", row("Science")));
   await row("Science").hover();
   await button("Delete folder", row("Science")).click();
   await button("Delete", nav).click();

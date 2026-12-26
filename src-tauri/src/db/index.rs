@@ -9,7 +9,7 @@ impl DbState {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         let (sql, term) = if query.chars().nth(2).is_some() {
             // A single quoted trigram phrase gives literal substring matches, including
             // punctuation and text without word boundaries. Never interpret FTS operators.
@@ -34,7 +34,7 @@ impl DbState {
     }
 
     pub fn reindex(&self) -> Result<(), String> {
-        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         rebuild_index(&tx, &self.data_dir)?;
         tx.commit().map_err(|e| e.to_string())?;

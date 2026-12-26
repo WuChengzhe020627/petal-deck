@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
   Check,
   ChevronDown,
@@ -9,19 +10,22 @@ import {
   Search,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { useSettingsRequest } from "@/hooks/useSettingsRequest";
 import { selectionSpring } from "@/lib/motion";
 import {
   CURATED_CHAT_MODELS,
   CURATED_EMBEDDING_MODELS,
   embeddingModelName,
-  fetchOpenRouterChatModels,
-  fetchOpenRouterEmbeddingModels,
+  fetchModels,
 } from "@/lib/openrouter";
 import type { OpenRouterModelOption } from "@/types/workspace";
 import { SettingsDrawer } from "./SettingsDrawer";
-import { FilterOption, revealOption } from "./FilterOption";
+import { FilterOption, useFilterSelection, useOptionWindow } from "./FilterOption";
 import { InlineRename } from "./InlineRename";
 import { PetalTooltip } from "./PetalTooltip";
+
+const modelHeight = () => 46;
+const modelKey = (model: OpenRouterModelOption) => model.id;
 
 interface MorphingModelPickerProps {
   ref: React.Ref<HTMLDivElement>;
@@ -58,14 +62,9 @@ export function MorphingModelPicker({
   const listId = `${mode}-options`;
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState(false);
-  const [highlight, setHighlight] = useState(-1);
-  const [fetching, setFetching] = useState(false);
-  const [fetchStatus, setFetchStatus] = useState<"idle" | "ok" | "fallback">(
-    "idle",
-  );
-  const [catalog, setCatalog] = useState<OpenRouterModelOption[]>(
-    mode === "chat" ? CURATED_CHAT_MODELS : CURATED_EMBEDDING_MODELS,
-  );
+  const remote = useSettingsRequest(apiKey, open, signal => fetchModels(mode, apiKey, signal));
+  const fetching = remote.status === "busy";
+  const catalog = remote.value ?? (mode === "chat" ? CURATED_CHAT_MODELS : CURATED_EMBEDDING_MODELS);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -73,27 +72,6 @@ export function MorphingModelPicker({
     setHighlight(-1);
     inputRef.current?.focus({ preventScroll: true });
   }, [open]);
-
-  const handleFetch = async () => {
-    inputRef.current?.focus({ preventScroll: true });
-    setFetching(true);
-    try {
-      const remote =
-        mode === "chat"
-          ? await fetchOpenRouterChatModels(apiKey)
-          : await fetchOpenRouterEmbeddingModels(apiKey);
-      if (remote.length > 0) {
-        setCatalog(remote);
-        setFetchStatus("ok");
-      } else {
-        setFetchStatus("fallback");
-      }
-    } catch {
-      setFetchStatus("fallback");
-    } finally {
-      setFetching(false);
-    }
-  };
 
   // Keep previously chosen remote and custom models available offline.
   const choices = useMemo(() => {
@@ -127,16 +105,13 @@ export function MorphingModelPicker({
                 : id.split("/").pop() || id,
           }
         : null;
-    const options = matches.slice(0, 80);
-    if (custom) options.push(custom);
-    return { options, custom };
+    if (custom) matches.push(custom);
+    return { options: matches, custom };
   }, [choices, mode, query, savedNames]);
 
-  const resultKey = useMemo(() => JSON.stringify(options.map(option => option.id)), [options]);
-  useLayoutEffect(() => {
-    setHighlight(-1);
-    if (listRef.current) listRef.current.scrollTop = 0;
-  }, [resultKey]);
+  const [highlight, setHighlight] = useFilterSelection(options, modelKey);
+  const visible = useOptionWindow(options, listRef, modelHeight, highlight, query, open, 4);
+  useLayoutEffect(() => { setHighlight(-1); }, [query]);
 
   const dismiss = () => {
     onOpenChange(false);
@@ -173,7 +148,6 @@ export function MorphingModelPicker({
           ? last
           : highlight - 1;
     setHighlight(next);
-    revealOption(listRef.current, `${listId}-${next}`);
   };
 
   return (
@@ -285,7 +259,7 @@ export function MorphingModelPicker({
                   aria-expanded={open}
                   aria-controls={listId}
                   aria-activedescendant={
-                    highlight >= 0 ? `${listId}-${highlight}` : undefined
+                    visible.activeMounted ? `${listId}-${highlight}` : undefined
                   }
                   autoComplete="off"
                   spellCheck={false}
@@ -297,25 +271,29 @@ export function MorphingModelPicker({
                 />
                 <span
                   role="status"
-                  className="text-[11px] text-(--ink-secondary) tabular-nums shrink-0"
+                  className="text-[11px] text-(--ink-secondary) tabular-nums text-right min-w-[88px] shrink-0"
                 >
-                  {fetchStatus === "ok" &&
-                    t("settings.fetchedCount", { count: catalog.length })}
-                  {fetchStatus === "fallback" && t("settings.fetchFailed")}
+                  <span key={remote.status} className="petal-fade-in">
+                    {remote.status === "ok" && t("settings.fetchedCount", { count: catalog.length })}
+                    {remote.status === "failed" && t("settings.fetchFailed")}
+                  </span>
                 </span>
                 <button
                   type="button"
                   disabled={fetching}
-                  onClick={() => void handleFetch()}
-                  className="h-6 px-2 rounded-[7px] bg-white border border-(--card-border) hover:border-(--accent)/40 text-[11.5px] font-medium text-(--ink-body) inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                  onClick={() => {
+                    inputRef.current?.focus({ preventScroll: true });
+                    void remote.run();
+                  }}
+                  className="h-6 px-2 w-[94px] justify-center rounded-[7px] bg-white border border-(--card-border) hover:border-(--accent)/40 text-[11.5px] font-medium text-(--ink-body) inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 >
                   <RefreshCw
-                    className={`w-3 h-3 text-(--accent) ${fetching ? "animate-spin" : ""}`}
+                    className={`w-3 h-3 text-(--accent) ${fetching ? "motion-safe:animate-spin" : ""}`}
                     strokeWidth={1.5}
                   />
-                  {fetching
-                    ? t("settings.fetchingModels")
-                    : t("settings.fetchModels")}
+                  <span className="petal-fade-in" key={String(fetching)}>
+                    {t(fetching ? "settings.fetchingModels" : "settings.fetchModels")}
+                  </span>
                 </button>
               </div>
               <div className="petal-divider mx-3" />
@@ -327,8 +305,9 @@ export function MorphingModelPicker({
                 aria-label={t(mode === "chat" ? "settings.chatModelsLabel" : "settings.embeddingModelLabel")}
                 aria-multiselectable={mode === "chat"}
                 tabIndex={-1}
+                onScroll={visible.onScroll}
                 onMouseLeave={() => setHighlight(-1)}
-                style={{ overflowY: "scroll" }}
+                style={{ overflowY: "scroll", overflowAnchor: "none" }}
                 className="relative flex flex-col gap-0.5 h-[150px] [@media(max-height:855px)]:h-[102px] petal-scroll [scrollbar-gutter:stable_both-edges] overscroll-contain bg-white p-1"
               >
                 {!options.length && (
@@ -336,12 +315,15 @@ export function MorphingModelPicker({
                     {t("settings.noModelResults")}
                   </div>
                 )}
+                {visible.before}
                 <AnimatePresence initial={false} mode="popLayout">
-                  {options.map((opt, index) => {
+                  {visible.rows.map((opt, localIndex) => {
+                    const index = visible.first + localIndex;
                     const selected = selectedId === opt.id || existingIds.includes(opt.id);
                     return (
                       <FilterOption
                         key={opt.id}
+                        row={visible.row(index)}
                         id={`${listId}-${index}`}
                         selected={selected}
                         onHover={() => setHighlight(index)}
@@ -359,6 +341,7 @@ export function MorphingModelPicker({
                     );
                   })}
                 </AnimatePresence>
+                {visible.after}
               </div>
             </SettingsDrawer>
           )}

@@ -43,6 +43,18 @@ pub struct Hit {
     pub content: String,
 }
 
+// The caller must compare the complete owner, even if two cards refer to
+// the same file. Do not return the text layer during historical checks.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkOwner {
+    pub id: String,
+    pub space_id: String,
+    pub page_id: String,
+    pub card_id: String,
+    pub asset_id: Option<String>,
+}
+
 #[derive(Serialize, Debug)]
 pub struct Retrieval {
     pub hits: Vec<Hit>,
@@ -160,10 +172,16 @@ const LIVE: &str = "FROM chunks k
 // An explicitly attached document can supply excerpts from several passages.
 // Bind the complete text layer to this particular reference, including when
 // the same file is shared by copies of its original media card.
-fn file_revision(conn: &Connection, card: &str, asset: &str) -> rusqlite::Result<Option<String>> {
+fn file_revision(
+    conn: &Connection,
+    card: &str,
+    asset: &str,
+) -> rusqlite::Result<Option<ChunkOwner>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT a.rel_path, a.extracted_text FROM assets a
+        "SELECT a.rel_path, a.extracted_text, p.space_id, c.page_id FROM assets a
          JOIN card_assets ca ON ca.asset_id=a.id
+         JOIN cards c ON ca.card_id=c.id
+         JOIN pages p ON p.id=c.page_id
          WHERE ca.card_id=?1 AND a.id=?2",
     )?;
     let mut rows = stmt.query([card, asset])?;
@@ -174,12 +192,19 @@ fn file_revision(conn: &Connection, card: &str, asset: &str) -> rusqlite::Result
     if text.trim().is_empty() || media::asset_type(Path::new(row.get_ref(0)?.as_str()?)).is_none() {
         return Ok(None);
     }
-    Ok(Some(format!(
+    let id = format!(
         "file:{}:{}:{}",
         URL_SAFE_NO_PAD.encode(card),
         URL_SAFE_NO_PAD.encode(asset),
         URL_SAFE_NO_PAD.encode(Sha256::digest(text.as_bytes())),
-    )))
+    );
+    Ok(Some(ChunkOwner {
+        id,
+        space_id: row.get(2)?,
+        page_id: row.get(3)?,
+        card_id: card.to_owned(),
+        asset_id: Some(asset.to_owned()),
+    }))
 }
 
 fn file_owner(id: &str) -> Option<(String, String)> {
@@ -230,7 +255,7 @@ impl DbState {
         page_id: Option<&str>,
         model: &str,
     ) -> Result<Vec<PendingChunk>, String> {
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         if !self.active_embedding(model)? {
             return Ok(Vec::new());
         }
@@ -260,9 +285,9 @@ impl DbState {
             .map_err(|e| e.to_string())
     }
 
-    pub fn store_embeddings(&self, model: &str, rows: Vec<Embedding>) -> Result<(), String> {
+    pub fn store_embeddings(&self, model: &str, rows: Vec<Embedding>) -> Result<usize, String> {
         let Some(first) = rows.first() else {
-            return Ok(());
+            return Ok(0);
         };
         let dimensions = first.vector.len();
         if rows.len() > BATCH
@@ -272,23 +297,23 @@ impl DbState {
         {
             return Err("Invalid embedding batch".into());
         }
-        let mut conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let mut conn = self.lock_connection()?;
         if !self.active_embedding(model)? {
-            return Ok(());
+            return Ok(0);
         }
         let prefix = format!("{}:", self.embedding_generation.load(Ordering::Relaxed));
         if rows.iter().all(|row| !row.id.starts_with(&prefix)) {
-            return Ok(());
+            return Ok(0);
         }
         if vector_format(&conn)?
             .is_some_and(|(stored, bytes)| stored != model || bytes != (dimensions * 4) as i64)
         {
-            // A changed service can return a fresh width under the same ID.
-            // Invalidate outstanding jobs, then retry against an empty cache.
-            self.reset_vectors(&conn)?;
-            return Ok(());
+            // A late or inconsistent batch must not erase a working index.
+            // Stop this pass. A subsequent query can confirm a new width.
+            return Ok(0);
         }
         let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut written = 0;
         {
             let mut update = tx
                 .prepare_cached(
@@ -301,30 +326,34 @@ impl DbState {
                     continue;
                 };
                 let bytes: Vec<u8> = row.vector.into_iter().flat_map(f32::to_le_bytes).collect();
-                update
+                written += update
                     .execute(params![model, bytes, id])
                     .map_err(|e| e.to_string())?;
             }
         }
-        tx.commit().map_err(|e| e.to_string())
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(written)
     }
 
     pub fn asset_revision(&self, card_id: &str, asset_id: &str) -> Result<String, String> {
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         file_revision(&conn, card_id, asset_id)
             .map_err(|e| e.to_string())?
+            .map(|source| source.id)
             .ok_or_else(|| "Missing attachment text".into())
     }
 
-    pub fn valid_chunks(&self, ids: Vec<String>) -> Result<Vec<String>, String> {
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+    pub fn valid_chunks(&self, ids: Vec<String>) -> Result<Vec<ChunkOwner>, String> {
+        let conn = self.lock_connection()?;
         let mut stmt = conn
-            .prepare_cached(&format!("SELECT 1 {LIVE} AND k.id=?1"))
+            .prepare_cached(&format!(
+                "SELECT k.space_id,k.page_id,k.card_id,k.asset_id {LIVE} AND k.id=?1"
+            ))
             .map_err(|e| e.to_string())?;
         let mut valid = Vec::new();
         let mut files = HashMap::new();
         for id in ids {
-            let current = if let Some(owner) = file_owner(&id) {
+            if let Some(owner) = file_owner(&id) {
                 let revision = match files.entry(owner) {
                     Entry::Occupied(e) => e.into_mut(),
                     Entry::Vacant(e) => {
@@ -334,12 +363,23 @@ impl DbState {
                         e.insert(revision)
                     }
                 };
-                revision.as_ref() == Some(&id)
-            } else {
-                stmt.exists([&id]).map_err(|e| e.to_string())?
-            };
-            if current {
-                valid.push(id);
+                if let Some(source) = revision.as_ref().filter(|s| s.id == id) {
+                    valid.push(source.clone());
+                }
+            } else if let Some(source) = stmt
+                .query_row([&id], |row| {
+                    Ok(ChunkOwner {
+                        id: id.clone(),
+                        space_id: row.get(0)?,
+                        page_id: row.get(1)?,
+                        card_id: row.get(2)?,
+                        asset_id: row.get(3)?,
+                    })
+                })
+                .optional()
+                .map_err(|e| e.to_string())?
+            {
+                valid.push(source);
             }
         }
         Ok(valid)
@@ -365,7 +405,7 @@ impl DbState {
         model: &str,
         vector: Vec<f32>,
     ) -> Result<Retrieval, String> {
-        let conn = self.conn.lock().map_err(|_| "Database lock poisoned")?;
+        let conn = self.lock_connection()?;
         let keywords = keyword_matches(&conn, page_id, query).map_err(|e| e.to_string())?;
         let mut partial = false;
         let mut fallback = !vector.is_empty();
