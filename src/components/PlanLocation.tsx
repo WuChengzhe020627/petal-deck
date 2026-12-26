@@ -1,10 +1,12 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { AnimatePresence } from "framer-motion";
-import { Check, ChevronDown, Folder, FolderOpen, FolderPlus, Layers, Search } from "lucide-react";
+import { Check, ChevronDown, CornerDownRight, Folder, FolderOpen, FolderPlus, Layers, Search, X } from "lucide-react";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
 import { useI18n } from "@/i18n";
 import { observeSize } from "@/lib/observeSize";
-import { sameTrail, type FolderTrail } from "@/lib/planFolders";
+import {
+  availableLevels, sameDestination, sameTrail, validFolderPart, type FolderTrail, type PlacementIssue,
+} from "@/lib/planFolders";
 import type { PlanPage, WorkspacePlan } from "@/lib/workspacePlan";
 import type { FolderRecord } from "@/types/workspace";
 import { orderedTree } from "./pageOrder";
@@ -52,19 +54,23 @@ export function folderChoices(folders: FolderRecord[] = [], commands: string[] =
   return choices;
 }
 
-export function locationName(page: PlanPage, choices: Map<string, Choice>, root: string) {
-  const trail = page.existingFolder;
-  if (!trail) return page.path.join(" / ") || root;
+function parentName(trail: FolderTrail, choices: Map<string, Choice>) {
   const choice = choices.get(trail.at(-1)!.id);
   return choice && sameTrail(choice.trail, trail) ? choice.label : trailName(trail);
 }
 
+export function locationName(page: PlanPage, choices: Map<string, Choice>, root: string) {
+  return page.existingFolder
+    ? [parentName(page.existingFolder, choices), ...page.path].join(" › ")
+    : page.path.join(" / ") || root;
+}
+
 // Keep the destination visible even when its ancestors are too long for the
 // rail. Derive the split from the actual branch, not punctuation in a name.
-export function FolderLabel({ label, trail }: { label: string; trail?: FolderTrail }) {
-  if (!trail || trail.length < 2) return <span className="block truncate">{label}</span>;
-  const parent = trailName(trail.slice(0, -1));
+export function FolderLabel({ label, trail, path }: { label: string; trail?: FolderTrail; path?: string[] }) {
+  if (!trail || (trail.length < 2 && !path?.length)) return <span className="block truncate">{label}</span>;
   const divider = " › ";
+  const parent = path?.length ? label.slice(0, -divider.length - path.at(-1)!.length) : trailName(trail.slice(0, -1));
   return (
     <span className="flex min-w-0 items-baseline">
       <span className="truncate">{parent}</span>
@@ -76,18 +82,69 @@ export function FolderLabel({ label, trail }: { label: string; trail?: FolderTra
 
 type Location = Pick<PlanPage, "path" | "existingFolder">;
 
+function SubfolderField({ path, previous, invalid, onChange, onFinish }: {
+  path: string[];
+  previous: string[];
+  invalid: boolean;
+  onChange: (value: string[]) => void;
+  onFinish: () => void;
+}) {
+  const { t } = useI18n();
+  const input = useRef<HTMLInputElement>(null);
+  const before = useRef(path);
+  const filled = !!path.length;
+  return (
+    <div className="plan-subfolder flex items-center gap-2 pt-2 pl-2 pr-1 pb-1">
+      <CornerDownRight className="size-4 shrink-0 text-(--ink-muted)" strokeWidth={1.5} />
+      <div className="plan-input petal-field flex min-h-10 flex-1 items-center gap-2 px-3">
+        <FolderPlus className="size-4 shrink-0 text-(--accent)" strokeWidth={1.5} />
+        <input ref={input} type="text" aria-label={t("plan.subpath")} value={path.join("/")}
+          autoComplete="off" placeholder={t("plan.subpathPlaceholder")} aria-invalid={invalid}
+          onFocus={() => { before.current = path; }}
+          onChange={e => onChange(e.target.value ? e.target.value.split("/") : [])}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229 || !["Escape", "Enter"].includes(e.key)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.key === "Escape") onChange(before.current);
+            onFinish();
+          }} />
+        {filled ? (
+          <PetalTooltip key="clear" label={t("plan.clearSubpath")}>
+            <button type="button" className="plan-icon shrink-0 petal-fade-in" aria-label={t("plan.clearSubpath")}
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => { input.current?.focus({ preventScroll: true }); onChange([]); }}>
+              <X className="size-3.5" strokeWidth={1.5} />
+            </button>
+          </PetalTooltip>
+        ) : previous.length > 0 && (
+          <PetalTooltip key="reuse" label={previous.join(" / ")}>
+            <button type="button" className="plan-share whitespace-nowrap petal-fade-in"
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => { input.current?.focus({ preventScroll: true }); onChange(previous); }}>
+              {t("plan.reusePath")}
+            </button>
+          </PetalTooltip>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface Props {
   page: PlanPage;
   draft: WorkspacePlan;
   choices: Map<string, Choice>;
+  issue?: PlacementIssue;
   onChange: (plan: WorkspacePlan) => void;
 }
 
-export function PlanLocation({ page, draft, choices, onChange }: Props) {
+export function PlanLocation({ page, draft, choices, issue, onChange }: Props) {
   const { t } = useI18n();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLDivElement>(null);
+  const child = useRef<HTMLDivElement>(null);
   const path = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -96,12 +153,16 @@ export function PlanLocation({ page, draft, choices, onChange }: Props) {
   const [highlight, setHighlight] = useState(-1);
   const [start, setStart] = useState(0);
   const [undo, setUndo] = useState<Map<string, Location>>();
+  const [previous, setPrevious] = useState<string[]>([]);
   const existing = page.existingFolder;
+  const levels = availableLevels(existing);
+  const showChild = !!existing && (levels > 0 || page.path.length > 0);
   const canChoose = !draft.target.fresh && (choices.size > 0 || !!existing);
-  const current = locationName(page, choices, t("sidebar.root"));
+  const current = existing ? parentName(existing, choices) : "";
   const selected = existing && choices.get(existing.at(-1)!.id);
   const canShare = existing && sameTrail(selected?.trail, existing) &&
-    draft.pages.some(p => !sameTrail(p.existingFolder, existing));
+    draft.pages.some(p => !sameDestination(p, page));
+  const invalid = issue === "planFolderTaken" || issue === "planPathDepth" || issue === "planPathInvalid";
   const results = useMemo(() => {
     if (!open) return [];
     const terms = query.trim().toLowerCase().split(/[\s/›]+/).filter(Boolean);
@@ -134,22 +195,44 @@ export function PlanLocation({ page, draft, choices, onChange }: Props) {
 
   useDismissMenu(open, field, setOpen);
   useLayoutEffect(() => {
-    if (!open) return;
-    search.current?.focus({ preventScroll: true });
+    if (!open && !showChild) return;
+    if (open) search.current?.focus({ preventScroll: true });
     const el = field.current!;
+    const sub = child.current;
     const pane = el.closest<HTMLElement>(".plan-pane");
     if (!pane) return;
-    // Reveal the drawer in its own scroll area, including on short displays.
-    // Only follow the growing edge while the drawer is opening.
+    // Track the growing picker, then keep the focused destination above the
+    // footer when resizing. Never follow a normal wheel scroll.
     const reveal = () => {
       const rect = el.getBoundingClientRect();
       const bounds = pane.getBoundingClientRect();
-      const shift = Math.min(rect.bottom - bounds.bottom + 10, rect.top - bounds.top - 8);
-      if (shift > 0) pane.scrollTop += shift;
+      if (open) {
+        const shift = Math.min(rect.bottom - bounds.bottom + 10, rect.top - bounds.top - 8);
+        if (shift > 0) pane.scrollTop += shift;
+        return;
+      }
+      // Closing the picker restores focus to its trigger. Leave that anchor
+      // still, even when there is now more room to centre the two fields.
+      if (!sub?.contains(document.activeElement)) return;
+      const pair = sub.getBoundingClientRect();
+      const bottom = pair.bottom;
+      const top = bottom - rect.top + 16 <= bounds.height ? rect.top : pair.top;
+      if (bottom <= bounds.bottom - 8 && top >= bounds.top + 4) return;
+      const gap = Math.max(0, Math.min(30, Math.floor((bounds.height - bottom + top) / 2)));
+      if (bottom > bounds.bottom - gap) pane.scrollTop += bottom - bounds.bottom + gap;
+      else if (top < bounds.top + gap) pane.scrollTop += top - bounds.top - gap;
     };
     reveal();
-    return observeSize(el, reveal);
-  }, [open]);
+    const stops = [observeSize(el, reveal), observeSize(pane, reveal)];
+    if (sub && !open) {
+      stops.push(observeSize(sub, reveal));
+      sub.addEventListener("focusin", reveal);
+    }
+    return () => {
+      stops.forEach(stop => stop());
+      sub?.removeEventListener("focusin", reveal);
+    };
+  }, [open, showChild]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -169,7 +252,7 @@ export function PlanLocation({ page, draft, choices, onChange }: Props) {
       setUndo(undefined);
     } else if (canShare) {
       setUndo(new Map(draft.pages.map(p => [p.id, { path: p.path, existingFolder: p.existingFolder }])));
-      onChange({ ...draft, pages: draft.pages.map(p => ({ ...p, existingFolder: existing, path: [] })) });
+      onChange({ ...draft, pages: draft.pages.map(p => ({ ...p, existingFolder: existing, path: page.path })) });
     }
   }
 
@@ -181,7 +264,23 @@ export function PlanLocation({ page, draft, choices, onChange }: Props) {
 
   function choose(option: (typeof results)[number]) {
     const editPath = option.key === "new";
-    if (option.key !== selectedKey) change({ existingFolder: option.trail, path: [] });
+    if (option.key !== selectedKey) {
+      // A suggested root path only becomes a relative path on explicit reuse.
+      // Changing the parent of an already reviewed subpath keeps that subpath.
+      let relative = page.path;
+      if (option.trail) {
+        // If the user explicitly picked the conflicting child in the tree,
+        // only the remaining suffix is still new. Never auto-select a match.
+        const depth = existing?.length ?? 0;
+        const extra = option.trail.slice(depth);
+        if ((!existing || sameTrail(existing, option.trail.slice(0, depth))) &&
+            extra.every((f, i) => f.name.trim() === page.path[i]?.trim())) {
+          relative = page.path.slice(extra.length);
+        }
+        if (!existing) setPrevious(relative.map(s => s.trim()));
+      }
+      change({ existingFolder: option.trail, path: option.trail && existing ? relative : [] });
+    }
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
     if (editPath || !choices.size) requestAnimationFrame(() => path.current?.focus({ preventScroll: true }));
@@ -207,7 +306,7 @@ export function PlanLocation({ page, draft, choices, onChange }: Props) {
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <span className="text-(--ink-secondary)">{t(canChoose ? "plan.location" : "plan.path")}</span>
         {(canShare || undo) && (
-          <button type="button" className="plan-share petal-fade-in" onClick={share}>
+          <button type="button" className="plan-share petal-fade-in" disabled={!undo && invalid} onClick={share}>
             <span key={String(!!undo)} className="petal-fade-in">{t(undo ? "plan.undoAll" : "plan.allHere")}</span>
           </button>
         )}
@@ -226,7 +325,7 @@ export function PlanLocation({ page, draft, choices, onChange }: Props) {
             <>
               <Folder className="size-4 shrink-0 text-(--accent)" strokeWidth={1.5} />
               <input ref={path} type="text" className="flex-1 petal-fade-in" aria-label={t("plan.path")}
-                value={page.path.join("/")} placeholder={t("sidebar.root")}
+                value={page.path.join("/")} placeholder={t("sidebar.root")} aria-invalid={invalid}
                 onFocus={() => setOpen(false)}
                 onChange={e => change({ path: e.target.value ? e.target.value.split("/") : [] })} />
             </>
@@ -296,8 +395,19 @@ export function PlanLocation({ page, draft, choices, onChange }: Props) {
           </AnimatePresence>
         </div>
       </div>
+      <AnimatePresence initial={false}>
+        {showChild && (
+          <SettingsDrawer ref={child} className="plan-subfolder-drawer -mr-1">
+            <SubfolderField path={page.path} invalid={invalid}
+              previous={previous.length <= levels && previous.every(validFolderPart) ? previous : []}
+              onFinish={() => trigger.current?.focus({ preventScroll: true })}
+              onChange={path => change({ existingFolder: existing, path })} />
+          </SettingsDrawer>
+        )}
+      </AnimatePresence>
       <span key={String(!!existing)} className="block mt-1.5 text-(--ink-muted) text-[11.5px] petal-fade-in">
-        {t(existing ? "plan.selectedHint" : canChoose ? "plan.locationHint" : "plan.pathHint")}
+        {existing ? t(!levels ? "plan.deepest" : levels === 1 ? "plan.lastLevel" : "plan.selectedHint", { levels })
+          : t(canChoose ? "plan.locationHint" : "plan.pathHint")}
       </span>
     </div>
   );

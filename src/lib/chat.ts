@@ -5,7 +5,7 @@ import { deletionCount, mergeStage, stageMatches, validStage, type Stage } from 
 import { webSource, type WebSource } from "./lumenWeb";
 import { markdownBlocks } from "./markdown";
 import { appendWorkspace, canRevisePlan, planConflict, validWorkspacePlan, type WorkspacePlan } from "./workspacePlan";
-import { sameTrail } from "./planFolders";
+import { sameDestination } from "./planFolders";
 
 export type Scope = "page" | "global";
 export interface Session {
@@ -192,8 +192,8 @@ export async function reviseWorkspacePlan(messageId: string, expected: Workspace
   const { snap, chat } = history();
   const message = chat.messages.find(m => m.id === messageId && m.role === "assistant");
   if (!message || JSON.stringify(message.stage) !== JSON.stringify(expected)) return "conflict";
-  const selecting = next.pages.some(p => p.existingFolder && !expected.pages.some(prior =>
-    prior.id === p.id && sameTrail(prior.existingFolder, p.existingFolder)));
+  const selecting = next.pages.some(p => !expected.pages.some(prior =>
+    prior.id === p.id && prior.title === p.title && sameDestination(prior, p)));
   if ((selecting || next.attempts > expected.attempts) && planConflict(next, snap)) return "conflict";
   message.stage = next;
   writeLocalSnapshot({ ...snap, chat });

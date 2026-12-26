@@ -494,6 +494,21 @@ export async function testPlanFolderChoice(page) {
   await root.getByRole("option", { name: "Repeat · 2" }).waitFor();
   await root.getByRole("option", { name: "Repeat · 3" }).waitFor();
   assert.equal(await root.getByRole("option", { name: "Repeat · 1", exact: true }).count(), 1);
+  // Restore a filtered result while the same DOM node is still fading out.
+  // A real pointer click must reach it, even if its keyboard handler works.
+  await search.evaluate(async input => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    function type(value) {
+      set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    type("Logs");
+    await new Promise(requestAnimationFrame);
+    type("Repeat");
+  });
+  await root.getByRole("option", { name: "Repeat · 2", exact: true }).click();
+  await toggle.getByText("Repeat · 2", { exact: true }).waitFor();
+  await toggle.click();
   await search.fill("Top level");
   await root.getByRole("option", { name: "Top level · 1", exact: true }).waitFor();
   await search.press("Escape");
@@ -627,5 +642,211 @@ export async function testPlanFolderRestore(page) {
   assert.equal(after.pages.length, before.pages.length + 1);
   assert.deepEqual(after.spaces, before.spaces);
   assert.deepEqual(planOf(after).pages[0].cards, planOf(before).pages[0].cards);
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+}
+
+// Measure the child row itself. The parent picker is also closing, so its
+// outer height alone would not prove the subfolder has an exit transition.
+async function chooseWithMotion(root, name, entering) {
+  await chooseFolder(root).click();
+  await findFolder(root).fill(name);
+  const row = root.getByRole("option", { name, exact: true });
+  const frames = await row.evaluate(async el => {
+    const view = el.closest(".plan-editor");
+    const sample = () => {
+      const panel = view.querySelector(".plan-subfolder-drawer");
+      return [panel?.getBoundingClientRect().height ?? 0, panel?.inert ?? true];
+    };
+    const values = [sample()];
+    el.click();
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      values.push(sample());
+    } while (performance.now() - start < 500);
+    return values;
+  });
+  if (!entering) {
+    assert.ok(frames.some(([height, inert]) => height > 1 && inert), "Exiting inputs must be inert");
+    frames.reverse();
+  }
+  assert.equal(frames[0][0], 0);
+  assert.ok(frames.at(-1)[0] > 35);
+  assert.ok(frames.some(([h]) => h > 1 && h < frames.at(-1)[0] - 1), "Missing child row transition");
+}
+
+export async function testPlanSubfolders(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.reload();
+  await page.locator(".petal-splash").waitFor({ state: "detached" });
+  await pricedModel(page);
+  await start(page);
+  await page.setViewportSize({ width: 940, height: 620 });
+  const root = dialog(page);
+  const original = canvasOf(await snapshot(page));
+  const prompt = "/pages Add two new field guides";
+  await proposal(page, prompt, draft([
+    outline("Habitat", ["Proposed", "Trip"], "Describe habitats"),
+    outline("Calls", ["Separate"], "Describe calls"),
+  ]));
+  await button(page, "Review plan").click();
+  const subpath = field(root, "New subfolder path");
+  await chooseWithMotion(root, "Private / Lab › Spring", true);
+  assert.equal(await subpath.inputValue(), "");
+  await button(root, "Reuse path").click();
+  assert.equal(await subpath.inputValue(), "Proposed/Trip");
+  await button(root, "Clear subfolder path").click();
+  assert.equal(await subpath.inputValue(), "");
+  await chooseWithMotion(root, "Top level", false);
+  await pickFolder(root, "Private / Lab › Spring");
+  await subpath.fill("Filed/Next");
+  await root.getByText(/This folder already exists/).waitFor();
+  assert.ok(await button(root, "Generate pages").isDisabled());
+  assert.ok(await button(root, "Use for all pages").isDisabled());
+  await pickFolder(root, "Private / Lab › Spring › Filed");
+  assert.equal(await subpath.inputValue(), "Next");
+  assert.equal(await subpath.getAttribute("aria-invalid"), "false");
+  await subpath.fill("No//Name");
+  await root.getByText(/Remove any empty levels/).waitFor();
+  assert.ok(await button(root, "Save changes").isDisabled());
+  assert.equal(await subpath.getAttribute("aria-invalid"), "true");
+  assert.ok(await button(root, "Use for all pages").isDisabled());
+  await subpath.press("Escape");
+  assert.equal(await subpath.inputValue(), "Next");
+  assert.ok(await chooseFolder(root).evaluate(el => el === document.activeElement));
+  await pickFolder(root, "Private / Lab › Spring");
+  await subpath.fill("Season/May");
+  await page.setViewportSize({ width: 582, height: 492 });
+  await page.waitForFunction(() => {
+    const view = document.querySelector(".plan-pane")?.getBoundingClientRect();
+    const parent = document.querySelector(".plan-location")?.getBoundingClientRect();
+    const child = document.querySelector(".plan-subfolder input");
+    return view && parent && child && child === document.activeElement && parent.top >= view.top &&
+      child.getBoundingClientRect().bottom <= view.bottom - 8;
+  });
+  await page.setViewportSize({ width: 940, height: 620 });
+  await subpath.press("Enter");
+  const trail = "Private / Lab › Spring › Season › May";
+  const all = button(root, "Use for all pages");
+  await all.click();
+  const pathCount = () => root.locator(".plan-list li").filter({ hasText: trail }).count();
+  assert.equal(await pathCount(), 2);
+  await button(root, "Undo folder change").click();
+  assert.equal(await pathCount(), 1);
+  await root.locator(".plan-list").getByText("Separate", { exact: true }).waitFor();
+  await all.click();
+  await savePath(page, "branch", 1);
+  const saved = await snapshot(page);
+  assert.deepEqual(canvasOf(saved), original);
+  assert.ok(planOf(saved).pages.every(p => p.path.join("/") === "Season/May"));
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
+  await reopen(page, prompt);
+  assert.equal(await subpath.inputValue(), "Season/May");
+  await button(root, "Generate pages").click();
+  await pendingPage(page, 1, /Describe habitats/);
+  await answer(page, { answer: "", operations: [note("Trees", "Open forest")] });
+  await pendingPage(page, 2, /Describe calls/);
+  await answer(page, { answer: "", operations: [note("Chirps", "Quiet chirps")] });
+  await button(root, "Apply plan").waitFor();
+  await root.getByText(/2 new folders/).waitFor();
+  const generated = planOf(await snapshot(page));
+  assert.doesNotMatch(JSON.stringify(await page.evaluate(() => window.requests)),
+    /existingFolder|Private \/ Lab|Spring|Season|May|Proposed|Separate/);
+  await button(root, "Habitat").click();
+  await root.locator(".plan-pane").getByText(trail, { exact: true }).waitFor();
+  await button(root, "Calls").click();
+  await root.getByText("Quiet chirps", { exact: true }).waitFor();
+  await button(root, "Edit plan").click();
+  await pickFolder(root, "Logs › Spring");
+  assert.equal(await subpath.inputValue(), "Season/May");
+  await savePath(page, "other-branch", 1);
+  await button(root, "Preview").click();
+  await root.locator(".plan-pane").getByText("Logs › Spring › Season › May", { exact: true }).waitFor();
+  await root.getByText(/4 new folders/).waitFor();
+  await button(root, "Apply plan").click();
+  await page.getByRole("heading", { name: "Habitat", exact: true }).waitFor();
+  const after = await snapshot(page);
+  const folders = after.spaces[0].folders;
+  const old = original.spaces[0].folders;
+  assert.deepEqual(folders.slice(0, old.length), old);
+  assert.equal(folders.length, old.length + 4);
+  assert.deepEqual(after.pages.slice(0, original.pages.length), original.pages);
+  assert.deepEqual(after.cards.slice(0, original.cards.length), original.cards);
+  const parents = after.pages.slice(-2).map(p => {
+    const month = folders.find(f => f.id === p.folderId);
+    const season = folders.find(f => f.id === month.parentId);
+    assert.equal(month.name, "May");
+    assert.equal(season.name, "Season");
+    return season.parentId;
+  });
+  assert.deepEqual(parents, ["branch", "other-branch"]);
+  assert.deepEqual(after.cards.slice(-2), generated.pages.flatMap(p => p.cards));
+  assert.equal(planOf(after).spentMicros, generated.spentMicros);
+  assert.equal(await page.evaluate(() => window.requests.length), 2);
+}
+
+export async function testPlanSubfolderConflict(page) {
+  await pricedModel(page);
+  await start(page);
+  const root = dialog(page);
+  const prompt = "/pages New archive pages";
+  await proposal(page, prompt, draft([
+    outline("Kept", [], "Describe optics"), outline("Reading", [], "Short reading"),
+  ]));
+  await button(page, "Review plan").click();
+  const input = field(root, "New subfolder path");
+  const deep = n => Array.from({ length: n }, (_, i) => "Depth" + (i + 1)).join(" › ");
+  await pickFolder(root, deep(64));
+  await root.getByText(/deepest level/).waitFor();
+  assert.equal(await input.count(), 0);
+  await pickFolder(root, deep(61));
+  await input.fill("One/Two/Three/Four");
+  await root.getByText(/64 overall/).waitFor();
+  assert.ok(await button(root, "Generate pages").isDisabled());
+  await input.fill("One/Two/Three");
+  await root.getByText(/64 overall/).waitFor({ state: "hidden" });
+  await button(root, "Clear subfolder path").click();
+  await pickFolder(root, "Private / Lab › Spring");
+  await root.getByText(/A page with this title already exists/).waitFor();
+  await input.fill("Archive");
+  await button(root, "Use for all pages").click();
+  await button(root, "Generate pages").click();
+  await pendingPage(page, 2, /Describe optics/);
+  await answer(page, { answer: "", operations: [note("Prism", "White light")] });
+  await pendingPage(page, 3, /Short reading/);
+  await answer(page, { answer: "", operations: [note("Optics", "Light bends")] });
+  await button(root, "Apply plan").waitFor();
+  await root.getByText(/1 new folder/).waitFor();
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const data = JSON.parse(localStorage.getItem(key));
+    data.spaces[0].folders.push({ id: "racing", name: "Archive", parentId: "branch" });
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  const before = await snapshot(page);
+  await button(root, "Apply plan").click();
+  await root.getByText(/The destination or saved plan changed/).waitFor();
+  assert.deepEqual(canvasOf(await snapshot(page)), canvasOf(before));
+  await reopen(page, prompt);
+  await root.getByText(/This folder already exists/).waitFor();
+  assert.ok(await button(root, "Apply plan").isDisabled());
+  await button(root, "Review page").click();
+  assert.equal(await input.inputValue(), "Archive");
+  await input.fill("Archive B");
+  await button(root, "Use for all pages").click();
+  await button(root, "Save changes").click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1"))
+    .chat.messages.at(-1).stage.pages.every(p => p.path[0] === "Archive B"));
+  await button(root, "Preview").click();
+  await button(root, "Apply plan").click();
+  await page.getByRole("heading", { name: "Kept", exact: true }).waitFor();
+  const after = await snapshot(page);
+  const folders = after.spaces[0].folders;
+  assert.deepEqual(folders.slice(0, -1), before.spaces[0].folders);
+  assert.equal(folders.at(-1).name, "Archive B");
+  assert.equal(folders.at(-1).parentId, "branch");
+  assert.ok(after.pages.slice(-2).every(p => p.folderId === folders.at(-1).id));
+  assert.deepEqual(after.pages.slice(0, -2), before.pages);
+  assert.deepEqual(after.cards.slice(-2), planOf(before).pages.flatMap(p => p.cards));
   assert.equal(await page.evaluate(() => window.requests.length), 0);
 }

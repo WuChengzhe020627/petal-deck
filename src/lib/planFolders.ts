@@ -6,6 +6,15 @@ import type { PlanPage, WorkspacePlan } from "./workspacePlan";
 // Never resolve it by display name or split existing names on a slash.
 export type FolderTrail = Pick<FolderRecord, "id" | "name">[];
 
+export function availableLevels(parent?: FolderTrail) {
+  return Math.min(4, MAX_FOLDER_DEPTH - (parent?.length ?? 0));
+}
+
+export function validFolderPart(value: unknown): value is string {
+  return typeof value === "string" && !!value && value.length <= 160 && value.trim() === value &&
+    [...value].length <= 80 && !/[\p{Cc}\u2028\u2029/]/u.test(value);
+}
+
 export function validTrail(value: unknown): value is FolderTrail {
   if (!Array.isArray(value) || !value.length || value.length > MAX_FOLDER_DEPTH) return false;
   const ids = new Set<string>();
@@ -24,21 +33,49 @@ export function sameTrail(a?: FolderTrail, b?: FolderTrail) {
     a.every((part, i) => part.id === b[i].id && part.name === b[i].name));
 }
 
+type Destination = Pick<PlanPage, "existingFolder" | "path">;
+
+export function sameDestination(a: Destination, b: Destination) {
+  return sameTrail(a.existingFolder, b.existingFolder) && a.path.length === b.path.length &&
+    a.path.every((part, i) => part === b.path[i]);
+}
+
+// Once a local parent is picked, even the names of its planned descendants
+// belong to the local destination and stay out of prompts and token estimates.
+export function generationPath(page: Destination) {
+  return page.existingFolder ? [] : page.path;
+}
+
+// Count unique prefixes before Apply, including shared intermediate folders.
+export function newFolderCount(pages: Destination[]) {
+  const prefixes = new Set<string>();
+  for (const { existingFolder, path } of pages) {
+    const parent = existingFolder?.at(-1)?.id ?? null;
+    for (let i = 1; i <= path.length; i++) {
+      prefixes.add(JSON.stringify([parent, ...path.slice(0, i)]));
+    }
+  }
+  return prefixes.size;
+}
+
 export function pageLocationKey(page: Pick<PlanPage, "existingFolder" | "path" | "title">) {
   return JSON.stringify([page.existingFolder?.at(-1)?.id ?? null, ...page.path, page.title]);
 }
 
-export type PlacementIssue = "planFolderChanged" | "planFolderTaken" | "planTitleTaken" | "planTitleRepeated";
+export type PlacementIssue = "planFolderChanged" | "planFolderTaken" | "planTitleTaken" | "planTitleRepeated" |
+  "planPathDepth" | "planPathInvalid";
 
 // Build once per workspace snapshot, not on every keystroke in the brief.
 export function placementIndex(space: SpaceRecord | undefined, pages: PageRecord[]) {
   const folders = new Map<string, FolderRecord>();
-  const roots = new Set<string>();
+  const children = new Map<string | undefined, Set<string>>();
   const titles = new Map<string | undefined, Set<string>>();
   if (space) {
     for (const folder of space.folders ?? []) {
       folders.set(folder.id, folder);
-      if (!folder.parentId) roots.add(folder.name.trim());
+      let names = children.get(folder.parentId);
+      if (!names) children.set(folder.parentId, names = new Set());
+      names.add(folder.name.trim());
     }
     for (const page of pages) {
       if (page.spaceId !== space.id) continue;
@@ -47,12 +84,12 @@ export function placementIndex(space: SpaceRecord | undefined, pages: PageRecord
       names.add(page.title.trim());
     }
   }
-  return { folders, roots, titles };
+  return { folders, children, titles };
 }
 
 // Also used while editing an incomplete draft, so the user can fix the
 // offending page before any billable generation request.
-export function placementIssues(plan: WorkspacePlan, { folders, roots, titles }: ReturnType<typeof placementIndex>) {
+export function placementIssues(plan: WorkspacePlan, { folders, children, titles }: ReturnType<typeof placementIndex>) {
   const issues = new Map<string, PlacementIssue>();
   const proposed = new Map<string, string>();
   for (const page of plan.pages) {
@@ -63,14 +100,19 @@ export function placementIssues(plan: WorkspacePlan, { folders, roots, titles }:
       issues.set(page.id, "planTitleRepeated");
     }
     proposed.set(key, page.id);
+    const parent = page.existingFolder?.at(-1)?.id;
     if (page.existingFolder?.some(({ id, name }, i, trail) => {
       const current = folders.get(id);
       return !current || current.name !== name || current.parentId !== trail[i - 1]?.id;
     })) {
       issues.set(page.id, "planFolderChanged");
-    } else if (page.path.length && roots.has(page.path[0])) {
+    } else if (page.path.length > availableLevels(page.existingFolder)) {
+      issues.set(page.id, "planPathDepth");
+    } else if (!page.path.every(validFolderPart)) {
+      issues.set(page.id, "planPathInvalid");
+    } else if (page.path.length && children.get(parent)?.has(page.path[0])) {
       issues.set(page.id, "planFolderTaken");
-    } else if (!page.path.length && titles.get(page.existingFolder?.at(-1)?.id)?.has(page.title)) {
+    } else if (!page.path.length && titles.get(parent)?.has(page.title)) {
       issues.set(page.id, "planTitleTaken");
     }
   }

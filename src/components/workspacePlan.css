@@ -126,6 +126,7 @@
 .plan-input:disabled { opacity: .48; }
 .plan-input:focus { outline: none; }
 .plan-location { overflow: clip; }
+.plan-subfolder .petal-field > span { flex-shrink: 0; }
 .plan-choose, .plan-chosen, .plan-folder-option {
   display: flex;
   align-items: center;
@@ -138,8 +139,9 @@
   color: var(--accent-hover);
   font-weight: 500;
   border-radius: 8px;
-  transition: color 160ms;
+  transition: color 160ms, opacity 160ms;
 }
+.plan-share:disabled { opacity: .46; }
 .plan-choose { flex: 0 0 auto; max-width: 100%; min-height: 32px; gap: 5px; }
 .plan-choose:has(.plan-chosen) { flex: 1; }
 /* One rounded focus ring for the entire field, even after Enter selects a folder. */
@@ -147,7 +149,7 @@
 .plan-location:has(.plan-choose:focus-visible) { border-color: var(--accent); }
 .plan-choose > svg { transition: transform 200ms ease-out; }
 .plan-choose[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.plan-choose:hover, .plan-share:hover { color: var(--ink-primary); }
+.plan-choose:hover, .plan-share:enabled:hover { color: var(--ink-primary); }
 .plan-chosen { flex: 1; color: var(--ink-body); font-size: 13px; font-weight: 400; }
 .plan-folder-options.petal-scroll {
   position: relative;

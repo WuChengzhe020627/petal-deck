@@ -65,12 +65,15 @@ impl Page {
     }
 
     fn valid_destination(&self, fresh: bool) -> bool {
+        if self.path.len() > 4 || !self.path.iter().all(|s| name(s) && !s.contains('/')) {
+            return false;
+        }
         let Some(branch) = &self.existing_folder else {
-            return self.path.len() <= 4 && self.path.iter().all(|s| name(s) && !s.contains('/'));
+            return true;
         };
         if fresh
-            || !self.path.is_empty()
-            || !(1..=navigation::MAX_FOLDER_DEPTH).contains(&branch.len())
+            || branch.is_empty()
+            || branch.len() + self.path.len() > navigation::MAX_FOLDER_DEPTH
         {
             return false;
         }
@@ -377,10 +380,12 @@ impl DbState {
             // Check new selections and the live tree before dispatch. A change
             // during an in-flight call must still allow cards and cost to settle.
             let selecting = new.pages.iter().any(|page| {
-                page.existing_folder.is_some()
-                    && !old.pages.iter().any(|prior| {
-                        prior.id == page.id && prior.existing_folder == page.existing_folder
-                    })
+                !old.pages.iter().any(|prior| {
+                    prior.id == page.id
+                        && prior.title == page.title
+                        && prior.path == page.path
+                        && prior.existing_folder == page.existing_folder
+                })
             });
             if !new.target.fresh
                 && (selecting || new.attempts > old.attempts)
@@ -468,10 +473,12 @@ fn current_destinations(
                 parent = Some(part.id.as_str());
             }
         }
-        if let Some(root) = page.path.first() {
+        if let Some(first) = page.path.first() {
+            // All subsequent segments will have brand-new parents. Never
+            // resolve the first one by name against a pre-existing child.
             if folders
                 .iter()
-                .any(|f| f.parent_id.is_none() && f.name.trim() == root)
+                .any(|f| f.parent_id.as_deref() == page.folder_id() && f.name.trim() == first)
             {
                 return Ok(None);
             }
@@ -532,12 +539,14 @@ fn append_workspace(db: &Connection, plan: &Plan) -> StorageResult<bool> {
         [id],
         |r| r.get(0),
     )?;
-    let mut paths = HashMap::<&[String], String>::new();
+    // Key every new edge by parent identity. The same suffix under different
+    // selected folders must create independent branches.
+    let mut paths = HashMap::<(Option<String>, &str), String>::new();
     for page in &plan.pages {
         let mut parent = page.folder_id().map(str::to_owned);
         for (level, name) in page.path.iter().enumerate() {
-            let path = &page.path[..=level];
-            if let Some(existing) = paths.get(path) {
+            let path = (parent.clone(), name.as_str());
+            if let Some(existing) = paths.get(&path) {
                 parent = Some(existing.clone());
                 continue;
             }

@@ -1,4 +1,5 @@
 import { pageTokens, type WorkspacePlan, type PlanPage } from "./workspacePlan";
+import { generationPath } from "./planFolders";
 
 // USD per token / request. A missing price must never look like a free model.
 export interface PlanPrice {
@@ -35,7 +36,7 @@ export async function fetchPlanPrice(model: string, signal: AbortSignal): Promis
 // the page's brief and a bounded set of excerpts. This is a preflight estimate,
 // not a provider-side billing guarantee. Round each attempt up to a microdollar.
 export function estimatePageMicros(page: PlanPage, price: PlanPrice) {
-  const material = JSON.stringify([page.title, page.path, page.brief]);
+  const material = JSON.stringify([page.title, generationPath(page), page.brief]);
   const input = 5000 + new TextEncoder().encode(material).length;
   return Math.ceil(1e6 * (price.request + price.input * input + price.output * pageTokens(page.count)));
 }

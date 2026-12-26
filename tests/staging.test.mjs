@@ -14,7 +14,7 @@ const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff
 const { buildRequest, planMode } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
 const { planFromResponse, canRevisePlan, validWorkspacePlan, planConflict, appendWorkspace, dropPlanPage } =
   await vite.ssrLoadModule("/src/lib/workspacePlan.ts");
-const { placementIndex, placementIssues } = await vite.ssrLoadModule("/src/lib/planFolders.ts");
+const { newFolderCount, placementIndex, placementIssues } = await vite.ssrLoadModule("/src/lib/planFolders.ts");
 const { generatePages, pageRequest } = await vite.ssrLoadModule("/src/lib/planGeneration.ts");
 const { remainingMicros } = await vite.ssrLoadModule("/src/lib/planCost.ts");
 const { markdownBlocks } = await vite.ssrLoadModule("/src/lib/markdown.ts");
@@ -700,7 +700,7 @@ test("Choosing a saved folder is local to review and never turns model paths int
     [{ ...trail[0], other: true }], [{ id: "a", name: "\0" }]]) {
     assert.equal(validWorkspacePlan({ ...plan, pages: [{ ...chosen, existingFolder }] }), false);
   }
-  assert.equal(validWorkspacePlan({ ...plan, pages: [{ ...chosen, path: ["Subfolder"] }] }), false);
+  assert.equal(validWorkspacePlan({ ...plan, pages: [{ ...chosen, path: ["Subfolder"] }] }), true);
   assert.equal(validWorkspacePlan({ ...plan, target: { ...plan.target, id: crypto.randomUUID(), fresh: true },
     pages: [chosen] }), false);
   const reviewed = { ...plan, pages: [chosen] };
@@ -727,6 +727,73 @@ test("Choosing a saved folder is local to review and never turns model paths int
   assert.equal(added.pages[0], workspace.pages[0]);
   assert.equal(added.pages[1].folderId, "beta");
   assert.equal(workspace.pages.length, 1);
+});
+
+test("New subfolders are shared within the selected branch only and stay private to the plan", () => {
+  const plan = initialPlan();
+  const a = { id: "a", name: "A / one" };
+  const b = { id: "b", name: "B" };
+  const folder = { id: "leaf", name: "Data" };
+  const existing = [a, b, { ...folder, parentId: "a" }, { id: "elsewhere", name: "Archive" }];
+  const space = { ...origin, folders: existing };
+  const workspace = { spaces: [space], pages: [{ id: "old", spaceId: space.id, title: "First", folderId: "leaf", orderIndex: 9 }], cards: [] };
+  const suffix = ["Archive", "Local-only"];
+  const pages = [[a, folder], [a, folder], [a, folder], [b], undefined].map((existingFolder, i) => {
+    const id = crypto.randomUUID();
+    const card = makeStage([create("note", { text: "Review" })], space.id, id, []).changes[0].after;
+    return { ...plan.pages[0], id, existingFolder, cards: [card],
+      path: i === 2 ? ["Archive", "May"] : i === 4 ? ["Separate", "Local-only"] : suffix,
+      title: i === 1 ? "Next" : "First" };
+  });
+  const reviewed = { ...plan, pages, attempts: pages.length };
+  assert.equal(validWorkspacePlan(reviewed), true);
+  assert.equal(planConflict(reviewed, workspace), undefined);
+  const before = structuredClone(workspace);
+  const added = appendWorkspace(reviewed, workspace);
+  assert.deepEqual(workspace, before);
+  assert.equal(added.pages[0], workspace.pages[0]);
+  const folders = added.spaces[0].folders;
+  assert.deepEqual(folders.slice(0, existing.length), existing);
+  const get = id => folders.find(f => f.id === id);
+  const [first, second, third, fourth, fifth] = added.pages.slice(1).map(p => get(p.folderId));
+  assert.equal(first, second);
+  assert.equal(first.parentId, third.parentId);
+  assert.notEqual(first.id, third.id);
+  assert.equal(get(first.parentId).parentId, folder.id);
+  assert.equal(get(fourth.parentId).parentId, b.id);
+  assert.equal(get(fifth.parentId).parentId, undefined);
+  assert.equal(folders.length, existing.length + 7);
+  assert.equal(newFolderCount(reviewed.pages), folders.length - existing.length);
+  const direct = { ...pages[0], path: [] };
+  const price = { input: 0.001, output: 0.002, request: 0 };
+  assert.deepEqual(pageRequest(plan.model, pages[0], { web: [], sources: [] }),
+    pageRequest(plan.model, direct, { web: [], sources: [] }));
+  assert.equal(remainingMicros({ ...plan, pages: [{ ...direct, cards: undefined }] }, price),
+    remainingMicros({ ...plan, pages: [{ ...pages[0], cards: undefined }] }, price));
+  const conflict = { ...space, folders: [...existing, { id: "late", name: " Archive ", parentId: "leaf" }] };
+  const issues = placementIssues(reviewed, placementIndex(conflict, workspace.pages));
+  assert.equal(issues.size, 3);
+  assert.equal(issues.get(pages[0].id), "planFolderTaken");
+  assert.equal(appendWorkspace(reviewed, { ...workspace, spaces: [conflict] }), undefined);
+  assert.equal(appendWorkspace(reviewed, added), undefined);
+});
+
+test("Subfolder validation counts existing ancestors and rejects malformed or injected paths", () => {
+  const plan = initialPlan();
+  const chain = Array.from({ length: 64 }, (_, i) => ({ id: "d" + i, name: "目录" + i }));
+  const under = (depth, path) => ({ ...plan, pages: [{ ...plan.pages[0], existingFolder: chain.slice(0, depth), path }] });
+  for (let depth = 1; depth <= 64; depth++) {
+    for (let levels = 0; levels <= 5; levels++) {
+      assert.equal(validWorkspacePlan(under(depth, Array(levels).fill("子目录"))), levels <= 4 && depth + levels <= 64);
+    }
+  }
+  for (const path of [["A", ""], ["bad/part"], [" A"], ["x".repeat(81)], ["a\u0000b"], ["\n"]]) {
+    assert.equal(validWorkspacePlan(under(1, path)), false);
+  }
+  const planned = under(1, ["Pending"]).pages[0];
+  const { title, path, count, brief, existingFolder } = planned;
+  assert.throws(() => planFromResponse([{ ...outline, pages: [{ title, path, count, brief, existingFolder }] }],
+    origin, plan.model));
 });
 
 test("Page generation reserves before sending, checks remaining work and stops on a reported overrun", async t => {

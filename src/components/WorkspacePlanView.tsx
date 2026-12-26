@@ -6,7 +6,7 @@ import { useI18n } from "@/i18n";
 import { panelSpring, selectionSpring, surfaceTransition } from "@/lib/motion";
 import { observePageFade } from "@/lib/cardFade";
 import { observeSize } from "@/lib/observeSize";
-import { placementIndex, placementIssues, sameTrail, type PlacementIssue } from "@/lib/planFolders";
+import { newFolderCount, placementIndex, placementIssues, sameDestination, type PlacementIssue } from "@/lib/planFolders";
 import type { PageRecord, SpaceRecord } from "@/types/workspace";
 import { maxAttempts, pageTokens, validWorkspacePlan, type PlanAction, type WorkspacePlan } from "@/lib/workspacePlan";
 import { remainingMicros, fetchPlanPrice, type PlanPrice } from "@/lib/planCost";
@@ -96,9 +96,9 @@ function Sheet({ children, close, reduced }: { children: ReactNode; close: () =>
     <motion.div
       inert={!present}
       aria-hidden={!present}
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
       transition={{ duration: reduced ? 0 : 0.16 }}
-      className="fixed inset-0 z-50 grid place-items-center bg-[#231C20]/20 backdrop-blur-[5px]"
+      className="fixed inset-0 z-50 grid place-items-center bg-[#231C20]/20 backdrop-blur-[5px] aria-hidden:pointer-events-none"
       onMouseDown={e => { if (e.target === e.currentTarget) close(); }}
       onDrop={e => { e.preventDefault(); e.stopPropagation(); }}
     >
@@ -193,8 +193,7 @@ function modified(draft: WorkspacePlan, plan: WorkspacePlan) {
     draft.pages.length !== plan.pages.length || draft.pages.some((p, i) => {
       const saved = plan.pages[i];
       return p.id !== saved.id || p.title !== saved.title || p.count !== saved.count ||
-        p.brief !== saved.brief || p.path.join("/") !== saved.path.join("/") ||
-        !sameTrail(p.existingFolder, saved.existingFolder);
+        p.brief !== saved.brief || !sameDestination(p, saved);
     });
 }
 
@@ -233,6 +232,8 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
   const blocked = open && pending && !plan.target.fresh && !space;
   const problemPage = problems.has(page.id) ? page : value.pages.find(p => problems.has(p.id));
   const problem = problemPage && problems.get(problemPage.id);
+  const additions = open && pending && complete && valid && !problem && !blocked
+    ? newFolderCount(normalized.pages) : undefined;
   const editingPage = pending && !generating && (!page.cards || editing);
   const next = value.pages.find(p => !p.cards);
   const ready = generating || plan.attempts > 0;
@@ -378,8 +379,9 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
                               transition={reduced ? { duration: 0 } : selectionSpring}
                               className="absolute inset-0 rounded-[12px] -z-10 bg-white shadow-(--shadow-active-pill)" />}
                             <span className="min-w-0 flex-1">
-                              <span key={p.existingFolder?.at(-1)?.id ?? ""} className="block text-[11px] text-(--ink-secondary) petal-fade-in">
-                                <FolderLabel label={locationName(p, choices, rootLabel)} trail={p.existingFolder} />
+                              <span key={(p.existingFolder?.at(-1)?.id ?? "") + (p.path.length ? "-new" : "")}
+                                className="block text-[11px] text-(--ink-secondary) petal-fade-in">
+                                <FolderLabel label={locationName(p, choices, rootLabel)} trail={p.existingFolder} path={p.path} />
                               </span>
                               <span className="block truncate font-medium">{p.title || t("canvas.untitledPage")}</span>
                             </span>
@@ -406,7 +408,7 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
                   <PagePanel id={page.id} reduced={reduced} key={page.id + (editingPage ? "-editor" : page.cards ? "-preview" : "-pending")}>
                     {editingPage ? (
                       <PlanEditor page={page} total={total} draft={value} choices={choices}
-                        onChange={update} select={select} locked={busy} />
+                        issue={problems.get(page.id)} onChange={update} select={select} locked={busy} />
                     ) : (
                       <div>
                         <p className="text-[11.5px] [overflow-wrap:anywhere] text-(--ink-secondary)">{locationName(page, choices, rootLabel)}</p>
@@ -458,8 +460,9 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
                       </div>
                     </div>
                   )}
-                  {pending && complete && <p className="petal-fade-in mt-1">
-                    {t(!plan.target.fresh && value.pages.every(p => !p.path.length) ? "plan.pagesOnly" : "plan.safety")}
+                  {pending && complete && <p key={additions} className="petal-fade-in mt-1">
+                    {additions ? t(additions === 1 ? "plan.oneFolder" : "plan.folders", { n: additions }) :
+                      t(additions === 0 && !value.target.fresh ? "plan.pagesOnly" : "plan.safety")}
                   </p>}
                   {pending && (notice || (issue && (!dirty || submitted === draft))) && (
                     <p className="plan-alert mt-1 petal-fade-in" role="alert">

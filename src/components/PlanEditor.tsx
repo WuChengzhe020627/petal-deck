@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Minus, Plus, Trash2, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/i18n";
+import type { PlacementIssue } from "@/lib/planFolders";
 import { dropPlanPage, type PlanPage, type WorkspacePlan } from "@/lib/workspacePlan";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { PlanLocation, type folderChoices } from "./PlanLocation";
@@ -19,11 +20,12 @@ export function PlanIcon({ label, icon: Icon, disabled, onClick }: {
   );
 }
 
-export function PlanEditor({ draft, page, total, choices, onChange, select, locked }: {
+export function PlanEditor({ draft, page, total, choices, issue, onChange, select, locked }: {
   draft: WorkspacePlan;
   page: PlanPage;
   total: number;
   choices: ReturnType<typeof folderChoices>;
+  issue?: PlacementIssue;
   onChange: (next: WorkspacePlan) => void;
   select: (pageId: string) => void;
   locked: boolean;
@@ -69,7 +71,7 @@ export function PlanEditor({ draft, page, total, choices, onChange, select, lock
           className="font-display text-[24px] text-(--ink-primary) font-medium"
           placeholder={t("canvas.untitledPage")} onChange={e => patch({ title: e.target.value })} />
       </div>
-      <PlanLocation draft={draft} page={page} choices={choices} onChange={onChange} />
+      <PlanLocation draft={draft} page={page} choices={choices} issue={issue} onChange={onChange} />
       <label className="block mt-4">
         <span className="block mb-1.5 text-(--ink-secondary)">{t("plan.brief")}</span>
         <textarea className="plan-input petal-field w-full block petal-scroll px-3 py-2 resize-none leading-relaxed"

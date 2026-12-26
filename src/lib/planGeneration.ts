@@ -1,4 +1,5 @@
 import { dictionary } from "@/i18n";
+import { generationPath } from "./planFolders";
 import type { Citation } from "./chat";
 import type { WebSource } from "./lumenWeb";
 import { lumenRanking } from "./lumenTerms";
@@ -47,9 +48,8 @@ Use JSON escaping. IDs within a list must be unique. Edge endpoints and table ke
 ` + cardFormats;
 
 export function pageRequest(model: string, page: PlanPage, evidence: Evidence) {
-  // The existing folder and its ancestors are a local routing choice.
-  // Only a proposed new path is ever included in the generation request.
-  const { title, path, count, brief } = page;
+  const { title, count, brief } = page;
+  const path = generationPath(page);
   const references = pageEvidence(page, evidence);
   return {
     model, stream: true, max_tokens: pageTokens(count), response_format: { type: "json_object" },

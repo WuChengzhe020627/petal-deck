@@ -1,6 +1,7 @@
 import { testFlowSize } from "./flowSize.mjs";
 import {
   testWorkspacePlan, testPlanAppend, testPlanGuard, testPlanReplay, testPlanFolderChoice, testPlanFolderRestore,
+  testPlanSubfolders, testPlanSubfolderConflict,
 } from "./workspacePlan.mjs";
 import { testMediaZoom } from "./mediaZoom.mjs";
 import { testPageFolders } from "./pageFolders.mjs";
@@ -385,6 +386,18 @@ for (const engine of [chromium, webkit]) {
       testPlanFolderChoice(await open(t, folderWorkspace())));
     test("Workspace plan requires a fresh selection after a folder changes", async (t) =>
       testPlanFolderRestore(await open(t, folderWorkspace())));
+    function subfolderWorkspace() {
+      const data = folderWorkspace();
+      data.spaces[0].folders.push({ id: "filed", name: "Filed", parentId: "branch" });
+      for (let i = 1; i <= 64; i++) {
+        data.spaces[0].folders.push({ id: "d" + i, name: "Depth" + i, parentId: i > 1 ? "d" + (i - 1) : undefined });
+      }
+      return data;
+    }
+    test("[motion] Workspace subfolders expand, undo and reparent generated pages locally", async (t) =>
+      testPlanSubfolders(await open(t, subfolderWorkspace())));
+    test("Workspace subfolders reject concurrent names and preserve generated cards", async (t) =>
+      testPlanSubfolderConflict(await open(t, subfolderWorkspace())));
     test("Lumen Markdown notes preserve the preview through Apply, editing and reload", async (t) =>
       testRichNotes(await open(t, workspace())));
     test("[motion] Lumen stabilizes streaming Markdown, math and citations", async (t) =>

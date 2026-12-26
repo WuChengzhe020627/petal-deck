@@ -3,7 +3,9 @@ import { motion, useIsPresent, useReducedMotion, type MotionStyle } from "framer
 import { surfaceEasing, surfaceTransition } from "@/lib/motion";
 
 // Keep a result mounted under its record ID. Its ordinal DOM ID belongs
-// only to the active list, even while the previous result is fading.
+// only to the active list, even while the previous result is fading. Keep
+// hit testing tied to presence too. An interrupted exit can reuse this node
+// before Motion has cleared inline styles from the previous animation.
 export function FilterOption({ ref, id, selected, shortTravel, row, className, onHover, onChoose, children }: {
   ref?: Ref<HTMLDivElement>;
   id: string;
@@ -55,10 +57,10 @@ export function FilterOption({ ref, id, selected, shortTravel, row, className, o
       onMouseDown={event => event.preventDefault()}
       onPointerMove={present ? onHover : undefined}
       onClick={present ? onChoose : undefined}
-      className={`cursor-pointer shrink-0 ${className}`}
+      className={`cursor-pointer shrink-0 aria-hidden:pointer-events-none ${className}`}
       initial={reduced || row?.windowed ? false : { opacity: 0, y: 5 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, pointerEvents: "none", transition: { duration: reduced || row?.windowed ? 0 : 0.1 } }}
+      exit={{ opacity: 0, transition: { duration: reduced || row?.windowed ? 0 : 0.1 } }}
       transition={reduced ? { duration: 0 } : { ...surfaceTransition, opacity: { duration: 0.16 } }}
     >
       {children}

@@ -312,14 +312,255 @@ fn forged_or_ambiguous_folder_metadata_cannot_authorize_new_pages() -> StorageRe
         bad["pages"][0]["existingFolder"] = invalid;
         reject(bad)?;
     }
-    let mut mixed = selected.clone();
-    mixed["pages"][0]["path"] = json!(["Cannot create here"]);
-    reject(mixed)?;
+    for path in [
+        json!(["Bad/part"]),
+        json!(["A", "", "B"]),
+        json!(["A", "B", "C", "D", "E"]),
+        json!(["A", "B "]),
+        json!(["A", "B\u{0}"]),
+        json!(["A", "x".repeat(81)]),
+    ] {
+        let mut bad = selected.clone();
+        bad["pages"][0]["path"] = path;
+        reject(bad)?;
+    }
     let mut same_title = selected.clone();
     same_title["pages"][1]["title"] = json!("Intro");
     reject(same_title)?;
     assert!(!super::super::workspace::valid(&bind_folder(&draft(true))));
     assert_eq!(db.load_workspace()?.pages.len(), 1);
+    Ok(())
+}
+
+fn with_subfolders(plan: &Value, path: &[&str]) -> Value {
+    let mut next = plan.clone();
+    for page in next["pages"].as_array_mut().unwrap() {
+        page["path"] = json!(path);
+    }
+    next
+}
+
+#[test]
+fn shared_subfolders_survive_restore_and_only_apply_once() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    // A sibling of the selected ancestor also has the name Field. A folder
+    // with that name elsewhere must neither capture nor block the new path.
+    let nested = with_subfolders(&selected, &["Field", "观察"]);
+    checkpoint(&db, &selected, &nested)?;
+    let first = generated(&nested);
+    checkpoint(&db, &nested, &first)?;
+    let zip = db.export_vault(false)?;
+    let temp = tempdir()?;
+    let restored = DbState::initialize(temp.path().into())?;
+    restored.import_vault_bytes(&std::fs::read(root.path().join("backups").join(zip))?)?;
+    assert_eq!(
+        restored.chat_messages("thread")?[1].stage.as_ref(),
+        Some(&first)
+    );
+    let done = generated(&first);
+    checkpoint(&restored, &first, &done)?;
+    assert_eq!(restored.load_workspace()?.spaces[0].folders.len(), 3);
+    for _ in 0..2 {
+        assert_eq!(
+            restored.resolve_workspace_plan("a", done.clone(), true)?,
+            "applied"
+        );
+    }
+    let snap = restored.load_workspace()?;
+    let folders = &snap.spaces[0].folders;
+    assert_eq!(folders.len(), 5);
+    assert_eq!(folders[3].parent_id.as_deref(), Some("chosen"));
+    assert_eq!(folders[3].name, "Field");
+    assert_eq!(folders[4].parent_id.as_ref(), Some(&folders[3].id));
+    assert_eq!(folders[4].name, "观察");
+    assert_eq!((snap.pages.len(), snap.cards.len()), (3, 2));
+    for page in &snap.pages[1..] {
+        assert_eq!(page.folder_id.as_ref(), Some(&folders[4].id));
+    }
+    assert_eq!(restored.search_cards("PetalLens")?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn failed_decision_rolls_back_subfolders_and_can_be_discarded() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    let nested = with_subfolders(&selected, &["Season", "Photos"]);
+    checkpoint(&db, &selected, &nested)?;
+    let first = generated(&nested);
+    checkpoint(&db, &nested, &first)?;
+    let done = generated(&first);
+    checkpoint(&db, &first, &done)?;
+    // Force the last write to fail after this transaction has appended the
+    // new folders, pages, cards and index entries.
+    let state = || {
+        db.conn.lock().unwrap().query_row(
+            "SELECT folders_json, (SELECT COUNT(*) FROM pages),
+              (SELECT COUNT(*) FROM cards), (SELECT COUNT(*) FROM chunks)
+             FROM spaces WHERE id='s'",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
+        )
+    };
+    let before = state()?;
+    db.conn.lock().unwrap().execute_batch(
+        "CREATE TRIGGER fail_decision BEFORE UPDATE OF staging_payload_json ON chat_messages
+         BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )?;
+    assert!(db.resolve_workspace_plan("a", done.clone(), true).is_err());
+    assert_eq!(state()?, before);
+    assert!(db.search_cards("PetalLens")?.is_empty());
+    assert_eq!(db.chat_messages("thread")?[1].stage.as_ref(), Some(&done));
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER fail_decision")?;
+    assert_eq!(
+        db.resolve_workspace_plan("a", done.clone(), false)?,
+        "discarded"
+    );
+    assert_eq!(db.resolve_workspace_plan("a", done, true)?, "discarded");
+    assert_eq!(state()?, before);
+    Ok(())
+}
+
+#[test]
+fn equal_subpaths_are_scoped_to_their_selected_parents() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    let mut nested = with_subfolders(&selected, &["Archive", "Notes"]);
+    nested["pages"][1]["existingFolder"] = json!([{"id":"other","name":"Field"}]);
+    nested["pages"][1]["title"] = json!("Intro");
+    checkpoint(&db, &selected, &nested)?;
+    let first = generated(&nested);
+    checkpoint(&db, &nested, &first)?;
+    let done = generated(&first);
+    checkpoint(&db, &first, &done)?;
+    assert_eq!(db.resolve_workspace_plan("a", done, true)?, "applied");
+    let snap = db.load_workspace()?;
+    let folders = &snap.spaces[0].folders;
+    assert_eq!(folders.len(), 7);
+    assert_ne!(snap.pages[1].folder_id, snap.pages[2].folder_id);
+    for (page, parent) in snap.pages[1..].iter().zip(["chosen", "other"]) {
+        let leaf = folders
+            .iter()
+            .find(|f| Some(&f.id) == page.folder_id.as_ref())
+            .unwrap();
+        let mid = folders
+            .iter()
+            .find(|f| Some(&f.id) == leaf.parent_id.as_ref())
+            .unwrap();
+        assert_eq!(leaf.name, "Notes");
+        assert_eq!(mid.name, "Archive");
+        assert_eq!(mid.parent_id.as_deref(), Some(parent));
+    }
+    Ok(())
+}
+
+#[test]
+fn concurrent_child_cannot_be_adopted_before_dispatch_or_apply() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    let nested = with_subfolders(&selected, &["Archive", "Notes"]);
+    let mut tree: Vec<Value> = serde_json::from_str(TREE)?;
+    tree.push(json!({"id":"late","parentId":"chosen","name":" Archive ","extra":12}));
+    let late = serde_json::to_string(&tree)?;
+    let set_tree = |json: &str| {
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE spaces SET folders_json=?1 WHERE id='s'", [json])
+    };
+    set_tree(&late)?;
+    assert_eq!(
+        db.revise_workspace_plan("a", selected.clone(), nested.clone())?,
+        "conflict"
+    );
+    set_tree(TREE)?;
+    checkpoint(&db, &selected, &nested)?;
+    set_tree(&late)?;
+    let mut reserved = nested.clone();
+    reserved["attempts"] = json!(1);
+    reserved["reservedMicros"] = json!(15);
+    assert_eq!(
+        db.revise_workspace_plan("a", nested.clone(), reserved)?,
+        "conflict"
+    );
+    assert_eq!(db.chat_messages("thread")?[1].stage.as_ref(), Some(&nested));
+    set_tree(TREE)?;
+    let first = generated(&nested);
+    checkpoint(&db, &nested, &first)?;
+    let done = generated(&first);
+    checkpoint(&db, &first, &done)?;
+    set_tree(&late)?;
+    assert_eq!(
+        db.resolve_workspace_plan("a", done.clone(), true)?,
+        "conflict"
+    );
+    assert_eq!(db.load_workspace()?.pages.len(), 1);
+    assert!(db.search_cards("PetalLens")?.is_empty());
+    let revised = with_subfolders(&done, &["New archive", "Notes"]);
+    checkpoint(&db, &done, &revised)?;
+    assert_eq!(db.resolve_workspace_plan("a", revised, true)?, "applied");
+    let raw: String = db.conn.lock().unwrap().query_row(
+        "SELECT folders_json FROM spaces WHERE id='s'",
+        [],
+        |r| r.get(0),
+    )?;
+    let stored: Vec<Value> = serde_json::from_str(&raw)?;
+    assert_eq!(&stored[..tree.len()], &tree);
+    assert_eq!(stored[4]["parentId"], "chosen");
+    assert_eq!(stored[4]["name"], "New archive");
+    Ok(())
+}
+
+#[test]
+fn new_levels_respect_the_remaining_space_depth() -> StorageResult<()> {
+    let root = tempdir()?;
+    let db = fixture(root.path())?;
+    let selected = start_in_folder(&db)?;
+    let mut trail = vec![];
+    let mut folders = vec![];
+    for n in 0..61 {
+        let mut item = json!({"id":format!("f{n}"),"name":"Level"});
+        trail.push(item.clone());
+        if n > 0 {
+            item["parentId"] = json!(format!("f{}", n - 1));
+        }
+        folders.push(item);
+    }
+    db.conn.lock().unwrap().execute(
+        "UPDATE spaces SET folders_json=?1 WHERE id='s'",
+        [serde_json::to_string(&folders)?],
+    )?;
+    let mut deep = with_subfolders(&selected, &["One", "Two", "Three", "Four"]);
+    for p in deep["pages"].as_array_mut().unwrap() {
+        p["existingFolder"] = json!(trail);
+    }
+    assert_eq!(
+        db.revise_workspace_plan("a", selected.clone(), deep.clone())?,
+        "conflict"
+    );
+    let legal = with_subfolders(&deep, &["One", "Two", "Three"]);
+    checkpoint(&db, &selected, &legal)?;
+    let first = generated(&legal);
+    checkpoint(&db, &legal, &first)?;
+    let done = generated(&first);
+    checkpoint(&db, &first, &done)?;
+    assert_eq!(db.resolve_workspace_plan("a", done, true)?, "applied");
+    assert_eq!(db.load_workspace()?.spaces[0].folders.len(), 64);
     Ok(())
 }
 

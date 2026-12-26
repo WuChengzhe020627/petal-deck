@@ -1,13 +1,15 @@
 import type { CardRecord, FolderRecord, PageRecord, SpaceRecord } from "@/types/workspace";
 import { validStage } from "./staging";
-import { pageLocationKey, placementIndex, placementIssues, validTrail, type FolderTrail } from "./planFolders";
+import {
+  availableLevels, pageLocationKey, placementIndex, placementIssues, validFolderPart, validTrail, type FolderTrail,
+} from "./planFolders";
 
 export interface PlanPage {
   id: string;
   title: string;
   path: string[];
-  // User choice only. An existing destination directly receives the new
-  // page, so it cannot be combined with a model-suggested folder path.
+  // User choice only. The new path is relative to the selected branch,
+  // or to the Space root when no existing folder was selected.
   existingFolder?: FolderTrail;
   count: number;
   brief: string;
@@ -35,7 +37,7 @@ export const planningInstructions = `For an explicit request to build a Space or
 Return one operation only, with no IDs, costs, raw card data or existing page references:
 {"op":"plan_workspace","destination":"new","name":"Space name","pages":[{"title":"Overview","path":["Folder","Subfolder"],"count":2,"brief":"Two concrete facts, desired cards and layout in the user's language"}]}.
 Use "new" only for a new Space. Use "current" for additions to the current Space (name ignored). Only create new folders and new pages. A path is an array of new folder names or [] for top level. Reuse identical paths. No slash in folder names. Up to 4 levels. Distinct page titles per path. Trim names and titles to 80 characters.
-For an existing folder use "current" and path []. Ask the user to select the folder in Review plan. Do not name existing folders in path or try to select one yourself.
+For an existing parent use "current". Suggest only NEW subfolders relative to that parent in path, or [] to add pages directly. Ask the user to choose the parent in Review plan and reuse the proposed path if needed. Never name existing folders in path or try to select one yourself.
 Plan 1-8 pages, 1-6 cards each, 24 cards total or fewer. Default to a small set. Each brief must stand alone, at most 1200 characters. Include specific evidence, facts, original URLs supplied by the user if appropriate, and the desired composition. Only its brief, topic and relevant cited snippets will be available in the next step.
 Cite evidence used in the answer. Do not propose a plan when asked only for advice or ideas. Do not promise changes, background research, or a price. No changes until reviewed.`;
 
@@ -74,10 +76,10 @@ export function validWorkspacePlan(input: unknown): input is WorkspacePlan {
     if (!fields(page, ["title", "id", "brief", "count", "path", "existingFolder", "cards"]) ||
         !uuid(page.id) || ids.has(page.id) || !label(page.title) ||
         !plain(page.brief, 1200) || !integer(page.count, 6) || !page.count ||
-        !Array.isArray(page.path) || page.path.length > 4 ||
-        !page.path.every(s => label(s) && !s.includes("/"))) return false;
+        !Array.isArray(page.path)) return false;
     const { existingFolder } = page;
-    if (existingFolder !== undefined && (target.fresh || page.path.length || !validTrail(existingFolder))) return false;
+    if (existingFolder !== undefined && (target.fresh || !validTrail(existingFolder))) return false;
+    if (page.path.length > availableLevels(existingFolder) || !page.path.every(validFolderPart)) return false;
     const name = pageLocationKey({ existingFolder, path: page.path, title: page.title });
     if (names.has(name)) return false;
     names.add(name);
@@ -200,7 +202,9 @@ export function appendWorkspace(plan: WorkspacePlan, workspace: Workspace): Work
   for (const page of plan.pages) {
     let parentId = page.existingFolder?.at(-1)?.id;
     for (const [level, name] of page.path.entries()) {
-      const key = page.path.slice(0, level + 1).join("/");
+      // Share a planned child only within the same parent, including a
+      // newly allocated one. No display name is ever used to bind old data.
+      const key = JSON.stringify([parentId, name]);
       let folderId = paths.get(key);
       if (!folderId) {
         folderId = page.id + "-f" + level;
