@@ -3,6 +3,7 @@ import { Fragment, Slice, type Node as DocNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import { CellSelection, handlePaste, isInTable, selectedRect, TableMap } from "@tiptap/pm/tables";
 import type { EditorProps, EditorView } from "@tiptap/pm/view";
+import { detectHostPlatform } from "@/lib/platform";
 import { markdownBlocks } from "@/lib/markdown";
 import { parseNote } from "./tiptapRich";
 
@@ -141,12 +142,19 @@ function insert(view: EditorView, event: ClipboardEvent, literal: boolean) {
   return true;
 }
 
-export function notePasteEvents(): EditorProps["handleDOMEvents"] {
+export function noteDOMEvents(): EditorProps["handleDOMEvents"] {
+  const mac = detectHostPlatform() === "macos";
   let plain = false;
   return {
-    keydown: (_, e) => {
+    keydown: (view, e) => {
       plain = e.shiftKey && (e.ctrlKey || e.metaKey) && (e.code === "KeyV" || e.key.toLowerCase() === "v");
-      return false;
+      // At a line boundary ProseMirror can select the next block (e.g. a
+      // formula after a table). Bypass its arrow handler without preventing
+      // the native macOS move or Shift-selection to the visual line edge.
+      return mac && e.metaKey && !e.ctrlKey && !e.altKey &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+        !e.isComposing && e.keyCode !== 229 && !view.composing &&
+        view.editable && view.state.selection instanceof TextSelection;
     },
     keyup: () => { plain = false; return false; },
     blur: () => { plain = false; return false; },

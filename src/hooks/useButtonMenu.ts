@@ -3,7 +3,7 @@ import { useDismissMenu } from "./useDismissMenu";
 
 // Keep real button focus in sync with the highlight. Enter and Space then use
 // the same click handler as pointer selection, including in the Lumen form.
-export function useButtonMenu() {
+export function useButtonMenu(collapsed = false) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -35,8 +35,9 @@ export function useButtonMenu() {
   }
 
   useLayoutEffect(() => {
-    if (open) focusItem(initial.current);
-  }, [open]);
+    if (collapsed) setOpen(false);
+    else if (open) focusItem(initial.current);
+  }, [open, collapsed]);
 
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;

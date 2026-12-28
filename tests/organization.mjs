@@ -440,6 +440,13 @@ export async function testOrganization(page) {
   await page.waitForFunction(() => window.leafHeights.at(-1) === 0);
   const heights = await page.evaluate(() => window.leafHeights);
   assert.ok(heights.some(h => h > 1 && h < heights[0] - 1), JSON.stringify(heights));
+  await button(root, "Close").click();
+  await button(page, "Recent").click();
+  await button(page.locator("[data-chat-row]"), prompt).click();
+  await button(page, "Review moves").click();
+  assert.equal(await check(root, "Move Orbit").getAttribute("aria-checked"), "false");
+  assert.deepEqual(stage(await snapshot(page)), stage(saved));
+  assert.deepEqual(workspace(await snapshot(page)), before);
   await check(root, "Move Orbit").click();
   await orbit.waitFor();
   await button(root, "Review Board").click();

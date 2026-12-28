@@ -182,7 +182,7 @@ export function EntryGrip({ onMove, label }: { onMove: Move; label?: string }) {
     }
     function abort() { end(false); }
     function escape(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
       e.stopPropagation();
       e.preventDefault();
       abort();

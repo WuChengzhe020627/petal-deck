@@ -37,7 +37,7 @@ export async function testStaleModule(browser) {
   }
 }
 
-async function desktopPage(t, browser, workspace) {
+async function desktopPage(t, browser, workspace, platform = "windows", cards = []) {
   const page = await browser.newPage({ reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -46,13 +46,14 @@ async function desktopPage(t, browser, workspace) {
     assert.deepEqual(errors, []);
   });
   page.setDefaultTimeout(8000);
-  await page.addInitScript((snapshot) => {
+  await page.addInitScript(({ snapshot, platform }) => {
     const failure = new URL(location.href).searchParams.get("failure");
     window.denyWrites = !!failure;
     const callbacks = [];
     const listeners = new Map();
     const trace = window.startupTrace = [];
     window.dispatchPetal = event => listeners.get(event)({ event, payload: null });
+    window.__TAURI_OS_PLUGIN_INTERNALS__ = { platform };
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: event => listeners.delete(event) };
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -77,20 +78,27 @@ async function desktopPage(t, browser, workspace) {
         }
         if (cmd === "plugin:event|emit") { trace.push(args.event); return; }
         if (cmd.startsWith("plugin:")) return 1;
-        if (cmd === "save_config" || cmd === "upsert_card") {
+        if (cmd === "chat_sessions") return [];
+        if (cmd === "save_config" || cmd === "upsert_card" || cmd === "upsert_page") {
           if (window.denyWrites) {
             trace.push("fail:" + cmd);
             throw new Error("Storage unavailable");
           }
           if (!failure) await new Promise(resolve => { window.finishWrite = resolve; });
+          if (args.config) window.lastConfig = args.config;
+          if (args.page) window.lastPage = args.page;
           trace.push(cmd);
           return args.config ?? args.card;
+        }
+        if (cmd === "hide_to_tray" && window.denyHide) {
+          trace.push("fail:hide_to_tray");
+          throw new Error("Couldn't hide the window");
         }
         if (cmd === "quit_app" || cmd === "hide_to_tray") { trace.push(cmd); return; }
         throw new Error(cmd);
       },
     };
-  }, { ...workspace, cards: [], assets: [], config: {}, dataDir: "/mock" });
+  }, { platform, snapshot: { ...workspace, cards, assets: [], config: {}, dataDir: "/mock" } });
   return page;
 }
 
@@ -135,16 +143,25 @@ export async function testDesktopStartup(t, browser, url, workspace) {
   assert.deepEqual((await trace()).slice(-2), ["save_config", "quit_app"]);
 }
 
+async function rejectHide(page, warning, label, expected) {
+  await page.evaluate(() => { window.denyHide = true; });
+  await button(warning, label).click();
+  await page.getByText(/PetalDeck couldn’t close/).waitFor();
+  assert.equal(await warning.count(), 1, "A failed hide must keep the draft warning");
+  assert.match(await warning.innerText(), expected);
+  await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
+  assert.equal(await button(warning, "Quit Anyway").count(), 1);
+  assert.equal(await button(warning, "Quit").count(), 0);
+  assert.ok(await page.evaluate(() => window.startupTrace.includes("fail:hide_to_tray") &&
+    !window.startupTrace.includes("quit_app")));
+  await page.evaluate(() => { window.denyHide = false; });
+}
+
 export async function testDraftExit(t, browser, url, workspace) {
   const page = await desktopPage(t, browser, workspace);
   await page.goto(url + "?failure=controlled");
   await page.waitForFunction(() => window.startupTrace.includes("petal:frontend-ready"));
-  await page.evaluate(() => {
-    window.denyWrites = false;
-    const api = window.__TAURI_INTERNALS__;
-    const call = api.invoke;
-    api.invoke = (cmd, ...args) => cmd === "chat_sessions" ? [] : call(cmd, ...args);
-  });
+  await page.evaluate(() => { window.denyWrites = false; });
   await button(page, "Toggle Lumen").click();
   const input = page.getByPlaceholder("Ask Lumen…");
   await input.fill("Unsent");
@@ -152,12 +169,14 @@ export async function testDraftExit(t, browser, url, workspace) {
   const warning = page.getByRole("alertdialog", { name: "Close PetalDeck" });
   await quit();
   await warning.getByText(/clears unsent drafts/).waitFor();
+  await button(warning, "Remember my choice").waitFor();
   await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
   assert.ok(await page.evaluate(() => window.startupTrace.includes("petal:exit-blocked") && !window.startupTrace.includes("quit_app")));
   await page.keyboard.press("Escape");
   await warning.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.activeElement?.value === "Unsent");
   await quit();
+  await rejectHide(page, warning, "Minimize to Tray", /clears unsent drafts/);
   await button(warning, "Minimize to Tray").click();
   await page.waitForFunction(() => window.startupTrace.includes("hide_to_tray"));
   assert.equal(await input.inputValue(), "Unsent");
@@ -165,6 +184,202 @@ export async function testDraftExit(t, browser, url, workspace) {
   await button(warning, "Quit Anyway").click();
   await page.waitForFunction(() => window.startupTrace.includes("quit_app"));
   assert.equal(await page.evaluate(() => window.startupTrace.filter(x => x === "quit_app").length), 1);
+}
+
+export async function testMacQuit(t, browser, url, workspace) {
+  const media = workspace.cards.find(card => card.type === "media");
+  media.x = media.y = 0;
+  media.data.items = ["First", "Second"].map(name => ({
+    id: name, name, mimeType: "image/svg+xml", sizeBytes: 0,
+    previewUrl: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>'),
+  }));
+  const page = await desktopPage(t, browser, workspace, "macos", [media]);
+  await page.goto(url + "?failure=controlled");
+  await page.waitForFunction(() => window.startupTrace.includes("petal:frontend-ready"));
+  await page.evaluate(() => { window.denyWrites = false; });
+  const search = page.getByRole("combobox", { name: "Search all spaces" });
+  const fullScreen = await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "f", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true,
+  })));
+  assert.ok(fullScreen, "Control-Command-F must reach the macOS Full Screen menu item");
+  assert.ok(await search.evaluate(el => el !== document.activeElement));
+  await page.keyboard.press("Meta+f");
+  assert.ok(await search.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Escape");
+  await button(page, "Toggle Lumen").click();
+  const draft = page.getByPlaceholder("Ask Lumen…");
+  await draft.fill("未发送的草稿");
+  await page.getByRole("img", { name: "First" }).click();
+  const viewer = page.getByRole("dialog", { name: "First" });
+  await viewer.waitFor();
+  const quit = () => page.evaluate(() => window.dispatchPetal("petal:quit-requested"));
+  const warning = page.getByRole("alertdialog", { name: "Close PetalDeck" });
+  await quit();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
+  assert.equal(await button(warning, "Remember my choice").count(), 0);
+  await button(warning, "Hide Window").waitFor();
+  await page.keyboard.press("Tab");
+  assert.ok(await warning.evaluate(el => el.contains(document.activeElement)));
+  await page.keyboard.press("ArrowRight");
+  // A hidden warning must still be reachable via a subsequent Dock Quit.
+  await quit();
+  assert.equal(await page.evaluate(() => window.startupTrace.filter(x => x === "petal:exit-blocked").length), 2);
+  await page.keyboard.press("Escape");
+  await warning.waitFor({ state: "hidden" });
+  await viewer.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "First");
+  await page.keyboard.press("ArrowRight");
+  await page.getByRole("dialog", { name: "Second" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Deliver the live media query change and finish the previous dialog exit.
+  await page.waitForFunction(() => !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+    !document.querySelector('[role="dialog"], [role="alertdialog"]'));
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await draft.focus();
+  await draft.evaluate(el => el.setSelectionRange(1, 4));
+  const fades = await page.evaluate(async () => {
+    window.dispatchPetal("petal:quit-requested");
+    const start = performance.now(), frames = [];
+    do {
+      await new Promise(requestAnimationFrame);
+      const mask = document.querySelector('[role="alertdialog"]')?.parentElement;
+      if (!mask) continue;
+      const alpha = Number(getComputedStyle(mask).opacity);
+      frames.push(alpha);
+      if (alpha === 1) break;
+    } while (performance.now() - start < 1000);
+    return frames;
+  });
+  assert.ok(fades.some(a => a > 0 && a < 1) && fades.at(-1) === 1, JSON.stringify(fades));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.placeholder === "Ask Lumen…");
+  // Reopen before the mask has finished leaving.
+  await quit();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
+  await warning.evaluate(el => {
+    const content = el.querySelector("#close-description").parentElement;
+    const clip = content.parentElement;
+    const heights = window.warningHeights = [clip.offsetHeight];
+    const sample = () => {
+      heights.push(clip.offsetHeight);
+      if (heights.at(-1) > heights[0] && heights.at(-1) === content.offsetHeight) return;
+      if (heights.length < 240) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await rejectHide(page, warning, "Hide Window", /clears unsent drafts/);
+  await page.waitForFunction(() => {
+    const content = document.querySelector("#close-description").parentElement;
+    const heights = window.warningHeights;
+    return heights.at(-1) > heights[0] && heights.at(-1) === content.offsetHeight;
+  });
+  const heights = await page.evaluate(() => window.warningHeights);
+  assert.ok(heights.some(v => v > heights[0] && v < heights.at(-1)), JSON.stringify(heights));
+  // A hidden WKWebView can receive another Quit before a new animation frame.
+  await draft.evaluate(el => {
+    const shield = el.closest("[inert]");
+    const observer = new MutationObserver(() => {
+      if (el.closest("[inert]")) return;
+      window.focusBeforePaint = document.activeElement === el;
+      observer.disconnect();
+    });
+    observer.observe(shield, { attributes: true, attributeFilter: ["inert"] });
+  });
+  await button(warning, "Hide Window").click();
+  await page.waitForFunction(() => window.startupTrace.includes("hide_to_tray") &&
+    typeof window.focusBeforePaint === "boolean");
+  assert.equal(await page.evaluate(() => window.focusBeforePaint), true);
+  await page.waitForFunction(() => document.activeElement?.placeholder === "Ask Lumen…");
+  assert.deepEqual(await draft.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 4]);
+  assert.equal(await draft.inputValue(), "未发送的草稿");
+  await quit();
+  await button(warning, "Quit Anyway").click();
+  await page.waitForFunction(() => window.startupTrace.includes("quit_app"));
+  assert.equal(await page.evaluate(() => window.lastConfig.closeBehavior), "minimize");
+}
+
+export async function testExitEditing(t, browser, url, workspace) {
+  const note = workspace.cards.find(card => card.type === "note");
+  const page = await desktopPage(t, browser, workspace, "macos", [note]);
+  const load = async () => {
+    await page.goto(url + "?failure=controlled");
+    await page.waitForFunction(() => window.startupTrace.includes("petal:frontend-ready"));
+    await page.evaluate(() => { window.denyWrites = false; });
+  };
+  const quit = () => page.evaluate(() => window.dispatchPetal("petal:quit-requested"));
+  const writes = async () => {
+    await page.waitForFunction(() => window.startupTrace.includes("quit_app"));
+    return page.evaluate(() => window.startupTrace.slice(-2));
+  };
+  await load();
+  await button(page, "Board").dblclick();
+  await page.getByRole("textbox", { name: "Rename" }).fill("草稿 Edit");
+  await quit();
+  assert.deepEqual(await writes(), ["upsert_page", "quit_app"]);
+  assert.equal(await page.evaluate(() => window.lastPage.title), "草稿 Edit");
+
+  await load();
+  await button(page, "Settings").click();
+  await button(page, "Rename model").first().click();
+  await page.getByRole("textbox", { name: "Display name" }).fill("中文名");
+  await quit();
+  assert.deepEqual(await writes(), ["save_config", "quit_app"]);
+  assert.equal(await page.evaluate(() => window.lastConfig.chatModels[0].displayName), "中文名");
+
+  await load();
+  await button(page, "Edit").click();
+  await page.locator(".petal-prosemirror p").first().click();
+  await page.keyboard.type(" /inline");
+  await button(page, "Inline Formula").click();
+  const formula = page.getByRole("textbox", { name: "LaTeX formula" });
+  await formula.fill("x^{23}");
+  await formula.evaluate(el => el.setSelectionRange(3, 5));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      readText: async () => "",
+      writeText: () => new Promise(resolve => { window.finishCut = resolve; }),
+    } });
+  });
+  const context = () => formula.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    el.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: rect.left + 12, clientY: rect.top + 12,
+    }));
+  });
+  const cut = page.getByRole("menuitem", { name: "Cut" });
+  await context();
+  await cut.waitFor();
+  await quit();
+  const warning = page.getByRole("alertdialog");
+  await button(warning, "Cancel").waitFor();
+  assert.equal(await cut.count(), 0);
+  assert.ok(!await page.evaluate(() => window.startupTrace.includes("quit_app")));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.value === "x^{23}");
+  assert.deepEqual(await formula.evaluate(el => [el.selectionStart, el.selectionEnd]), [3, 5]);
+  await context();
+  await cut.click();
+  await page.waitForFunction(() => !!window.finishCut);
+  await quit();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
+  await page.evaluate(() => window.finishCut());
+  assert.equal(await formula.inputValue(), "x^{23}");
+  assert.ok(await warning.evaluate(el => el.contains(document.activeElement)));
+  await rejectHide(page, warning, "Hide Window", /discards edits/);
+  await button(warning, "Cancel").click();
+  await page.waitForFunction(() => document.activeElement?.value === "x^{23}");
+  assert.deepEqual(await formula.evaluate(el => [el.selectionStart, el.selectionEnd]), [3, 5]);
+  await quit();
+  await button(warning, "Hide Window").click();
+  await page.waitForFunction(() => window.startupTrace.includes("hide_to_tray") &&
+    document.activeElement?.value === "x^{23}");
+  assert.deepEqual(await formula.evaluate(el => [el.selectionStart, el.selectionEnd]), [3, 5]);
+  assert.equal(await page.locator(".petal-prosemirror [data-petal-math]").count(), 0);
+  await formula.press("Enter");
+  await page.locator(".petal-prosemirror [data-petal-math]").waitFor();
+  await quit();
+  assert.deepEqual(await writes(), ["upsert_card", "quit_app"]);
 }
 
 export async function testDesktopExitFailures(t, browser, url, workspace) {

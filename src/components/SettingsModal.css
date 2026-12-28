@@ -91,10 +91,12 @@
 .petal-storage-disclosure svg { transition: transform 200ms cubic-bezier(.22, 1, .36, 1); }
 [aria-expanded="true"] > .petal-storage-disclosure svg { transform: rotate(180deg); }
 
-/* The selector moves on its own. Everything behind it, including the blurred
-   canvas, crossfades in place without duplicating any live input elements. */
+/* Fade the old screen over live controls. A snapshot of the new root would
+   swallow the second click when reversing a language change mid-fade. */
 @media (prefers-reduced-motion: no-preference) {
-  .petal-language { view-transition-name: language; }
+  :root:has(.petal-language):not(.petal-language-snapshot) { view-transition-name: none; }
+  .petal-language-snapshot .petal-language { view-transition-name: language; }
+  ::view-transition { pointer-events: none; }
   ::view-transition-group(root),
   ::view-transition-group(language) {
     animation-duration: 200ms;
@@ -102,5 +104,4 @@
     pointer-events: none;
   }
   ::view-transition-old(language) { animation: none; opacity: 0; }
-  ::view-transition-new(language) { animation: none; }
 }

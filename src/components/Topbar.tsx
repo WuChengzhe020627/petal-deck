@@ -65,20 +65,21 @@ export function Topbar({
   const modKey = getModKeyLabel(hostPlatform);
   const addMenu = useButtonMenu();
   const [isMaximized, setIsMaximized] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [windowMode, setWindowMode] = useState<"windowed" | "fullscreen" | "exiting">("windowed");
+  const mac = hostPlatform === "macos";
 
   useEffect(() => {
     if (!isTauriRuntime() || hostPlatform === "linux") return;
     const win = getCurrentWindow();
     let disposed = false;
     let revision = 0;
+    let leaving = false;
     const sync = () => {
       const request = ++revision;
-      const mac = hostPlatform === "macos";
       const state = mac ? win.isFullscreen() : win.isMaximized();
       void state.then((active) => {
-        if (disposed || request !== revision) return;
-        if (mac) setIsFullscreen(active);
+        if (disposed || leaving || request !== revision) return;
+        if (mac) setWindowMode(active ? "fullscreen" : "windowed");
         else {
           setIsMaximized(active);
           onMaximizedChange?.(active);
@@ -86,12 +87,22 @@ export function Topbar({
       }).catch(() => {});
     };
     const listener = win.onResized(sync);
+    // AppKit restores the lights before the first post-transition frame.
+    // Reserve their space during the native animation. Ignore resize replies
+    // that can still report fullscreen until AppKit completes the transition.
+    const exit = mac && win.listen<boolean>("petal:fullscreen-exit", ({ payload }) => {
+      if (disposed) return;
+      leaving = payload;
+      if (leaving) setWindowMode("exiting");
+      else sync();
+    });
     sync();
     return () => {
       disposed = true;
       void listener.then((unlisten) => unlisten());
+      if (exit) void exit.then((unlisten) => unlisten());
     };
-  }, [hostPlatform, onMaximizedChange]);
+  }, [hostPlatform, mac, onMaximizedChange]);
 
   const handleMinimize = async () => {
     if (!isTauriRuntime()) return;
@@ -121,8 +132,8 @@ export function Topbar({
           data-tauri-drag-region
           className="shrink-0 h-6"
           initial={false}
-          animate={{ width: hostPlatform === "macos" && !isFullscreen ? 76 : 4 }}
-          transition={prefersReduced ? { duration: 0 } : railTransition}
+          animate={{ width: mac && windowMode !== "fullscreen" ? 76 : 4 }}
+          transition={prefersReduced || windowMode === "exiting" ? { duration: 0 } : railTransition}
         />
         <PetalTooltip label={t("topbar.toggleSidebar")} shortcut={`${modKey}+[`}>
           <button
@@ -131,12 +142,14 @@ export function Topbar({
             aria-label={t("topbar.toggleSidebar")}
             aria-pressed={!sidebarCollapsed}
             className={`h-7 w-7 rounded-full flex items-center justify-center transition-all duration-150 ${
-              sidebarCollapsed
-                ? "text-(--ink-secondary) hover:bg-white/70 hover:text-(--ink-primary)"
-                : "bg-white/88 text-(--ink-primary) shadow-[0_1px_4px_rgba(160,75,102,0.08)]"
+              mac
+                ? "text-(--ink-secondary) aria-pressed:text-(--ink-body) hover:bg-white/70 hover:text-(--ink-primary)"
+                : sidebarCollapsed
+                  ? "text-(--ink-secondary) hover:bg-white/70 hover:text-(--ink-primary)"
+                  : "bg-white/88 text-(--ink-primary) shadow-[0_1px_4px_rgba(160,75,102,0.08)]"
             }`}
           >
-            <PanelLeft className="w-4 h-4" strokeWidth={1.6} />
+            <PanelLeft className="w-4 h-4" strokeWidth={mac ? 1.8 : 1.6} />
           </button>
         </PetalTooltip>
       </div>
@@ -166,7 +179,7 @@ export function Topbar({
           onClick={onToggleEditMode}
           className="petal-tool min-w-[80px]"
         >
-          <span key={String(editMode)} className="petal-reveal inline-flex items-center gap-1.5">
+          <span key={String(editMode)} className={`${mac ? "petal-fade-in" : "petal-reveal"} inline-flex items-center gap-1.5`}>
             {editMode ? (
               <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
             ) : (

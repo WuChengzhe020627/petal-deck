@@ -32,7 +32,7 @@ function location(ctx: LumenContext, pageId: string) {
 
 export function WorkspaceFiles({ chat, ctx }: Props) {
   const { t } = useI18n();
-  const menu = useButtonMenu();
+  const menu = useButtonMenu(ctx.config.aiPanelCollapsed);
   const files = menu.open
     ? ctx.cards.flatMap((card) =>
         card.type === "media" && (chat.scope === "global" || card.pageId === ctx.pageId)
@@ -281,13 +281,16 @@ const MessageRow = memo(
             ),
         )}
         {stage && ("kind" in stage && stage.kind === "organization" ? (
-          <OrganizationView plan={stage} spaces={ctx.spaces} pages={ctx.pages} cards={ctx.cards} busy={chat.busy}
+          <OrganizationView plan={stage} message={message} cache={chat.reviews}
+            spaces={ctx.spaces} pages={ctx.pages} cards={ctx.cards} busy={chat.busy}
             issue={chat.planFailure?.id === message.id ? t(`lumen.${chat.planFailure.issue}`) : undefined}
             onOpenPage={ctx.onOpenPage}
             onRun={(draft, action) => void chat.reviewMoves(message, draft, action)} />
         ) : "kind" in stage ? (
           <WorkspacePlanView
             plan={stage}
+            message={message}
+            cache={chat.reviews}
             spaces={ctx.spaces}
             pages={ctx.pages}
             busy={chat.busy}

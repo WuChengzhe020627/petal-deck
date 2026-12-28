@@ -203,6 +203,22 @@ export async function testZipPicker(page) {
   const dialog = page.getByRole("dialog");
   const input = dialog.locator('input[type="file"]');
   assert.equal(await input.getAttribute("accept"), ".zip");
+  const path = dialog.getByPlaceholder(/Drop a ZIP/);
+  const confirm = dialog.getByRole("alert");
+  await path.fill("/mock/研究 归档.zip");
+  // WebKit may clear isComposing before dispatching the candidate-selection key.
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    await path.dispatchEvent("keydown", { key: "Enter", ...ime });
+    assert.equal(await confirm.count(), 0);
+    assert.ok(await path.evaluate(el => document.activeElement === el));
+  }
+  await path.press("Enter");
+  await button(confirm, "Cancel").waitFor();
+  await page.keyboard.press("Escape");
+  await confirm.waitFor({ state: "hidden" });
+  assert.equal(await path.inputValue(), "/mock/研究 归档.zip");
+  assert.equal(await page.evaluate(() => window.restored), undefined);
+  await path.fill("");
   await input.evaluate((input) => {
     const dt = new DataTransfer();
     const big = new File([], "large.zip");

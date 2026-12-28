@@ -31,8 +31,12 @@ export async function testMediaZoom(page) {
     await image.evaluate(async el => {
       await el.decode();
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await Promise.all(el.getAnimations().map(animation => animation.finished));
+      // The dialog spring and the frame reveal also move the image bounds.
+      const panel = el.closest('[role="dialog"]');
+      await Promise.all([el, el.parentElement, panel].flatMap(node =>
+        node.getAnimations().map(animation => animation.finished)));
     });
+    await page.waitForFunction(panel => getComputedStyle(panel).transform === "none", await dialog.elementHandle());
     return image.boundingBox();
   };
 

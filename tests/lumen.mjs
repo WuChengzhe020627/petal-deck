@@ -1,3 +1,4 @@
+import { lineEnd } from "./note.mjs";
 import assert from "node:assert/strict";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -76,7 +77,7 @@ export async function testCitationVersions(page) {
   await source.click();
   const note = card.locator(".petal-prosemirror");
   await note.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(lineEnd);
   await page.keyboard.type(" changed");
   await changed.waitFor();
   assert.ok(await changed.isDisabled(), "Live typing must revoke the link before the debounce expires");
@@ -273,7 +274,7 @@ export async function testStageReplay(page) {
   assert.deepEqual((await snapshot(page)).cards, committed.cards);
   await button(page, "Edit").click();
   await canvas.locator('[data-card-id="note"] .petal-prosemirror p').click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(lineEnd);
   await page.keyboard.type(" preserved");
   await page.waitForFunction(() =>
     JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards
@@ -288,7 +289,7 @@ export async function testLumenConflict(page) {
   await page.getByText("Preparing").waitFor();
   const note = page.locator('[data-card-id="note"] .petal-prosemirror');
   await note.locator("p").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(lineEnd);
   await page.keyboard.type("New local content");
   const before = await note.innerText();
   assert.match(before, /New local content/);

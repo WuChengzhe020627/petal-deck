@@ -4,12 +4,15 @@ import { Check, X } from "lucide-react";
 import { panelSpring } from "@/lib/motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useI18n } from "@/i18n";
+import { ContentHeight } from "./ui/ContentHeight";
 
-export type CloseMode = "ask" | "drafts" | "unsaved" | "failed" | null;
+export type CloseMode = "ask" | "drafts" | "edits" | "unsaved" | null;
 export type CloseChoice = "minimize" | "quit" | "retry" | "discard";
 
 interface CloseBehaviorModalProps {
+  mac: boolean;
   mode: CloseMode;
+  failed: boolean;
   pending: boolean;
   onChoose: (choice: CloseChoice, remember?: boolean) => void;
   onCancel: () => void;
@@ -24,7 +27,9 @@ export function CloseBehaviorModal(props: CloseBehaviorModalProps) {
 }
 
 function CloseDialog({
+  mac,
   mode,
+  failed,
   pending,
   onChoose,
   onCancel,
@@ -36,16 +41,22 @@ function CloseDialog({
   const present = useIsPresent();
   const panel = useRef<HTMLDivElement>(null);
   const unsaved = mode === "unsaved";
-  const warning = unsaved || mode === "drafts";
+  const warning = unsaved || mode === "drafts" || mode === "edits";
   const title = t(unsaved ? "closeModal.unsaved" : "closeModal.title");
+  const description = {
+    ask: "closeModal.subtitle",
+    drafts: mac ? "closeModal.macDrafts" : "closeModal.drafts",
+    edits: "closeModal.edits",
+    unsaved: "closeModal.warning",
+  } as const;
 
   useEffect(() => {
     setRemember(false);
-  }, [mode]);
+  }, [mode, failed]);
 
   useEffect(() => {
     if (warning && present && !pending) cancelButton.current?.focus({ preventScroll: true });
-  }, [warning, present, pending]);
+  }, [warning, present, pending, failed]);
 
   useEffect(() => {
     if (!present) return;
@@ -115,11 +126,14 @@ function CloseDialog({
         <div className="petal-divider mx-5" />
 
         <div className="px-5 py-4 space-y-4">
-          <p id="close-description" className="text-[12.5px] text-(--ink-secondary) leading-relaxed">
-            {t(unsaved ? "closeModal.warning" : mode === "drafts" ? "closeModal.drafts" : mode === "failed" ? "closeModal.failed" : "closeModal.subtitle")}
-          </p>
+          <ContentHeight>
+            <div id="close-description" className="space-y-2 text-[12.5px] text-(--ink-secondary) leading-relaxed">
+              {mode && (!failed || warning) && <p>{t(description[mode])}</p>}
+              {failed && <p role="alert" className="text-(--danger)">{t("closeModal.failed")}</p>}
+            </div>
+          </ContentHeight>
 
-          {!unsaved && (
+          {!mac && !unsaved && (
             <button
               type="button"
               aria-pressed={remember}
@@ -165,7 +179,7 @@ function CloseDialog({
               onClick={() => unsaved ? onChoose("retry") : onChoose("minimize", remember)}
               className="h-8 px-4 rounded-[10px] bg-(--accent) hover:bg-(--accent-hover) text-[12.5px] font-medium text-white shadow-[0_2px_8px_rgba(194,67,107,0.28)] transition-colors"
             >
-              {t(unsaved ? "storage.retry" : "closeModal.minimizeToTray")}
+              {t(unsaved ? "storage.retry" : mac ? "closeModal.hideWindow" : "closeModal.minimizeToTray")}
             </button>
           </div>
         </div>

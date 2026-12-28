@@ -182,14 +182,59 @@ export async function testSafeClipboard(page) {
 
   const note = page.locator("[data-card-id=note] .petal-prosemirror");
   await note.click();
-  await note.evaluate(el => {
+  const openNoteMenu = () => note.evaluate(el => {
+    // Scroll delivery can lag behind the actual offset change by a frame.
+    const canvas = el.closest(".petal-canvas");
+    canvas.scrollTop = canvas.scrollTop ? 0 : 1;
     const node = el.querySelector("p").firstChild;
     window.getSelection().setBaseAndExtent(node, 0, node, 1);
     el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   });
+  await openNoteMenu();
+  await action("Cut").waitFor();
+  await note.evaluate(el => { el.closest(".petal-canvas").scrollTop += 8; });
+  await menu.waitFor({ state: "hidden" });
+  await openNoteMenu();
   await action("Cut").click();
   await page.waitForFunction(() => window.lastCopy === "文");
   assert.equal(await note.textContent(), "本，文本");
   await page.keyboard.press("ControlOrMeta+z");
   assert.equal(await note.textContent(), "文本，文本");
+
+  // Capture the actual DOM range even if the editor hasn't received the
+  // selectionchange yet. KaTeX has multiple visual copies of each formula.
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  const rich = "文本 $a^2$ mix\n\nLine two **bold**.\n\n第三行";
+  const plain = rich.replaceAll("**", "");
+  await paste(note, rich);
+  await note.locator(".katex").waitFor();
+  const selectAll = () => note.evaluate(el => {
+    window.getSelection().selectAllChildren(el);
+    el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
+  await selectAll();
+  await action("Copy").click();
+  assert.equal(await page.evaluate(() => window.lastCopy), plain);
+  // Let ProseMirror own the full-document selection before destructive edits.
+  await page.keyboard.press("ControlOrMeta+a");
+  await note.dispatchEvent("contextmenu");
+  await action("Cut").click();
+  assert.equal(await page.evaluate(() => window.lastCopy), plain);
+  assert.equal(await note.textContent(), "");
+  await page.evaluate(() => { window.readValue = window.lastCopy; });
+  await note.locator("p").click({ button: "right" });
+  await action("Paste").click();
+  assert.equal(await note.locator(":scope > p").count(), 3);
+  assert.deepEqual(await note.locator(".katex annotation").allTextContents(), ["a^2"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  assert.equal(await note.textContent(), "");
+  await page.keyboard.press("ControlOrMeta+z");
+  assert.equal(await note.locator("strong").textContent(), "bold");
+  await button(page, "Done").click();
+  await page.evaluate(() => { window.lastCopy = ""; });
+  await selectAll();
+  assert.equal(await menu.getByRole("menuitem").count(), 1);
+  await action("Copy").click();
+  assert.equal(await page.evaluate(() => window.lastCopy), plain);
 }

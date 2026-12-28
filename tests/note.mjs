@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 
+// On macOS End scrolls the viewport, even inside a contenteditable.
+export const lineEnd = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+
 export async function testNote(page) {
   // A re-index refresh sends new props to the existing editor, unlike a vault
   // restore, which deliberately remounts the entire canvas.
@@ -37,7 +40,7 @@ export async function testNote(page) {
   const menu = page.locator(".petal-popover").filter({ has: button("Heading 2") });
   const openSlash = async (editor, above) => {
     await editor.locator("p").first().click();
-    await page.keyboard.press("End");
+    await page.keyboard.press(lineEnd);
     await page.keyboard.type(" /");
     await menu.waitFor();
     const box = await menu.boundingBox();

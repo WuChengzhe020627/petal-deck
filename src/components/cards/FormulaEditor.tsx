@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion, useIsPresent } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
+import { useUnsavedEdit } from "@/hooks/useUnsavedEdit";
 import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { useI18n } from "@/i18n";
@@ -33,6 +34,7 @@ export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose
   const cancel = useRef<HTMLButtonElement>(null);
   const save = useRef<HTMLButtonElement>(null);
   const dirty = latex !== node.attrs.latex;
+  useUnsavedEdit(present && dirty);
   const canSave = /[^\p{White_Space}\p{C}]/u.test(latex) && !conflict;
 
   useLayoutEffect(() => {

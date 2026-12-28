@@ -341,7 +341,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
   useLayoutEffect(() => {
     if (!editing) return;
     const escape = (event: KeyboardEvent) => {
-      if (!active.current || event.key !== "Escape" || event.isComposing) return;
+      if (!active.current || event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       event.stopPropagation();
       cancel();

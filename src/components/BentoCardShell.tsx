@@ -108,7 +108,7 @@ export function BentoCardShell({
                 }
               }}
               onKeyDown={(event) => {
-                if (confirmDelete && event.key === "Escape" && !event.nativeEvent.isComposing) {
+                if (confirmDelete && event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                   event.preventDefault();
                   dismiss(true);
                 }

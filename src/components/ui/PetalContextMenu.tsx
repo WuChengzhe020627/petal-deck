@@ -5,6 +5,7 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useI18n } from "@/i18n";
 import { captureField, isCurrent, replaceSelection, type ClipboardField } from "@/lib/editClipboard";
 import { popoverMotion } from "@/lib/motion";
+import { noteSelectionText } from "../cards/tiptapRich";
 
 interface Menu {
   x: number;
@@ -66,10 +67,11 @@ function Actions({ menu, run }: { menu: Menu; run: (action: Action) => void }) {
   );
 }
 
-export function PetalContextMenu() {
+export function PetalContextMenu({ blocked }: { blocked: boolean }) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
   const sequence = useRef(0);
+  const offsets = useRef<Map<Element, { x: number; y: number }> | null>(null);
   const [menu, setMenu] = useState<Menu>();
   const [failure, setFailure] = useState<Failure>();
 
@@ -79,31 +81,55 @@ export function PetalContextMenu() {
     return () => window.clearTimeout(timer);
   }, [failure]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // A scroll event from revealing the field may arrive a frame after
+    // contextmenu. Dismiss only if an ancestor actually moved since opening.
     const dismiss = () => {
+      offsets.current = null;
       sequence.current++;
       setMenu(undefined);
     };
+    // Portals can live outside the inert shell. Revoke any pending cut
+    // before focus moves to a native quit or save-failure confirmation.
+    if (blocked) {
+      dismiss();
+      setFailure(undefined);
+    }
+    const scroll = (event: Event) => {
+      const el = event.target === document ? document.scrollingElement : event.target;
+      if (!(el instanceof Element)) return;
+      const start = offsets.current?.get(el);
+      if (start && (el.scrollLeft !== start.x || el.scrollTop !== start.y)) dismiss();
+    };
     const open = async (event: MouseEvent) => {
       event.preventDefault();
+      if (blocked) return;
       dismiss();
       setFailure(undefined);
       const seq = sequence.current;
       const { clientX: x, clientY: y } = event;
       const field = captureField(event.target);
-      if (!field) {
-        const selected = window.getSelection()?.toString() ?? "";
-        if (selected.trim()) setMenu({ x, y, selected });
-        return;
+      const target = event.target instanceof Element ? event.target : null;
+      const note = target?.closest(".petal-prosemirror");
+      const selection = field ? null : window.getSelection();
+      const range = field?.kind === "editor" ? field.range : selection?.rangeCount ? selection.getRangeAt(0) : null;
+      // Keep the raw field snapshot intact for asynchronous cut validation.
+      const selected = note && range && !range.collapsed && note.contains(range.commonAncestorContainer)
+        ? noteSelectionText(range) : field?.selected ?? selection?.toString() ?? "";
+      if (!field && !selected.trim()) return;
+      offsets.current = new Map();
+      for (let el = target; el; el = el.parentElement) {
+        offsets.current.set(el, { x: el.scrollLeft, y: el.scrollTop });
       }
 
       // A delayed read must not block Cut, Copy or Select All. Enable Paste
       // only once plain text is available for this particular opening.
-      setMenu({ x, y, selected: field.selected, field });
+      setMenu({ x, y, selected, field });
+      if (!field) return;
       try {
         const clipboard = await navigator.clipboard?.readText();
         if (clipboard && seq === sequence.current) {
-          setMenu({ x, y, selected: field.selected, field, clipboard });
+          setMenu({ x, y, selected, field, clipboard });
         }
       } catch { /* Clipboard access is optional. */ }
     };
@@ -125,21 +151,22 @@ export function PetalContextMenu() {
     window.addEventListener("contextmenu", open, true);
     window.addEventListener("pointerdown", pointer, true);
     window.addEventListener("keydown", key, true);
-    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("scroll", scroll, true);
     window.addEventListener("blur", dismiss);
     return () => {
       sequence.current++;
       window.removeEventListener("contextmenu", open, true);
       window.removeEventListener("pointerdown", pointer, true);
       window.removeEventListener("keydown", key, true);
-      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("scroll", scroll, true);
       window.removeEventListener("blur", dismiss);
     };
-  }, []);
+  }, [blocked]);
 
   async function run(action: Action) {
-    if (!menu) return;
+    if (blocked || !menu) return;
     const seq = ++sequence.current;
+    offsets.current = null;
     setMenu(undefined);
     const { field, selected, clipboard } = menu;
     if (action === "cut" || action === "copy") {
@@ -147,12 +174,13 @@ export function PetalContextMenu() {
       try {
         await navigator.clipboard.writeText(selected);
       } catch {
-        setFailure("writeFailed");
+        if (seq === sequence.current) setFailure("writeFailed");
         return;
       }
       if (action === "copy") return;
     }
-    if (!field || seq !== sequence.current || !isCurrent(field)) {
+    if (seq !== sequence.current) return;
+    if (!field || !isCurrent(field)) {
       setFailure("selectionChanged");
       return;
     }

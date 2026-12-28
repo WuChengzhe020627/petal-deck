@@ -114,6 +114,35 @@ export async function testPolish(page) {
   }
   await btn("English", dialog).click();
   await page.locator('html[lang="en"]').waitFor();
+  // Pin the old screen mid-fade. A locator click would wait for interception
+  // to end and miss a lost second click on the live language selector.
+  const english = btn("English", dialog);
+  const point = await english.evaluate(async el => {
+    await Promise.all(document.getAnimations().filter(a => a.effect?.pseudoElement?.startsWith("::view-transition"))
+      .map(a => a.finished.catch(() => {})));
+    const box = el.getBoundingClientRect();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    el.parentElement.querySelector('[aria-pressed="false"]').click();
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      const fade = document.getAnimations().find(a => a.effect?.pseudoElement === "::view-transition-old(root)");
+      if (fade) {
+        fade.pause();
+        fade.currentTime = fade.effect.getTiming().duration * 0.4;
+        return {
+          x, y, hit: document.elementFromPoint(x, y)?.closest("button") === el,
+          opacity: +getComputedStyle(document.documentElement, "::view-transition-old(root)").opacity,
+        };
+      }
+    } while (performance.now() - start < 1000);
+    throw new Error("Missing language crossfade");
+  });
+  assert.ok(point.opacity > 0 && point.opacity < 1 && point.hit, JSON.stringify(point));
+  await page.mouse.click(point.x, point.y);
+  await page.waitForFunction(() => document.documentElement.lang === "en" &&
+    JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).config.locale === "en");
+  assert.equal(await english.getAttribute("aria-pressed"), "true");
 }
 
 export async function testSettingsMotion(page) {

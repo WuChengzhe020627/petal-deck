@@ -205,8 +205,10 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
                   value={path}
                   onChange={(event) => pick(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing && path.trim())
-                      setConfirm(true);
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229 || !path.trim()) return;
+                    // Do not let the same Enter activate the newly focused Cancel.
+                    event.preventDefault();
+                    setConfirm(true);
                   }}
                 />
                 <button

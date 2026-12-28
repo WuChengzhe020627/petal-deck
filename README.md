@@ -120,6 +120,10 @@ The comparison needs no new embedding requests. Group numbers, instructions and 
 
 The desktop app keeps `petal.db`, `files/`, `config.json` and `backups/` in the app data folder. Open it from **Settings → Data Folder**. Browser preview uses separate browser storage and keeps the API key in memory only.
 
+On macOS, the folder is `~/Library/Application Support/com.petaldeck.app/`. The red close button and **Cmd+W** hide the window. Click the Dock or menu bar icon to bring it back. Use **Cmd+Q** to quit. **Hide Window** keeps unsent drafts, attachments and pending edits in memory.
+
+You can switch chats while editing a workspace plan or reviewing page moves. Drafts stay in memory while the saved proposal is unchanged. Use **Save changes** to keep a revision across launches. Applying a proposal still requires confirmation.
+
 If saving fails on quit, **Retry** saves again before quitting. **Cancel** keeps your work open. **Quit Anyway** discards unsaved changes. Minimizing to the tray keeps pending changes in memory. Browsing backups, opening the data folder or exporting a snapshot lets an active reply continue. Restoring a backup stops Lumen and clears in-memory drafts after confirmation.
 
 - In Edit mode, click the empty media card or **Add files** to browse. You can also drop files, paste files into a focused card or use the clipboard button to enter a full path on desktop. The [supported file types](src/lib/assetTypes.json) include documents, images, plain text and source code. Images open in the lightbox. Source files open in a text viewer.

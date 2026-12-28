@@ -80,7 +80,7 @@ export function MatrixColumnResize({ columns, column, onWidth }: {
     }
     function abort() { end(false); }
     function escape(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       e.stopPropagation();
       abort();

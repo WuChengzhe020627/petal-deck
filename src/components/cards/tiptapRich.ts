@@ -151,6 +151,26 @@ export function parseNote(html: string, targetSchema = schema) {
   return DOMParser.fromSchema(targetSchema).parse(template.content);
 }
 
+// The DOM selection can lead the editor state by one selectionchange.
+// Serialize that exact range, without KaTeX's duplicate visual/MathML trees.
+export function noteSelectionText(range: Range) {
+  const fragment = range.cloneContents();
+  fragment.querySelectorAll('.ProseMirror-trailingBreak, li > label[contenteditable="false"]').forEach(el => el.remove());
+  for (const item of fragment.querySelectorAll<HTMLElement>("li[data-checked]")) {
+    item.dataset.type = "taskItem";
+  }
+  for (const math of fragment.querySelectorAll<HTMLElement>("[data-petal-math][data-latex]")) {
+    const tex = math.dataset.latex!;
+    // The Markdown reader distinguishes dollar amounts from inline math.
+    const alternate = /[\n$]|^\s|\s$/.test(tex) || /^\d/.test(math.nextSibling?.textContent ?? "");
+    math.textContent = math.dataset.petalMath === "block" ? "$$" + tex + "$$"
+      : alternate ? "\\(" + tex + "\\)" : "$" + tex + "$";
+  }
+  const doc = DOMParser.fromSchema(schema).parse(fragment, { preserveWhitespace: "full" });
+  return doc.textBetween(0, doc.content.size, "\n\n", node =>
+    node.type.name === "hardBreak" ? "\n" : isFormula(node) ? node.attrs.latex : "");
+}
+
 export function previewNote(html: string) {
   const doc = parseNote(html);
   const fragment = serializer.serializeFragment(doc.content);
@@ -169,7 +189,8 @@ export function previewNote(html: string) {
     if (node.type.name === "table") wrapTable(tables[index++], node);
   });
   for (const math of fragment.querySelectorAll<HTMLElement>("[data-petal-math]")) {
-    renderMath(math, math.textContent ?? "", math.dataset.petalMath === "block");
+    math.dataset.latex = math.textContent ?? "";
+    renderMath(math, math.dataset.latex, math.dataset.petalMath === "block");
   }
   return fragment;
 }

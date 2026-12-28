@@ -11,6 +11,7 @@ import { CardAction } from "./CardFields";
 import { useImageZoom } from "./useImageZoom";
 
 interface LightboxModalProps {
+  blocked: boolean;
   items: MediaItem[];
   activeIndex: number | null;
   onClose: () => void;
@@ -18,6 +19,7 @@ interface LightboxModalProps {
 }
 
 export function LightboxModal({
+  blocked,
   items,
   activeIndex,
   onClose,
@@ -41,7 +43,7 @@ export function LightboxModal({
   }, [open]);
 
   useEffect(() => {
-    if (activeIndex === null) return;
+    if (activeIndex === null || blocked) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Tab") {
@@ -67,12 +69,13 @@ export function LightboxModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeIndex, items.length, onClose, onNavigate, zoom]);
+  }, [activeIndex, blocked, items.length, onClose, onNavigate, zoom]);
 
   return (
     <AnimatePresence>
       {active && activeIndex !== null && (
         <motion.div
+          inert={blocked}
           initial={reduced ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}

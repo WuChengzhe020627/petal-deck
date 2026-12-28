@@ -29,6 +29,16 @@ Install project dependencies with `npm ci` and browser binaries with `npx playwr
 
 Exercise mouse, keyboard and touch-capable layouts when applicable. Test at 100% and 150% scale for clipping, thin lines and scroll boundaries. Compare the two browser engines. For native window, tray, picker or protocol changes add an isolated Tauri check on the affected OS and identify anything still unverified.
 
+### Native macOS checks
+
+- Use a unique test identifier and synthetic data. Open the actual Tauri window at minimum size and at Retina scale. Check the menu bar template against light and dark backgrounds and compare the Dock tile with adjacent system apps.
+- Zoom, share and unshare the window, then cycle **Control+Cmd+F** with both panels open. Check the first frame after fullscreen. Compare the native buttons, sidebar icon, search, Edit, Card and Lumen against the 22 pt centerline. Verify **Cmd+F** still opens search.
+- In a rich note with a formula after a table, press **Cmd+Right** twice in the last cell, then **Shift+Cmd+Left**. The selection should stay on that line. Append text and verify the cell and the formula after reload.
+- Close, minimize and reopen, then quit with an active rename, unsent attachment or unsaved formula. Try Cancel, Hide Window, Dock Quit and an immediate reversal. Verify the focus and selected text. Pending clipboard work must not edit a field behind a warning.
+- Reject the hide request in the desktop mock. The error should expand inside the existing warning with Cancel focused. Retry, then request Quit while hidden and cancel. The original editor selection should survive even when the WebView has suspended animation frames.
+- Reverse a language change during the fade. Try a Chinese candidate confirmation in a ZIP path, ordinary Enter, and a temporary file with spaces and Chinese characters. Verify the picker and text path separately.
+- Edit a plan and a page move, reselect their chat and switch away and back. Test a saved revision with reordered JSON keys, a concurrent change, deletion and quit. Confirm that draft recovery triggers no model calls or canvas writes.
+
 ### Functional pass
 
 1. Identify the source of truth and the first action that should save. Check the displayed state, the underlying record, the view after switching pages and the view after reload.

@@ -37,6 +37,7 @@ import {
 } from "@/lib/pageOrganization";
 import { generatePages, PlanError, type PlanIssue } from "@/lib/planGeneration";
 import { useChatDrafts } from "./useChatDrafts";
+import { usePlanDrafts } from "./usePlanDrafts";
 import { searchWeb, WebSearchError, type WebResult } from "@/lib/lumenWeb";
 import { makeStage, NoteMatchError } from "@/lib/staging";
 import { isTauriRuntime } from "@/lib/platform";
@@ -86,6 +87,7 @@ export function useLumen(ctx: LumenContext) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [current, setCurrent] = useState<Session>();
   const [messages, setMessages] = useState<Message[]>([]);
+  const reviews = usePlanDrafts(sessions);
   const { input, dispatch, scope, changeScope, switchDraft, hasDraft, unfinished } = useChatDrafts(current, sessions);
   const { text: draft, files, web } = input.draft;
   const queued = input.state === "queued";
@@ -264,7 +266,10 @@ export function useLumen(ctx: LumenContext) {
   async function select(session?: Session) {
     if (!lock()) return;
     try {
-      showChat(session, session ? await loadChat(session) : []);
+      const rows = session ? await loadChat(session) : [];
+      const changed = session && reviews.cache.reconcile(session.id, rows);
+      showChat(session, rows);
+      if (changed) setError("planChanged");
     } catch {
       setError("storage");
     } finally {
@@ -278,6 +283,7 @@ export function useLumen(ctx: LumenContext) {
       const title = name && redact(name.trim(), key);
       if (name !== undefined && !title) return;
       await saves.transaction(() => changeChat(id, title));
+      if (!title) reviews.cache.prune((_, entry) => entry.sessionId !== id);
       if (id === current?.id) {
         if (title) setCurrent({ ...current, title });
         else showChat(undefined, [], true);
@@ -767,7 +773,8 @@ export function useLumen(ctx: LumenContext) {
   return {
     sessions,
     current,
-    hasDraft,
+    reviews: reviews.cache,
+    hasDraft: (id?: string) => hasDraft(id) || (id !== undefined && reviews.dirty.has(id)),
     unfinished: unfinished || busy || attaching,
     select,
     modify,

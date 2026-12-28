@@ -55,7 +55,7 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 
 ### 2.4 Window Chrome & Layout Shell
 - **Topbar (`44px` height, integrated seamlessly into Sakura frame, draggable region)**:
-  - Reserve 76 px for macOS traffic lights, reducing to 4 px in native fullscreen. With 8 px padding and a 6 px gap, the sidebar toggle (`Cmd+[`) starts at 90 px or 18 px. The toggle center is at y = 22 px. Tao and Wry add the configured vertical inset to the native button height, so a 14 pt button uses a 30 pt inset for a 44 pt title bar.
+  - Reserve 76 px for macOS traffic lights, reducing to 4 px in native fullscreen. With 8 px padding and a 6 px gap, the sidebar toggle (`Cmd+[`) starts at 90 px or 18 px. Keep its 28 px hit area and show the background only on hover. Center both sides of the toolbar at y = 22 pt. On macOS 27, 14 pt controls with a 9 pt bottom inset and `trafficLightPosition` at (16, 24) have measured centers of (23, 22), (46, 22) and (69, 22). This leaves a 14 pt gap before the toggle.
   - Right: Subtle Update pill (only shown when update available) + spring-expanding workspace search pill (`Search for…`, `Cmd/Ctrl+F`, free & local) + calm light **Edit** mode toggle (`Edit` / `Done` — turns Deep Rose when editing) + calm light `+ Card` trigger + labeled **`Lumen`** AI Panel toggle pill (collapsed by default on launch for maximum canvas area, Deep Rose when open, `Cmd+]`) + Windows min/max/close controls (Windows only).
 - **Left Sidebar (`236px` default, resizable `196px-340px`, collapsible with a 260 ms ease-out)**:
   - Top: **Space Switcher** pill morphing cleanly into a space selector/creator popover (unlimited independent Spaces with dot accents). Mark the active dot with a concentric ring. Reserve the same area for Rename and Delete on all rows.
@@ -72,7 +72,8 @@ Follow R_outer = R_inner + gap strictly so every nested corner aligns visually:
 - The Card and Lumen model menus use wrapping arrow navigation, Home, End and Enter. Escape returns focus to the trigger.
 - **Desktop Background & Tray Lifecycle**:
   - Windows close asks whether to Minimize to System Tray or Quit (with optional "Remember my choice").
-  - macOS hides cleanly to Dock / Tray and restores on Dock icon click (`RunEvent::Reopen`).
+  - The macOS close button and `Cmd+W` hide the loaded workspace. Reopen from the Dock (`RunEvent::Reopen`) or menu bar. Route Quit through the frontend save and draft checks, including `Cmd+Q` and Dock Quit. Preserve the Windows close preference across platforms.
+  - Keep the pink Dock tile centered at 824 px on the 1024 px canvas. Use the three overlapping cards alone as a transparent menu bar template. AppKit supplies the foreground color.
 
 ### 2.5 Typography & Splash Micro-Animation
 - Use Source Serif 4 for page, card and dialog titles and the Lumen wordmark. Keep editable titles at their reading size. Use the macOS system face for controls and body text, and Inter on Windows. Prefer Songti SC or Source Han Serif SC for Chinese titles. Use PingFang SC, MiSans or Source Han Sans SC for body text with Noto and Microsoft YaHei UI fallbacks. Use the same sans serif face at 11.5 px and regular weight for secondary model IDs in Settings and Lumen. Reserve monospace for paths, shortcuts and technical counters.

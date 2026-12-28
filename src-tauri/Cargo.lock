@@ -2718,8 +2718,12 @@ version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",
+ "block2",
  "calamine",
  "lopdf",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "quick-xml",
  "regex",
  "rfd",

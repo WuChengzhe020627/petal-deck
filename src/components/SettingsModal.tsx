@@ -91,13 +91,32 @@ export function SettingsModal({
   // A snapshot transition preserves the mounted editors, scroll positions and
   // unsent Lumen draft. Read the most recent settings in its deferred callback.
   const latest = useRef(config);
+  const pendingLanguage = useRef<string | null>(null);
   useLayoutEffect(() => { latest.current = config; }, [config]);
   function chooseLanguage(locale: string) {
+    if (pendingLanguage.current !== null) {
+      pendingLanguage.current = locale;
+      return;
+    }
     if (locale === config.locale) return;
-    const apply = () => onUpdateConfig({ ...latest.current, locale });
+    const apply = () => {
+      const next = pendingLanguage.current ?? locale;
+      pendingLanguage.current = null;
+      if (next !== latest.current.locale) onUpdateConfig({ ...latest.current, locale: next });
+    };
     if (prefersReduced) return apply();
     if (document.startViewTransition) {
-      document.startViewTransition(() => flushSync(apply));
+      pendingLanguage.current = locale;
+      const root = document.documentElement;
+      root.classList.add("petal-language-snapshot");
+      const transition = document.startViewTransition(() => {
+        root.classList.remove("petal-language-snapshot");
+        flushSync(apply);
+      });
+      // A fast reversal can supersede the snapshot before its first paint.
+      void transition?.ready.catch(error => {
+        if (error.name !== "AbortError") throw error;
+      });
     } else {
       apply();
       document.getElementById("root")?.animate([{ opacity: 0.8 }, { opacity: 1 }], {

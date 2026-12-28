@@ -1,5 +1,7 @@
 mod db;
 mod lumen;
+#[cfg(target_os = "macos")]
+mod macos;
 mod updates;
 mod vault;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -248,6 +250,16 @@ impl ExitGate {
         self.0.store(true, Ordering::Release);
     }
 
+    fn window_action(&self, preference: impl FnOnce() -> Option<String>) -> CloseAction {
+        // ZIPs travel between platforms. Keep the Windows preference intact,
+        // but the Mac close button always hides a loaded workspace.
+        if cfg!(target_os = "macos") {
+            self.action("minimize")
+        } else {
+            self.action(preference().as_deref().unwrap_or("ask"))
+        }
+    }
+
     fn action(&self, behavior: &str) -> CloseAction {
         if !self.0.load(Ordering::Acquire) {
             return CloseAction::Native;
@@ -258,6 +270,16 @@ impl ExitGate {
             _ => CloseAction::Ask,
         }
     }
+}
+
+fn request_quit(app: &tauri::AppHandle) -> bool {
+    if app.state::<ExitGate>().action("quit") == CloseAction::Native {
+        return false;
+    }
+    if app.emit("petal:quit-requested", ()).is_err() {
+        reveal_main_window(app);
+    }
+    true
 }
 
 fn reveal_main_window(app: &tauri::AppHandle) {
@@ -283,6 +305,8 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            macos::install_quit_handler(app.handle())?;
             let handle = app.handle().clone();
             app.listen("petal:frontend-ready", move |_| {
                 handle.state::<ExitGate>().ready();
@@ -312,19 +336,13 @@ pub fn run() {
                 }
             });
 
-            let mut tray_builder = TrayIconBuilder::new()
+            let tray_builder = TrayIconBuilder::new()
                 .tooltip("PetalDeck")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => reveal_main_window(app),
-                    "quit" => {
-                        if app.state::<ExitGate>().action("quit") == CloseAction::Native {
-                            app.exit(0);
-                        } else {
-                            let _ = app.emit("petal:quit-requested", ());
-                        }
-                    }
+                    "quit" if !request_quit(app) => app.exit(0),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -338,12 +356,19 @@ pub fn run() {
                     }
                 });
 
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
-            }
+            #[cfg(target_os = "macos")]
+            let tray_builder =
+                tray_builder.icon_templated(tauri::include_image!("icons/menubar.png"));
+            #[cfg(not(target_os = "macos"))]
+            let tray_builder = match app.default_window_icon() {
+                Some(icon) => tray_builder.icon(icon.clone()),
+                None => tray_builder,
+            };
             let _tray = tray_builder.build(app)?;
 
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                macos::observe_titlebar(&window)?;
                 #[cfg(target_os = "windows")]
                 {
                     let _ = window.set_decorations(false);
@@ -358,13 +383,13 @@ pub fn run() {
                 if window.label() != "main" {
                     return;
                 }
-                let behavior = window
-                    .try_state::<DbState>()
-                    .and_then(|s| s.load_config().ok())
-                    .map(|c| c.close_behavior)
-                    .unwrap_or_else(|| "ask".to_string());
-
-                match window.state::<ExitGate>().action(&behavior) {
+                let action = window.state::<ExitGate>().window_action(|| {
+                    window
+                        .try_state::<DbState>()
+                        .and_then(|s| s.load_config().ok())
+                        .map(|c| c.close_behavior)
+                });
+                match action {
                     CloseAction::Native => {}
                     CloseAction::SaveAndQuit => {
                         api.prevent_close();
@@ -434,19 +459,6 @@ pub fn run() {
         .expect("error while building PetalDeck")
         .run(|app_handle, event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::ExitRequested {
-                code: None,
-                ref api,
-                ..
-            } = event
-            {
-                // Cmd+Q and Dock Quit must drain pending edits just like tray Quit.
-                if app_handle.state::<ExitGate>().action("quit") == CloseAction::SaveAndQuit {
-                    api.prevent_exit();
-                    let _ = app_handle.emit("petal:quit-requested", ());
-                }
-            }
-            #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen {
                 has_visible_windows: false,
                 ..
@@ -476,6 +488,24 @@ mod tests {
     fn native_tray_uses_only_known_translations() {
         assert_ne!(tray_labels("zh-CN"), tray_labels("en"));
         assert_eq!(tray_labels("unknown"), tray_labels("en"));
+    }
+
+    #[test]
+    fn window_close_honors_the_host_even_after_a_cross_platform_restore() {
+        let gate = ExitGate::default();
+        for preference in ["ask", "quit", "minimize"] {
+            let load = || Some(preference.to_string());
+            assert_eq!(gate.window_action(load), CloseAction::Native);
+            gate.ready();
+            let expected = if cfg!(target_os = "macos") {
+                CloseAction::Hide
+            } else {
+                gate.action(preference)
+            };
+            assert_eq!(gate.window_action(load), expected);
+            assert_eq!(gate.action("quit"), CloseAction::SaveAndQuit);
+            gate.loading();
+        }
     }
 
     #[test]

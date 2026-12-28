@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDown, ArrowRight, CircleAlert, FolderTree, X } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { useReviewDraft, useRememberReview, type ReviewProps } from "@/hooks/usePlanDrafts";
 import { observePageFade } from "@/lib/cardFade";
 import { selectionSpring } from "@/lib/motion";
 import {
@@ -20,7 +21,7 @@ import { OrganizationTree } from "./OrganizationTree";
 import { ContentHeight } from "./ui/ContentHeight";
 import { SettingsDrawer } from "./ui/SettingsDrawer";
 
-interface Props {
+interface Props extends ReviewProps {
   plan: Organization;
   spaces: SpaceRecord[];
   pages: PageRecord[];
@@ -42,11 +43,12 @@ function Summary({ pages }: { pages: PageMove[] }) {
   );
 }
 
-export function OrganizationView({ plan, pages, cards, spaces, busy, issue, onRun, onOpenPage }: Props) {
+export function OrganizationView({ plan, pages, cards, spaces, busy, issue, onRun, onOpenPage, ...review }: Props) {
   const { t, locale } = useI18n();
   const sheet = usePlanReview();
   const { open, reduced, confirm } = sheet;
-  const [draft, setDraft] = useState(plan);
+  const [draft, setDraft] = useReviewDraft(review, saved =>
+    saved && "kind" in saved ? saved : plan);
   const [submitted, setSubmitted] = useState<Organization>();
   const [selected, select] = useState(plan.pages[0].id);
   const [overview, setOverview] = useState(true);
@@ -63,6 +65,7 @@ export function OrganizationView({ plan, pages, cards, spaces, busy, issue, onRu
   }), [draft, plan]);
   const dirty = pending && normalized.pages.some((p, i) =>
     p.move !== plan.pages[i].move || !sameDestination(p, plan.pages[i]));
+  useRememberReview(review, dirty ? draft : undefined);
   const checked = useMemo(() => open && pending ? organizationIssues(normalized, { spaces, pages }) : undefined,
     [open, pending, normalized, spaces, pages]);
   const valid = open && pending && !!space && !checked?.issues.size && validOrganization(normalized);
@@ -116,7 +119,6 @@ export function OrganizationView({ plan, pages, cards, spaces, busy, issue, onRu
       !valid && !checked?.issues.size ? t("lumen.planInvalid") : "";
 
   useLayoutEffect(() => {
-    setDraft(plan);
     if (plan.status !== "pending") sheet.dismiss();
   }, [plan]);
 

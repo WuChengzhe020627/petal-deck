@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, CircleAlert, FileText, FolderTree, LoaderCircle, Pencil, Square, X } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { useReviewDraft, useRememberReview, type OutlineDraft as Draft, type ReviewProps } from "@/hooks/usePlanDrafts";
 import { selectionSpring, surfaceTransition } from "@/lib/motion";
 import { restoreFocus } from "@/lib/restoreFocus";
 import { observePageFade } from "@/lib/cardFade";
@@ -17,7 +18,7 @@ import { PlanEditor, PlanIcon } from "./PlanEditor";
 import { FolderLabel, folderChoices, locationName } from "./PlanLocation";
 import { OutlineRow, PagePanel, PlanActions, PlanTick, Sheet, usePlanReview } from "./PlanSheet";
 
-interface Props {
+interface Props extends ReviewProps {
   plan: WorkspacePlan;
   spaces: SpaceRecord[];
   pages: PageRecord[];
@@ -45,8 +46,6 @@ function PlanCounts({ plan }: { plan: WorkspacePlan }) {
     </span>
   );
 }
-
-type Draft = { value: WorkspacePlan; budget: string; limited: boolean };
 
 const dollars = (micros: number) => (micros / 1_000_000).toFixed(6).replace(/(\.\d\d\d*?)0+$/, "$1");
 
@@ -78,7 +77,7 @@ function modified(draft: WorkspacePlan, plan: WorkspacePlan) {
     });
 }
 
-export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating, onStop, onRun }: Props) {
+export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating, onStop, onRun, ...review }: Props) {
   const { t, locale } = useI18n();
   const unique = useId();
   const outline = useRef<HTMLDivElement>(null);
@@ -87,7 +86,8 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
   const [editing, setEditing] = useState(false);
   const [selected, select] = useState(plan.pages[0].id);
   const [price, setPrice] = useState<PlanPrice | null>();
-  const [draft, setDraft] = useState(() => initial(plan));
+  const [draft, setDraft] = useReviewDraft(review, saved =>
+    saved && "value" in saved ? saved : initial(plan));
   const [submitted, setSubmitted] = useState<Draft>();
   const pending = plan.status === "pending";
   const { value, limited, budget } = draft;
@@ -95,6 +95,7 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
   const page = value.pages.find(p => p.id === selected) ?? value.pages[0];
   const normalized = useMemo(() => normalize(draft), [draft]);
   const dirty = modified(normalized, plan);
+  useRememberReview(review, pending && dirty ? draft : undefined);
   const valid = useMemo(() => validWorkspacePlan(normalized), [normalized]);
   const space = open && !plan.target.fresh ? spaces.find(s => s.id === plan.target.id &&
     s.createdAt === plan.target.createdAt && s.name === plan.target.name) : undefined;
@@ -133,9 +134,6 @@ export function WorkspacePlanView({ plan, spaces, pages, issue, busy, generating
       ? t("plan.exceeded") : "";
 
   useLayoutEffect(() => {
-    // A committed revision supersedes the local editor. Closing just the
-    // sheet keeps unsaved input, including incomplete paths and decimal text.
-    setDraft(initial(plan));
     if (plan.status !== "pending") sheet.dismiss();
   }, [plan]);
 

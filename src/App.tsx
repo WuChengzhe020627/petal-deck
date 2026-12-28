@@ -1,5 +1,5 @@
 import { firstPageId, neighborPage, validFolders } from "@/lib/folders";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
 import { decideOrganization, resolveStage, resolveWorkspacePlan, type Decision, type Message, type OrganizationResult } from "@/lib/chat";
@@ -11,13 +11,13 @@ import { LumenRail } from "@/components/LumenRail";
 import { MainCanvas } from "@/components/MainCanvas";
 import { SettingsModal } from "@/components/SettingsModal";
 import type { VaultAction } from "@/components/VaultSettings";
-import { restoreFocus } from "@/lib/restoreFocus";
 import { Sidebar } from "@/components/Sidebar";
 import { SplashOverlay } from "@/components/SplashOverlay";
 import { Topbar } from "@/components/Topbar";
 import { LightboxModal } from "@/components/cards/LightboxModal";
 import { PetalContextMenu } from "@/components/ui/PetalContextMenu";
 import { usePetalScrollbars } from "@/hooks/usePetalScrollbars";
+import { UnsavedEdits } from "@/hooks/useUnsavedEdit";
 import { createDefaultCardPayload } from "@/data/cardDefaults";
 import {
   buildCardsFromTemplate,
@@ -85,6 +85,9 @@ export function App() {
   const [applying, setApplying] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
   const [lumenUnfinished, setLumenUnfinished] = useState(false);
+  const [unsavedEdits, setUnsavedEdits] = useState(0);
+  const closePrompt = unsavedEdits > 0 ? "edits" : lumenUnfinished ? "drafts" : "ask";
+  const unfinished = closePrompt !== "ask";
   const [closing, setClosing] = useState(false);
   const closingNow = useRef(false);
   const busy = vaultBusy || applying || closing;
@@ -106,7 +109,7 @@ export function App() {
     setFind(previous => previous.current === next.current && previous.total === next.total ? previous : next);
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [closeMode, setCloseMode] = useState<CloseMode>(null);
+  const [closeMode, setCloseMode] = useState<CloseMode | "failed">(null);
   const closeOrigin = useRef<HTMLElement | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -120,11 +123,19 @@ export function App() {
     translate(config.locale, key, params);
 
   const onNativeClose = useEffectEvent((quit: boolean) => {
-    if (busy || closingNow.current || closeMode) return;
+    if (busy || closingNow.current) return;
+    if (closeMode) {
+      // The user may have hidden a window with a pending confirmation.
+      if (quit) void emit("petal:exit-blocked").catch(() => window.focus());
+      return;
+    }
     closeOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (quit && !lumenUnfinished) void finishClose("quit");
+    // Native quit doesn't blur an active rename. Enqueue its write before
+    // the final flush, without submitting explicit-save forms.
+    if (closeOrigin.current?.closest("[data-save-on-blur]")) closeOrigin.current.blur();
+    if (quit && !unfinished) void finishClose("quit");
     else {
-      setCloseMode(lumenUnfinished ? "drafts" : "ask");
+      setCloseMode(closePrompt);
       // Quit may originate from the tray while the window is hidden.
       if (quit) void emit("petal:exit-blocked").catch(() => window.focus());
     }
@@ -224,7 +235,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      const mod = hostPlatform === "macos" ? e.metaKey : e.ctrlKey;
+      const mod = hostPlatform === "macos" ? e.metaKey && !e.ctrlKey : e.ctrlKey;
       if (dialogOpen) {
         if (mod && ["f", "[", "]"].includes(e.key.toLowerCase())) e.preventDefault();
         return;
@@ -706,7 +717,7 @@ export function App() {
       void emit("petal:exit-blocked").catch(() => window.focus());
     }
     try {
-      if (remember && (choice === "minimize" || choice === "quit")) {
+      if (hostPlatform !== "macos" && remember && (choice === "minimize" || choice === "quit")) {
         updateConfig({ ...config, closeBehavior: choice });
       }
       if (choice === "retry") saves.retry();
@@ -731,6 +742,17 @@ export function App() {
       setClosing(false);
     }
   }
+
+  // A hidden WKWebView may not paint again before the next Dock Quit.
+  // Restore the editor as soon as React removes inert, even without a frame.
+  useLayoutEffect(() => {
+    if (closeMode || closing) return;
+    const origin = closeOrigin.current;
+    closeOrigin.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest("[inert]")) return;
+    if (origin?.isConnected && !origin.closest("[inert]")) origin.focus({ preventScroll: true });
+  }, [closeMode, closing]);
 
   return (
     <I18nProvider locale={config.locale}>
@@ -761,7 +783,7 @@ export function App() {
           updater={{
             ready,
             blocked: dialogOpen || closingNow.current,
-            unfinished: lumenUnfinished || Object.values(uploads).includes("busy"),
+            unfinished: unfinished || Object.values(uploads).includes("busy"),
             flush: () => saves.flush(),
             setLocked: locked => setVaultAction(locked ? "install" : undefined),
           }}
@@ -801,7 +823,7 @@ export function App() {
 
         <div key={vaultVersion} inert={busy || !!closeMode} className="flex-1 min-h-0 flex px-2 pb-2 overflow-hidden">
           {ready && (
-            <>
+            <UnsavedEdits value={setUnsavedEdits}>
               <Sidebar
                 searchJump={searchJump}
                 collapsed={config.sidebarCollapsed}
@@ -901,7 +923,7 @@ export function App() {
                   onOpenSettings={() => setSettingsOpen(true)}
                 />
               </div>
-            </>
+            </UnsavedEdits>
           )}
         </div>
 
@@ -911,7 +933,7 @@ export function App() {
           config={config}
           dataDir={dataDir}
           busy={vaultBusy || closing || !!closeMode}
-          unfinished={lumenUnfinished}
+          unfinished={unfinished}
           onBusy={setVaultAction}
           flush={() => saves.flush()}
           onRefresh={refreshWorkspace}
@@ -920,17 +942,19 @@ export function App() {
         />
 
         <CloseBehaviorModal
-          mode={closeMode}
+          mac={hostPlatform === "macos"}
+          mode={closeMode === "failed" ? closePrompt : closeMode}
+          failed={closeMode === "failed"}
           pending={closing}
           onChoose={(choice, remember) => void finishClose(choice, remember)}
           onCancel={() => {
             if (closingNow.current) return;
             setCloseMode(null);
-            restoreFocus(() => closeOrigin.current);
           }}
         />
 
         <LightboxModal
+          blocked={busy || !!closeMode}
           items={lightboxState.items}
           activeIndex={lightboxState.index}
           onClose={() => setLightboxState({ items: [], index: null })}
@@ -939,7 +963,7 @@ export function App() {
           }
         />
 
-        <PetalContextMenu />
+        <PetalContextMenu blocked={busy || !!closeMode} />
       </div>
     </I18nProvider>
   );

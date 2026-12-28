@@ -93,6 +93,7 @@ async function fullscreen(page) {
       invoke: async (cmd, args) => {
         if (cmd === "load_workspace") return JSON.parse(localStorage.getItem("petaldeck.workspace.v1"));
         if (cmd === "plugin:event|listen" && args.event === "tauri://resize") window.resizeApp = args.handler;
+        if (cmd === "plugin:event|listen" && args.event === "petal:fullscreen-exit") window.fullscreenExit = args.handler;
         if (cmd === "plugin:window|is_fullscreen") return !!window.isFull;
         if (cmd.startsWith("plugin:")) return 1;
         throw new Error(cmd);
@@ -100,10 +101,20 @@ async function fullscreen(page) {
     };
   });
   await page.reload();
-  await page.waitForFunction(() => !!window.resizeApp);
+  await page.waitForFunction(() => !!window.resizeApp && !!window.fullscreenExit);
   const toggle = page.getByRole("button", { name: "Toggle sidebar" });
   const normal = await toggle.boundingBox();
   assert.equal(normal.y + normal.height / 2, 22);
+  assert.equal(normal.x, 90);
+  const aligned = async () => {
+    const centers = await page.locator('header button[aria-label="Toggle sidebar"], header .petal-search .petal-field, header .petal-tool')
+      .evaluateAll(controls => controls.map(el => [el, el.querySelector("svg")].map(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      })));
+    assert.deepEqual(centers, Array(5).fill([22, 22]));
+  };
+  await aligned();
   for (const full of [true, false]) {
     await page.evaluate((active) => {
       window.isFull = active;
@@ -113,7 +124,33 @@ async function fullscreen(page) {
       document.querySelector('header button').getBoundingClientRect().left === left,
       full ? 18 : 90,
     );
+    await aligned();
   }
+  await page.setViewportSize({ width: 980, height: 640 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    window.isFull = true;
+    window.resizeApp({ payload: { width: innerWidth, height: innerHeight } });
+  });
+  await page.waitForFunction(() => document.querySelector('header button').getBoundingClientRect().left === 18);
+  // AppKit's exit notification precedes both the resize and isFullscreen
+  // becoming false. A stale reply must never slide the toggle under the lights.
+  const frames = await toggle.evaluate(async el => {
+    window.fullscreenExit({ payload: true });
+    const left = [];
+    for (let i = 0; i < 6; i++) {
+      await new Promise(requestAnimationFrame);
+      left.push(el.getBoundingClientRect().left);
+      if (i === 2) window.resizeApp({ payload: { width: innerWidth, height: innerHeight } });
+    }
+    return left;
+  });
+  assert.deepEqual(frames.slice(2), [90, 90, 90, 90]);
+  await page.evaluate(() => {
+    window.isFull = false;
+    window.fullscreenExit({ payload: false });
+  });
+  await aligned();
 }
 
 export async function testPanels(page) {

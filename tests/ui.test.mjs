@@ -5,7 +5,7 @@ import {
 } from "./organization.mjs";
 import {
   testWorkspacePlan, testPlanKeyboard, testPlanAppend, testPlanGuard, testPlanReplay, testPlanFolderChoice, testPlanFolderRestore,
-  testPlanSubfolders, testPlanSubfolderConflict,
+  testPlanSubfolders, testPlanSubfolderConflict, testReviewRevision,
 } from "./workspacePlan.mjs";
 import { testMediaZoom } from "./mediaZoom.mjs";
 import { testPageFolders } from "./pageFolders.mjs";
@@ -22,7 +22,7 @@ import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
 import { testLumenLoading, testLiveMotion, testRails, testNarrowCanvas } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
-import { testDesktopStartup, testDesktopExitFailures, testDraftExit, testStaleModule } from "./desktopStartup.mjs";
+import { testDesktopStartup, testDesktopExitFailures, testDraftExit, testExitEditing, testMacQuit, testStaleModule } from "./desktopStartup.mjs";
 import { testLumenCjk } from "./cjk.mjs";
 import { testDirectory } from "./directory.mjs";
 import { testDesktopLumen, testIndexProgress, testVaultDuringChat, testWindowsPicker } from "./lumenDesktop.mjs";
@@ -286,6 +286,10 @@ for (const engine of [chromium, webkit]) {
       testDesktopExitFailures(t, browser, server.resolvedUrls.local[0], workspace()));
     test("desktop quit warns about unsent drafts and minimize keeps them alive", async t =>
       testDraftExit(t, browser, server.resolvedUrls.local[0], workspace()));
+    test("[motion] macOS quit keeps drafts and traps focus above a media preview", async t =>
+      testMacQuit(t, browser, server.resolvedUrls.local[0], workspace()));
+    test("desktop quit saves active renames and protects unconfirmed formulas", async t =>
+      testExitEditing(t, browser, server.resolvedUrls.local[0], workspace()));
     test("desktop vault reads and exports keep Lumen streaming and make restore cancelable", async t =>
       testVaultDuringChat(await open(t, workspace(), true)));
     if (engine === chromium) {
@@ -465,6 +469,8 @@ for (const engine of [chromium, webkit]) {
       testPlanGuard(await open(t, planningWorkspace())));
     test("Workspace plan honors an earlier application in another window", async (t) =>
       testPlanReplay(await open(t, planningWorkspace())));
+    test("Workspace plan draft never overwrites a newer revision on chat switch", async t =>
+      testReviewRevision(await open(t, planningWorkspace())));
     function folderWorkspace() {
       const data = planningWorkspace();
       data.spaces[0].folders = [

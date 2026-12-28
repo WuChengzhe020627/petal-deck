@@ -1,3 +1,4 @@
+import { lineEnd } from "./note.mjs";
 import assert from "node:assert/strict";
 import { button } from "./lumen.mjs";
 
@@ -25,7 +26,7 @@ export async function testNoteSlash(page) {
   await note.locator("p").waitFor();
   await button(page, "Edit").click();
   await note.locator("p").click();
-  await press("End");
+  await press(lineEnd);
   await press("Enter");
   await note.evaluate(el => {
     const observer = new MutationObserver(() => {

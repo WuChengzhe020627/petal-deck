@@ -89,7 +89,7 @@ export function Sheet({ children, close, reduced, label }: {
         dismiss();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && ["f", "[", "]"].includes(e.key.toLowerCase())) {
+      if (e.ctrlKey !== e.metaKey && ["f", "[", "]"].includes(e.key.toLowerCase())) {
         e.preventDefault();
         return;
       }

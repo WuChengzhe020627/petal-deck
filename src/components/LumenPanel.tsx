@@ -1,5 +1,5 @@
 import { PetalPopover } from "@/components/ui/PetalPopover";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import {
@@ -174,16 +174,12 @@ export function LumenPanel(props: LumenPanelProps) {
     fit();
     return observeSize([mark, space], fit);
   }, [empty]);
-  const models = useButtonMenu();
+  const models = useButtonMenu(collapsed);
   const activeModel = chatModels.find((m) => m.id === activeChatModelId) ?? chatModels[0];
 
   const hint = config.openrouterApiKey.trim() && activeModel
     ? t("lumen.shellReady", { model: activeModel.displayName })
     : t("lumen.shellStatus");
-  const { setOpen } = models;
-  useEffect(() => {
-    if (collapsed) setOpen(false);
-  }, [collapsed, setOpen]);
 
   return (
     <section

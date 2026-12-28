@@ -179,7 +179,7 @@ export function WorkspaceSearch({
 
   function handleKey(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") setBrowsing(true);
+    if (event.ctrlKey !== event.metaKey && event.key.toLowerCase() === "f") setBrowsing(true);
     if (event.key === "Escape") {
       event.preventDefault();
       event.currentTarget.blur();

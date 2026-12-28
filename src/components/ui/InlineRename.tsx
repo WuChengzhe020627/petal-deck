@@ -44,6 +44,7 @@ export function InlineRename({
 
   return (
     <div
+      data-save-on-blur={saveOnBlur ? "" : undefined}
       className="flex flex-1 min-w-0 items-center gap-1.5 text-(--ink-primary)"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) finish(saveOnBlur);

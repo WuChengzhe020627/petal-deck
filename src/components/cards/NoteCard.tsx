@@ -31,7 +31,7 @@ import { PetalPopover } from "../ui/PetalPopover";
 import { FormulaEditor, type FormulaTarget } from "./FormulaEditor";
 import { insertNoteNode } from "./noteInsert";
 import { isFormula, noteExtensions, parseNote, previewNote } from "./tiptapRich";
-import { notePasteEvents } from "./notePaste";
+import { noteDOMEvents } from "./notePaste";
 import { NoteTableTools } from "./NoteTableTools";
 
 // Render the schema once per proposal. Mounting an editor here would also
@@ -248,14 +248,14 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     ...noteExtensions(() => labels.current("noteCard.task")),
     Placeholder.configure({ placeholder: () => labels.current("noteCard.placeholder") }),
   ], []);
-  const pasteEvents = useMemo(notePasteEvents, []);
+  const domEvents = useMemo(noteDOMEvents, []);
   const editor = useEditor({
     editable: editMode,
     immediatelyRender: false,
     extensions,
     content: initialContent,
     editorProps: {
-      handleDOMEvents: pasteEvents,
+      handleDOMEvents: domEvents,
       attributes: {
         class: "petal-prosemirror min-h-full",
       },

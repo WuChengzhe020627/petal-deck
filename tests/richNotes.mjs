@@ -1,3 +1,4 @@
+import { lineEnd } from "./note.mjs";
 import assert from "node:assert/strict";
 import { answer, ask, button, snapshot, start } from "./lumen.mjs";
 
@@ -63,9 +64,16 @@ export async function testRichNotes(page) {
   assert.deepEqual(outbound, []);
 
   await button(page, "Edit").click();
-  await note.locator("td p").last().click();
-  await page.keyboard.press("End");
+  const amount = note.locator("td p").last();
+  await amount.click();
+  // Repeating the shortcut at the edge must not select the following formula.
+  await page.keyboard.press(lineEnd);
+  await page.keyboard.press(lineEnd);
+  await page.keyboard.press(process.platform === "darwin" ? "Shift+Meta+ArrowLeft" : "Shift+Home");
+  assert.equal(await page.evaluate(() => getSelection()?.toString()), "3");
+  await page.keyboard.press(lineEnd);
   await page.keyboard.insertText("5");
+  assert.equal(await amount.textContent(), "35");
   await note.locator('[data-petal-math="block"]').click();
   const formula = page.getByRole("textbox", { name: "LaTeX formula" });
   await formula.fill("y^3");

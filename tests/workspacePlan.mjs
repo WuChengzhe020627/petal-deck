@@ -155,6 +155,24 @@ export async function testWorkspacePlan(page) {
   await field(root, "Folder path").fill("Library/First");
   await field(root, "Page brief").fill("Split white light [W1]");
   await button(root, "More cards").click();
+  await button(root, "Close").click();
+  await button(page, "New chat").click();
+  await button(page, "Recent").click();
+  const chat = page.locator("[data-chat-row]").filter({ hasText: prompt });
+  await chat.getByText("Draft", { exact: true }).waitFor();
+  // Native storage may return the same proposal with sorted object keys.
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const snap = JSON.parse(localStorage.getItem(key));
+    const row = snap.chat.messages.at(-1);
+    row.stage = Object.fromEntries(Object.entries(row.stage).reverse());
+    localStorage.setItem(key, JSON.stringify(snap));
+  });
+  await button(chat, prompt).click();
+  await button(page, "Review plan").click();
+  assert.equal(await field(root, "Page brief").inputValue(), "Split white light [W1]");
+  assert.equal(planOf(await snapshot(page)).pages[0].brief, "Plane mirrors");
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
   await button(root, "Save changes").click();
   await page.waitForFunction(() => {
     const stage = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).chat.messages.at(-1).stage;
@@ -316,6 +334,35 @@ export async function testPlanAppend(page) {
   assert.equal(after.pages.length, before.pages.length + 2);
   assert.equal(after.cards.length, before.cards.length + 2);
   for (const item of before.cards) assert.deepEqual(after.cards.find(c => c.id === item.id), item);
+}
+
+export async function testReviewRevision(page) {
+  await pricedModel(page);
+  await start(page);
+  const prompt = "/pages Draft an outline";
+  await proposal(page, prompt, draft([outline("Draft", [], "Original brief")]));
+  const before = canvasOf(await snapshot(page));
+  const root = dialog(page);
+  await button(page, "Review plan").click();
+  await field(root, "Page brief").fill("Private unsaved edit");
+  await button(root, "Close").click();
+  await button(page, "New chat").click();
+  await button(page, "Recent").click();
+  const chat = page.locator("[data-chat-row]").filter({ hasText: prompt });
+  await chat.getByText("Draft", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const data = JSON.parse(localStorage.getItem(key));
+    data.chat.messages.at(-1).stage.pages[0].brief = "Revised in another window";
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await button(chat, prompt).click();
+  await page.getByText(/The destination or saved plan changed/).waitFor();
+  await button(page, "Review plan").click();
+  assert.equal(await field(root, "Page brief").inputValue(), "Revised in another window");
+  assert.ok(await button(root, "Save changes").isDisabled());
+  assert.deepEqual(canvasOf(await snapshot(page)), before);
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
 }
 
 export async function testPlanReplay(page) {

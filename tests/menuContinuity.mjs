@@ -43,6 +43,26 @@ export async function testMenuContinuity(page) {
   await focused(button(page, "Attach file"));
   assert.equal(await files.getAttribute("aria-expanded"), "false");
 
+  const draft = page.getByPlaceholder("Ask Lumen…");
+  await draft.fill("Keep this draft");
+  const input = await draft.elementHandle();
+  await files.click();
+  await focused(entries.first());
+  const trigger = await files.elementHandle();
+  const panel = await entries.first().evaluateHandle(el => el.closest(".petal-popover"));
+  await page.keyboard.press("ControlOrMeta+]");
+  await page.waitForFunction(el => el.closest("[inert]"), trigger);
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+  assert.ok(await panel.evaluate(el => !el.isConnected || (el.inert && el.getAttribute("aria-hidden") === "true")));
+  await page.keyboard.press("ControlOrMeta+]");
+  await files.waitFor();
+  await page.waitForFunction(el => !el.isConnected, panel);
+  assert.equal(await files.getAttribute("aria-expanded"), "false");
+  assert.equal(await entries.count(), 0);
+  assert.ok(await draft.evaluate((el, previous) => el === previous, input));
+  assert.equal(await draft.inputValue(), "Keep this draft");
+  await draft.fill("");
+
   const recent = button(page, "Recent");
   await recent.click();
   const list = page.locator("[data-history-list]");

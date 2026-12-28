@@ -1,10 +1,11 @@
+import { lineEnd } from "./note.mjs";
 import assert from "node:assert/strict";
 
 async function checkNote(page, button) {
   await button("Edit").click();
   const note = page.locator(".petal-prosemirror").first();
   await note.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(lineEnd);
   const before = await note.evaluate(el => {
     const style = getComputedStyle(el);
     // Resolve any CSS color notation against the default white card surface.
@@ -42,7 +43,7 @@ async function checkNote(page, button) {
   // Wrap the paragraph above this one. Observe at layout delivery so a
   // slow test host cannot miss a short effect between Playwright calls.
   await note.locator("p").first().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press(lineEnd);
   await note.evaluate(el => {
     const height = el.offsetHeight;
     const observer = new ResizeObserver(() => {
