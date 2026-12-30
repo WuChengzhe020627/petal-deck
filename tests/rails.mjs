@@ -124,7 +124,7 @@ export async function testNarrowCanvas(page) {
   await page.getByRole("button", { name: "Toggle Lumen" }).click();
   const panel = page.getByRole("region", { name: "Lumen" });
   await panel.waitFor();
-  await page.waitForFunction(() => document.querySelector("main").offsetWidth === 300);
+  await page.waitForFunction(() => document.querySelector("main").getBoundingClientRect().width === 300);
   assert.ok((await page.locator("main h1").boundingBox()).width >= 240);
   const narrow = (await panel.boundingBox()).width;
   assert.ok(narrow >= 300 && narrow < 340);
@@ -139,17 +139,29 @@ export async function testNarrowCanvas(page) {
       const panel = drawer.querySelector("section");
       const sample = () => [main, drawer, panel].map(el => el.getBoundingClientRect().width);
       const frames = [sample()];
-      button.click();
       const start = performance.now();
-      do {
-        await new Promise(requestAnimationFrame);
-        frames.push(sample());
-      } while (performance.now() - start < 500);
+      // Closing the sidebar releases enough space for the full Lumen width
+      // in the first ~60 ms. Limit Motion's clock step on a busy host while
+      // still measuring real layout on every native animation frame.
+      const now = performance.now;
+      let previous = start;
+      performance.now = () => Math.min(now.call(performance), previous + 20);
+      try {
+        button.click();
+        do {
+          await new Promise(requestAnimationFrame);
+          frames.push(sample());
+          previous = performance.now();
+        } while (previous - start < 500);
+      } finally {
+        performance.now = now;
+      }
       return frames;
     });
     assert.ok(frames.every(([canvas]) => canvas >= 299), "canvas squeezed during motion");
     const [from, to] = [frames[0][1], frames.at(-1)[1]].sort((a, b) => a - b);
-    assert.ok(frames.some(([, drawer]) => drawer > from + 1 && drawer < to - 1), name);
+    assert.ok(frames.some(([, drawer]) => drawer > from + 1 && drawer < to - 1),
+      JSON.stringify({ name, open, frames }));
     if (name === "Toggle Lumen") {
       assert.ok(frames.every(([, , width]) => width === narrow));
       assert.equal(frames.at(-1)[1], open ? narrow + 8 : 0);

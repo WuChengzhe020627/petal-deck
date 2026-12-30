@@ -47,7 +47,17 @@ export async function testFlowSize(page) {
     const current = new DOMMatrix(getComputedStyle(el).transform).a;
     return Math.abs(current - initial / 1.2) < 0.00001;
   }, initialZoom);
-  // Escape rolls back the preview without moving the node or storing a size.
+  // Queue one last move in the same task as Escape. Neither the displayed
+  // preview nor the not-yet-painted move may survive cancellation.
+  await grip.evaluate(el => {
+    el.addEventListener("pointerdown", ({ pointerId, clientX, clientY }) => {
+      el.addEventListener("keydown", () => {
+        el.dispatchEvent(new PointerEvent("pointermove", {
+          bubbles: true, pointerId, clientX: clientX + 32, clientY,
+        }));
+      }, { once: true });
+    }, { once: true });
+  });
   await drag(-105, -34);
   assert.deepEqual(await node.locator(".petal-flow-step").evaluate(el =>
     [el.style.width, el.style.minHeight]), ["80px", "36px"]);
@@ -55,6 +65,7 @@ export async function testFlowSize(page) {
   await page.keyboard.press("Escape");
   await page.mouse.up();
   assert.deepEqual(await settled(), [128, 42]);
+  assert.equal(await node.locator("[data-resizing]").count(), 0);
   assert.equal(await reset.isDisabled(), true);
 
   const view = await viewport.evaluate(el => getComputedStyle(el).transform);

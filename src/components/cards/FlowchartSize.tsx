@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { useViewport, type Dimensions } from "@xyflow/react";
 import { useI18n } from "@/i18n";
 import { PetalTooltip } from "../ui/PetalTooltip";
@@ -20,6 +21,7 @@ export function nodeSize({ width, height }: Partial<Dimensions> = {}): Dimension
 interface Drag {
   target: HTMLButtonElement;
   id: number;
+  frame: number;
   x: number;
   y: number;
   zoom: number;
@@ -40,6 +42,7 @@ export function NodeSizeGrip({ size, preview, commit }: {
     const start = drag.current;
     if (!start) return;
     drag.current = null;
+    cancelAnimationFrame(start.frame);
     if (start.target.hasPointerCapture(start.id)) start.target.releasePointerCapture(start.id);
     preview(undefined);
   }, [preview]);
@@ -62,7 +65,13 @@ export function NodeSizeGrip({ size, preview, commit }: {
       width: start.size.width + dx,
       height: dy ? start.renderedHeight + dy : start.size.height,
     });
-    if (!finish) return preview(next);
+    // Apply only the last move before layout. A pending React update can
+    // otherwise resize the node inside React Flow's own resize delivery.
+    cancelAnimationFrame(start.frame);
+    if (!finish) {
+      start.frame = requestAnimationFrame(() => flushSync(() => preview(next)));
+      return;
+    }
     drag.current = null;
     preview(undefined);
     if (next.width !== start.size.width || next.height !== start.size.height) commit(next);
@@ -88,7 +97,7 @@ export function NodeSizeGrip({ size, preview, commit }: {
             target.focus({ preventScroll: true });
             target.setPointerCapture(event.pointerId);
             drag.current = {
-              target, size, zoom, id: event.pointerId, x: event.clientX, y: event.clientY,
+              target, size, zoom, id: event.pointerId, frame: 0, x: event.clientX, y: event.clientY,
               renderedHeight: target.closest<HTMLElement>(".petal-flow-step")?.offsetHeight ?? size.height,
             };
             preview(size);
