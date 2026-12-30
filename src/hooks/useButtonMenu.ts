@@ -72,6 +72,9 @@ export function useButtonMenu(collapsed = false) {
     triggerProps: {
       ref: trigger,
       id,
+      // An explicit stop keeps the action row reachable on macOS WebKit
+      // even when Tab normally visits only text inputs.
+      tabIndex: 0,
       "aria-haspopup": "menu" as const,
       "aria-expanded": open,
       "aria-controls": open ? id + "-menu" : undefined,

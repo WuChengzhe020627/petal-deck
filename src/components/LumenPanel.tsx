@@ -487,6 +487,7 @@ export function LumenPanel(props: LumenPanelProps) {
               <PetalTooltip label={t("lumen.webHint")} side="top">
                 <button
                   type="button"
+                  tabIndex={0}
                   aria-label={t("lumen.web")}
                   aria-pressed={chat.web}
                   disabled={chat.composerLocked}
@@ -516,6 +517,7 @@ export function LumenPanel(props: LumenPanelProps) {
               <PetalTooltip label={t("lumen.attach")} side="top">
                 <button
                   type="button"
+                  tabIndex={0}
                   aria-label={t("lumen.attach")}
                   disabled={chat.composerLocked}
                   onClick={() => {
@@ -543,6 +545,7 @@ export function LumenPanel(props: LumenPanelProps) {
                 <PetalTooltip label={t("lumen.queueMessage")} shortcut="Enter" side="top">
                   <button
                     type="submit"
+                    tabIndex={0}
                     aria-label={t("lumen.queueMessage")}
                     disabled={chat.composerLocked}
                     className="h-6 px-2 rounded-full bg-(--accent-soft) hover:bg-[#FCE8EE] text-[11.5px] font-medium text-(--accent-hover)"
@@ -555,6 +558,7 @@ export function LumenPanel(props: LumenPanelProps) {
                 <PetalTooltip key="stop" label={t("lumen.stop")} side="top">
                   <button
                     type="button"
+                    tabIndex={0}
                     aria-label={t("lumen.stop")}
                     onClick={(event) => {
                       // The stream can settle before the browser finishes this click.
@@ -571,6 +575,7 @@ export function LumenPanel(props: LumenPanelProps) {
                 <PetalTooltip key="send" label={t("lumen.send")} side="top">
                   <button
                     type="submit"
+                    tabIndex={0}
                     aria-label={t("lumen.send")}
                     disabled={busy || !draft.trim()}
                     className="w-6 h-6 rounded-full bg-(--accent) hover:bg-(--accent-hover) disabled:opacity-35 text-white flex items-center justify-center transition-colors"

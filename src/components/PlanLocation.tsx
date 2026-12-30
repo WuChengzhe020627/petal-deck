@@ -10,7 +10,7 @@ import {
 import { numberDuplicates } from "@/lib/pageLabels";
 import type { FolderRecord } from "@/types/workspace";
 import { orderedTree } from "./pageOrder";
-import { FilterOption, revealOption } from "./ui/FilterOption";
+import { FilterOption, revealOption, useOptionMouseEntry } from "./ui/FilterOption";
 import { SettingsDrawer } from "./ui/SettingsDrawer";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
@@ -181,6 +181,7 @@ export function PlanLocation<T extends Located>({ page, pages, fresh, group, cho
   }, [count, id]);
 
   useDismissMenu(open, field, setOpen);
+  useOptionMouseEntry(open);
   useLayoutEffect(() => {
     if (!open && !showChild) return;
     if (open) search.current?.focus({ preventScroll: true });

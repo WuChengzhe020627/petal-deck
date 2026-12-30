@@ -125,10 +125,10 @@ export function RecentChats({ chat }: { chat: ReturnType<typeof useLumen> }) {
                       <p className="font-medium line-clamp-3 [overflow-wrap:anywhere] mb-1">{deleting.title}</p>
                       <p>{t(chat.hasDraft(deleting.id) ? "lumen.confirmDraft" : "lumen.confirm")}</p>
                       <div className="mt-2 flex gap-1 justify-end">
-                        <button type="button" ref={cancel} onClick={keep} className="h-7 px-3 rounded-[9px] hover:bg-(--accent-soft) transition-colors">
+                        <button type="button" tabIndex={0} ref={cancel} onClick={keep} className="h-7 px-3 rounded-[9px] hover:bg-(--accent-soft) transition-colors">
                           {t("settings.cancel")}
                         </button>
-                        <button type="button" onClick={() => { void chat.modify(deleting.id); close(); }}
+                        <button type="button" tabIndex={0} onClick={() => { void chat.modify(deleting.id); close(); }}
                           className="rounded-[9px] bg-(--danger) px-3 h-7 text-white hover:opacity-90 transition-opacity">
                           {t("sidebar.delete")}
                         </button>

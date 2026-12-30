@@ -74,6 +74,7 @@ export const MatrixCell = memo(function MatrixCell({
               key={row.id}
               data-find-text
               type="button"
+              tabIndex={0}
               aria-label={val.trim() ? undefined : t("tableCard.choose")}
               aria-expanded={active === row.id}
               onPaste={event => actions.current.paste(event, index, colIndex, true, indices)}
@@ -112,6 +113,7 @@ export const MatrixCell = memo(function MatrixCell({
           <PetalTooltip label={t("tableCard.cellActions")}>
             <button
               type="button"
+              tabIndex={0}
               data-merge=""
               aria-label={t("tableCard.cellActions")}
               aria-expanded={!!merging}

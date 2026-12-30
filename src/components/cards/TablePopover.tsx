@@ -254,10 +254,10 @@ export function ConfirmRemoval({ message, onCancel, onConfirm, choice }: {
     >
       <p>{message}</p>
       <div className="flex justify-end gap-1 mt-1.5">
-        <button ref={cancel} type="button" className="h-6 px-2 rounded-full text-(--ink-secondary) hover:bg-white" onClick={onCancel}>
+        <button ref={cancel} type="button" tabIndex={0} className="h-6 px-2 rounded-full text-(--ink-secondary) hover:bg-white" onClick={onCancel}>
           {t("tableCard.cancel")}
         </button>
-        <button type="button" className="h-6 px-2.5 rounded-full bg-(--danger) text-white font-medium" onClick={onConfirm}>
+        <button type="button" tabIndex={0} className="h-6 px-2.5 rounded-full bg-(--danger) text-white font-medium" onClick={onConfirm}>
           {t(choice ? "tableCard.remove" : "sidebar.delete")}
         </button>
       </div>

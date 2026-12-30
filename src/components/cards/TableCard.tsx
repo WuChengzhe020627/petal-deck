@@ -289,6 +289,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                   {editMode && (
                     <button
                       type="button"
+                      tabIndex={0}
                       aria-expanded={menu?.column === col.id && !menu.row}
                       aria-label={`${t("tableCard.columnNamePlaceholder")} · ${col.label}`}
                       onClick={event => toggle(event.currentTarget, { column: col.id })}
@@ -349,6 +350,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                             <PetalTooltip key={label} label={label}>
                               <button
                                 type="button"
+                                tabIndex={0}
                                 aria-label={label}
                                 aria-expanded={activeRow === rowIdx && menu?.insert === insert}
                                 onClick={event => toggle(event.currentTarget, { row: row.id, insert })}

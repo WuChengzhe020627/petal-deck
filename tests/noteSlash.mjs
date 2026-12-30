@@ -58,7 +58,17 @@ export async function testNoteSlash(page) {
   await note.locator(":scope > p").last().click();
   await type("Area ");
   await command("inline", "Inline Formula");
+  await formula.waitFor();
+  assert.ok(await button(dialog, "Save").isDisabled());
+  await press("Shift+Tab");
+  assert.ok(await button(dialog, "Cancel").evaluate(el => el === document.activeElement));
+  await press("Tab");
+  assert.ok(await formula.evaluate(el => el === document.activeElement));
   await formula.fill("discarded");
+  await press("Shift+Tab");
+  assert.ok(await button(dialog, "Save").evaluate(el => el === document.activeElement));
+  await press("Tab");
+  assert.ok(await formula.evaluate(el => el === document.activeElement));
   await press("Escape");
   await dialog.waitFor({ state: "hidden" });
   assert.ok(await focus());

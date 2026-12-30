@@ -5,7 +5,7 @@ import { Check } from "lucide-react";
 import { panelSpring } from "@/lib/motion";
 import { observePageFade } from "@/lib/cardFade";
 import { observeSize } from "@/lib/observeSize";
-import { restoreFocus } from "@/lib/restoreFocus";
+import { cycleDialogFocus, restoreFocus } from "@/lib/restoreFocus";
 import { useI18n } from "@/i18n";
 import "./workspacePlan.css";
 
@@ -93,15 +93,7 @@ export function Sheet({ children, close, reduced, label }: {
         e.preventDefault();
         return;
       }
-      if (e.key !== "Tab") return;
-      const controls = el.querySelectorAll<HTMLElement>(
-        'button:enabled:not([tabindex="-1"], [inert] *), input:enabled:not([inert] *), textarea:enabled:not([inert] *)',
-      );
-      if (e.target === el || e.target === document.body ||
-        e.target === controls[e.shiftKey ? 0 : controls.length - 1]) {
-        e.preventDefault();
-        controls[e.shiftKey ? controls.length - 1 : 0]?.focus();
-      }
+      cycleDialogFocus(e, el);
     }
     window.addEventListener("keydown", keys, true);
     return () => window.removeEventListener("keydown", keys, true);

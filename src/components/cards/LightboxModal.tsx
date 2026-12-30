@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ChevronLeft, ChevronRight, X, ZoomIn, ZoomOut } from "lucide-react";
 import { panelSpring, surfaceEasing } from "@/lib/motion";
+import { cycleDialogFocus } from "@/lib/restoreFocus";
 import { useI18n } from "@/i18n";
 import { resolveMediaSrc } from "@/lib/storage";
 import type { MediaItem } from "@/types/workspace";
@@ -47,12 +48,7 @@ export function LightboxModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Tab") {
-        const controls = dialog.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
-        if (!controls?.length) return;
-        const index = Array.from(controls).findIndex(button => button === document.activeElement);
-        e.preventDefault();
-        const next = e.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1) : (index + 1) % controls.length;
-        controls[next].focus();
+        cycleDialogFocus(e, dialog.current);
         return;
       }
       if (["+", "=", "-", "0"].includes(e.key)) {

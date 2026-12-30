@@ -36,6 +36,8 @@ Use the constants in [motion.ts](../src/lib/motion.ts) for the shared springs an
 
 ## Implementation rules
 
+For modal keyboard navigation, use `cycleDialogFocus` in `restoreFocus.ts`. WebKit can skip buttons when macOS Keyboard Navigation is off. Keep the entire Tab sequence inside the foremost modal and make essential inline action buttons explicit tab stops. During list animation, a stationary pointer must preserve the keyboard highlight.
+
 1. **Preserve identity.** Key items by their persistent IDs. Keep an option's temporary row identity through a rename. A changed model must leave an unchanged Lumen setup hint mounted.
 2. **Protect the text.** Match reading and editing fonts, width, line height, wrapping, padding and scrollbar gutter. Avoid scaling text to mimic resizing. For multiline input, let the caret follow the browser immediately. Move only displaced content below the caret. Respect IME composition.
 3. **Move the right boundary.** Measure natural content at the final width. Animate the container height when surrounding content must move. For reordering, translate from the last painted position. Keep the moving preview separate from the persisted order.

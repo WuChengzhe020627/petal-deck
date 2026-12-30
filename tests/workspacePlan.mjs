@@ -534,6 +534,10 @@ export async function testPlanFolderChoice(page) {
     return document.activeElement === el && box.top >= view.top && box.bottom <= view.bottom;
   });
   assert.ok(visible, "The drawer must open inside the visible plan editor");
+  const list = root.getByRole("listbox");
+  const bounds = await list.boundingBox();
+  const parked = { x: Math.floor(bounds.x + bounds.width / 2), y: Math.floor(bounds.y + bounds.height / 2) };
+  await page.mouse.move(parked.x, parked.y);
   const closes = await motion();
   assert.ok(await toggle.evaluate(el => el === document.activeElement));
   for (const series of [opens, closes.reverse()]) {
@@ -549,6 +553,15 @@ export async function testPlanFolderChoice(page) {
   assert.ok(Number(await last.getAttribute("aria-setsize")) > 80);
   assert.equal(await last.getAttribute("aria-posinset"), await last.getAttribute("aria-setsize"));
   assert.equal(await search.getAttribute("aria-activedescendant"), await last.getAttribute("id"));
+  // As the drawer opens under a stationary mouse, WebKit can send another
+  // pointermove. Replay those coordinates over a different visible row.
+  await page.waitForFunction(({ x, y }) => {
+    const item = document.elementFromPoint(x, y)?.closest('[role="option"]:not([inert])');
+    return item && item.getAttribute("aria-posinset") !== item.getAttribute("aria-setsize");
+  }, parked);
+  await page.mouse.move(parked.x, parked.y);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await search.getAttribute("aria-activedescendant"), await last.getAttribute("id"));
   await search.press("Enter");
   await toggle.getByText("Shelf 79").waitFor();
   await toggle.click();
@@ -558,13 +571,16 @@ export async function testPlanFolderChoice(page) {
   await root.getByRole("option", { name: "Top level", exact: true }).waitFor();
   // Wheel far enough to replace every mounted option. Click at the same
   // physical spot without letting the test driver scroll a locator for us.
-  const list = root.getByRole("listbox");
   const box = await list.boundingBox();
   const x = box.x + box.width * 0.4;
   const y = box.y + box.height * 0.5;
   await page.waitForFunction(({ x, y }) =>
-    !!document.elementFromPoint(x, y)?.closest('[role="listbox"]'), { x, y });
+    !!document.elementFromPoint(x, y)?.closest('[role="option"]:not([inert])'), { x, y });
   await page.mouse.move(x, y);
+  await page.waitForFunction(({ x, y }) => {
+    const item = document.elementFromPoint(x, y)?.closest('[role="option"]:not([inert])');
+    return item?.id && item.id === document.querySelector(".plan-location [role=combobox]")?.getAttribute("aria-activedescendant");
+  }, { x, y });
   await page.mouse.wheel(0, 1420);
   const picked = await page.waitForFunction(({ x, y }) => {
     const item = document.elementFromPoint(x, y)?.closest('[role="option"]:not([inert])');

@@ -94,6 +94,10 @@ export async function testWindowControls(t, browser, url, workspace) {
   await page.locator('[aria-labelledby="settings-title"][aria-busy="false"]').waitFor();
   const key = settings.locator("#settings-api-key");
   await key.focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await button(settings, "Show key").evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await key.evaluate(el => el === document.activeElement));
   await minimize.click();
   assert.ok(await key.evaluate(el => el === document.activeElement));
   await page.keyboard.press("Escape");

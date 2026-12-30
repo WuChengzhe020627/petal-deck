@@ -77,6 +77,7 @@ export function NodeSizeGrip({ size, preview, commit }: {
       <PetalTooltip label={t("flowchartCard.resizeHelp")} side="top">
         <button
           type="button"
+          tabIndex={0}
           aria-label={t("flowchartCard.resize")}
           aria-description={t("flowchartCard.resizeHelp")}
           onMouseDown={(event) => event.preventDefault()}

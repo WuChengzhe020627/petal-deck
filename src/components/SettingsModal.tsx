@@ -24,7 +24,7 @@ import type {
 } from "@/types/workspace";
 import { SettingsDrawer } from "./ui/SettingsDrawer";
 import { MorphingModelPicker } from "./ui/MorphingModelPicker";
-import { restoreFocus } from "@/lib/restoreFocus";
+import { cycleDialogFocus, restoreFocus } from "@/lib/restoreFocus";
 import { ChatModelRow, type ModelAction } from "./ChatModelRow";
 import { PetalTooltip } from "./ui/PetalTooltip";
 
@@ -162,22 +162,7 @@ export function SettingsModal({
         else if (pendingEmbedding) setPendingEmbedding(null);
         else onClose();
       }
-      if (event.key !== "Tab") return;
-      const controls = dialog.querySelectorAll<HTMLElement>(
-        "button:not(:disabled, [tabindex='-1'], [inert] *), input:not(:disabled, [inert] *)",
-      );
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (
-        event.shiftKey &&
-        (unowned || event.target === dialog || event.target === first)
-      ) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && (unowned || event.target === last)) {
-        event.preventDefault();
-        first?.focus();
-      }
+      cycleDialogFocus(event, dialog);
     };
     window.addEventListener("keydown", handleDialogKey);
     return () => window.removeEventListener("keydown", handleDialogKey);

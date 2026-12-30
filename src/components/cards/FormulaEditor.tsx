@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { motion, useIsPresent } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useUnsavedEdit } from "@/hooks/useUnsavedEdit";
+import { cycleDialogFocus } from "@/lib/restoreFocus";
 import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { useI18n } from "@/i18n";
@@ -31,8 +32,6 @@ export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose
   const [conflict, setConflict] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  const save = useRef<HTMLButtonElement>(null);
   const dirty = latex !== node.attrs.latex;
   useUnsavedEdit(present && dirty);
   const canSave = /[^\p{White_Space}\p{C}]/u.test(latex) && !conflict;
@@ -103,15 +102,7 @@ export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose
               event.preventDefault();
               event.currentTarget.requestSubmit();
             }
-            if (event.key !== "Tab") return;
-            const last = canSave ? save.current : cancel.current;
-            if (event.shiftKey && event.target === input.current) {
-              event.preventDefault();
-              last?.focus();
-            } else if (!event.shiftKey && event.target === last) {
-              event.preventDefault();
-              input.current?.focus();
-            }
+            cycleDialogFocus(event.nativeEvent, event.currentTarget);
           }}
         >
           <label className="flex flex-col gap-2 font-medium">
@@ -133,10 +124,10 @@ export function FormulaEditor({ editor, target: { pos, node, baseline }, onClose
             {t(baseline ? "noteCard.insertConflict" : "noteCard.formulaConflict")}
           </p>}
           <div className="flex justify-end gap-2">
-            <button ref={cancel} type="button" className="petal-tool" onClick={close}>
+            <button type="button" className="petal-tool" onClick={close}>
               {t("sidebar.cancel")}
             </button>
-            <button ref={save} type="submit" disabled={!canSave}
+            <button type="submit" disabled={!canSave}
               className="rounded-full bg-(--accent) px-3.5 text-white transition-colors hover:bg-(--accent-hover) disabled:opacity-50">
               {t("sidebar.save")}
             </button>

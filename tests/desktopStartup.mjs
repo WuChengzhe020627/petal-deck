@@ -220,6 +220,9 @@ export async function testMacQuit(t, browser, url, workspace) {
   await button(warning, "Hide Window").waitFor();
   await page.keyboard.press("Tab");
   assert.ok(await warning.evaluate(el => el.contains(document.activeElement)));
+  assert.ok(await button(warning, "Hide Window").evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await button(warning, "Cancel").evaluate(el => el === document.activeElement));
   await page.keyboard.press("ArrowRight");
   // A hidden warning must still be reachable via a subsequent Dock Quit.
   await quit();

@@ -31,6 +31,9 @@ Exercise mouse, keyboard and touch-capable layouts when applicable. Test at 100%
 
 ### Native macOS checks
 
+- Test Tab and Shift+Tab both with and without macOS Keyboard Navigation. Use separate test process preferences and leave the user's system defaults intact. In Settings, a formula, a plan and a close warning, verify the exact next control, reverse direction and wrap. Skip disabled controls, hidden file inputs and departing overlays. Cancel should restore the previous focus and selection.
+- From a selected node, tab to its resize grip. Traverse the column menu, width handle and cell actions in a wide matrix. Move from a workspace file menu to the attachment button. In a removal confirmation, Tab from Cancel to Remove and Shift+Tab back before dismissal.
+- Keep the pointer stationary over a scrolling folder list. Press End while the picker is expanding, wait for the last virtual row to settle and press Enter. Verify the selected folder matches the keyboard highlight. Reopen and move the pointer to another item to check hover selection.
 - Use a unique test identifier and synthetic data. Open the actual Tauri window at minimum size and at Retina scale. Check the menu bar template against light and dark backgrounds and compare the Dock tile with adjacent system apps.
 - Zoom, share and unshare the window, then cycle **Control+Cmd+F** with both panels open. Check the first frame after fullscreen. Compare the native buttons, sidebar icon, search, Edit, Card and Lumen against the 22 pt centerline. Verify **Cmd+F** still opens search.
 - In a rich note with a formula after a table, press **Cmd+Right** twice in the last cell, then **Shift+Cmd+Left**. The selection should stay on that line. Append text and verify the cell and the formula after reload.

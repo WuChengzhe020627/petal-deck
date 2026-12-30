@@ -18,12 +18,33 @@ export function useFilterSelection<T>(items: T[], keyOf: (item: T) => string) {
 const windowSize = 16;
 const gap = 2; // both result lists use gap-0.5
 
+// WebKit replays pointermove at a stationary mouse when a drawer opens or
+// a keyboard scroll replaces the row under it. The first move into the
+// window can also have zero deltas, so recognize that event at the root.
+const mouseEntries = new WeakSet<PointerEvent>();
+export function useOptionMouseEntry(open: boolean) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const root = document.documentElement;
+    const mark = (event: PointerEvent) => mouseEntries.add(event);
+    function enter(event: PointerEvent) {
+      if (event.pointerType === "mouse") root.addEventListener("pointermove", mark, { capture: true, once: true });
+    }
+    root.addEventListener("pointerenter", enter);
+    return () => {
+      root.removeEventListener("pointerenter", enter);
+      root.removeEventListener("pointermove", mark, true);
+    };
+  }, [open]);
+}
+
 // Only mount a few rows beyond the visible list, even on a jump to the last
 // match. Search hits can have a second line, so count their actual tracks.
 export function useOptionWindow<T>(
   items: T[], list: RefObject<HTMLElement | null>, height: (item: T) => number,
   active: number, query: string, open: boolean, inset = 0,
 ) {
+  useOptionMouseEntry(open);
   const [offset, setOffset] = useState(0);
   const edges = useMemo(() => {
     const values = [0];
@@ -120,7 +141,9 @@ export function FilterOption({ ref, id, selected, shortTravel, row, className, o
       aria-hidden={!present}
       aria-selected={selected}
       onMouseDown={event => event.preventDefault()}
-      onPointerMove={present ? onHover : undefined}
+      onPointerMove={present ? event => {
+        if (event.pointerType !== "mouse" || event.movementX || event.movementY || mouseEntries.has(event.nativeEvent)) onHover();
+      } : undefined}
       onClick={present ? onChoose : undefined}
       className={`cursor-pointer shrink-0 aria-hidden:pointer-events-none ${className}`}
       initial={reduced || row?.windowed ? false : { opacity: 0, y: 5 }}

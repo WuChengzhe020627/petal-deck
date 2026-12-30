@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { Check, X } from "lucide-react";
 import { panelSpring } from "@/lib/motion";
+import { cycleDialogFocus } from "@/lib/restoreFocus";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useI18n } from "@/i18n";
 import { ContentHeight } from "./ui/ContentHeight";
@@ -62,13 +63,7 @@ function CloseDialog({
     if (!present) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Tab") {
-        const controls = panel.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
-        if (!controls?.length) return;
-        const first = controls[0], last = controls[controls.length - 1];
-        if (e.target === (e.shiftKey ? first : last) || !panel.current?.contains(e.target as Node)) {
-          e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-        }
+        cycleDialogFocus(e, panel.current);
         return;
       }
       if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) {
