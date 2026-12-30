@@ -1,6 +1,58 @@
 import assert from "node:assert/strict";
 import { answer, ask, button, snapshot, start } from "./lumen.mjs";
 
+export async function testEntryRemoval(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const card = id => page.locator(`article[data-card-id="${id}"]`);
+  const dialog = page.getByRole("alertdialog");
+  const focused = target => target.evaluate(el => document.activeElement === el);
+  const before = (await snapshot(page)).cards;
+  await button(page, "Edit").click();
+  const guide = card("accordion");
+  await button(guide, "Work").click();
+  // Inheriting a category isn't a user edit. An untouched insertion in
+  // either a filtered list or a directory should be easy to cancel.
+  for (const [root, name] of [[guide, "Remove entry"], [card("directory"), "Remove"]]) {
+    await button(root, "Add entry").click();
+    await button(root, name).last().click();
+    assert.equal(await dialog.count(), 0);
+    await root.locator("li[inert]").waitFor({ state: "detached" });
+    assert.equal(await root.locator("li").count(), 1);
+  }
+
+  for (const [id, action, title] of [
+    ["directory", "Remove", "文本"], ["timeline", "Remove event", "Event"], ["accordion", "Remove entry", "文本"],
+  ]) {
+    const root = card(id);
+    if (id !== "directory") await button(root, "Edit entry").first().click();
+    const trash = button(root, action).first();
+    await trash.click();
+    await dialog.getByText("Remove “" + title + "”?").waitFor();
+    assert.ok(await focused(button(dialog, "Cancel")));
+    await page.keyboard.press("Escape");
+    assert.ok(await focused(trash));
+    await page.keyboard.press("Enter");
+    await button(dialog, "Remove").click();
+    await root.locator("li[inert]").waitFor({ state: "detached" });
+    const next = id === "timeline" ? "Edit entry" : "Add entry";
+    // restoreFocus yields one frame for a competing click or Tab, even
+    // when reduced motion removes the departing row synchronously.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.ok(await focused(button(root, next)));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  }
+  await page.waitForFunction(() => {
+    const cards = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards;
+    return !cards.find(c => c.id === "accordion").data.entries.length;
+  });
+  await page.reload();
+  await guide.getByText("No entries").waitFor();
+  const after = (await snapshot(page)).cards;
+  assert.deepEqual(after.find(c => c.id === "directory").data.entries, []);
+  assert.deepEqual(after.find(c => c.id === "timeline").data.events,
+    before.find(c => c.id === "timeline").data.events.slice(1));
+}
+
 export async function testDirectory(page) {
   await start(page);
   const title = "Engineering Contacts";

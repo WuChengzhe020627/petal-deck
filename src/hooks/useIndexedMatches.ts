@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/platform";
 import type { SaveQueue } from "@/lib/saveQueue";
 import { findInAsset, type AssetSnippet } from "@/lib/assetSearch";
+import { searchWords, type SearchRanks } from "@/lib/workspaceSearch";
 import type { CardRecord, MediaCardData } from "@/types/workspace";
 
 // The current page and unsaved edits are searchable immediately. Once SQLite
@@ -14,7 +15,7 @@ export function useIndexedMatches(term: string, cards: CardRecord[], saves: Save
     term: string;
     pageId: string;
     cards: CardRecord[];
-    ranks?: Map<string, number>;
+    ranks?: SearchRanks;
     files: Map<string, AssetSnippet>;
     pending: boolean;
   }>();
@@ -27,20 +28,26 @@ export function useIndexedMatches(term: string, cards: CardRecord[], saves: Save
       setLast(undefined);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const timer = window.setTimeout(async () => {
-      let ranks: Map<string, number> | undefined;
+      const words = searchWords(term.toLowerCase());
+      let ranks: SearchRanks | undefined;
       if (native) {
         try {
           await saves.flush();
-          if (cancelled) return;
-          const ids = await invoke<string[]>("search_cards", { query: term });
-          ranks = new Map(ids.map((id, i) => [id, i]));
+          if (signal.aborted) return;
+          const result = await invoke<string[] | { ids: string[]; exactCount: number }>(
+            "search_cards", { query: term, includeExactCount: !!words.length },
+          );
+          const { ids, exactCount } = Array.isArray(result)
+            ? { ids: result, exactCount: result.length } : result;
+          ranks = new Map(ids.map((id, order) => [id, { order, exact: order < exactCount }]));
         } catch {
           // Fall back to loaded fields and current-page documents, never the entire vault.
         }
       }
-      if (cancelled) return;
+      if (signal.aborted) return;
       // Remote results already have an FTS rank. Let the menu request only
       // visible snippets. The browser preview has no index, so search its data.
       const media = cards.filter((card) => card.type === "media" &&
@@ -49,18 +56,18 @@ export function useIndexedMatches(term: string, cards: CardRecord[], saves: Save
       const seen = new Set<string>();
       for (const card of media) {
         for (const item of (card.data as MediaCardData).items) {
-          if (cancelled) return;
+          if (signal.aborted) return;
           const id = item.assetId ?? item.id;
           if (seen.has(id) || item.mimeType.startsWith("image/")) continue;
           seen.add(id);
-          const match = await findInAsset(item, term);
+          const match = await findInAsset(item, term, 0, signal, words);
           if (match) files.set(id, match);
         }
       }
-      if (!cancelled) setLast({ term, pageId, cards, ranks, files, pending: false });
+      if (!signal.aborted) setLast({ term, pageId, cards, ranks, files, pending: false });
     }, delay);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [term, cards, saves, native, pageId]);

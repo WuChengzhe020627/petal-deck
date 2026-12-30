@@ -141,6 +141,11 @@ pub async fn store_embeddings(app: AppHandle, request: Request<'_>) -> Result<us
 }
 
 #[tauri::command]
+pub async fn page_overview(app: AppHandle, page_id: String) -> Result<Vec<rag::Hit>, String> {
+    run_db(app, move |db| db.page_overview(&page_id)).await
+}
+
+#[tauri::command]
 pub async fn retrieve(
     app: AppHandle,
     query: String,

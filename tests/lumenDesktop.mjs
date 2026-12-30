@@ -21,7 +21,7 @@ export async function testVaultDuringChat(page) {
   await ask(page, "Keep answering");
   await button(page, "Settings").click();
   const dialog = page.getByRole("dialog");
-  await button(dialog, "Data Folder").click();
+  await button(dialog, "Data Folder & Backups").click();
   await button(dialog, "Open Folder").click();
   await button(dialog, "Import Vault (.zip)").click();
   await dialog.getByPlaceholder(/Drop a ZIP/).fill("/mock/snapshot.zip");
@@ -354,7 +354,7 @@ export async function testDesktopLumen(page) {
   });
   const firstPage = sendPending(25, 4);
   await page.waitForFunction(() => !!window.finishIndexBatch);
-  await panel.getByRole("status").filter({ hasText: "Indexing…" }).waitFor();
+  await panel.getByRole("status").filter({ hasText: "OpenRouter · Indexing this page…" }).waitFor();
   await page.evaluate(() => window.finishIndexBatch());
   assert.deepEqual(await firstPage, [16, 9]);
   assert.equal((await trace()).messages.at(-1).citations.partial, false);

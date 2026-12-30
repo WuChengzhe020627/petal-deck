@@ -46,11 +46,26 @@ Exercise mouse, keyboard and touch-capable layouts when applicable. Test at 100%
 3. Try cancel, Escape, repeated activation, outside click, an interrupted transition and loss of focus. Check that destructive changes require the intended confirmation and that cancelled drafts write nothing.
 4. Follow changed data through local search, page find, Lumen, Staging Preview, export and restore where relevant. Verify IDs, unknown fields and current citations. A pending proposal cannot overwrite an edit made in the save debounce window.
 5. Inspect browser and native errors, including resize observer warnings. Fix the loop or unsafe write at its origin. Keep error listeners and assertions active.
+6. Reload a page with a diagram and Handbook categories. Start a search while the diagram initializes, navigate with the keyboard, then clear with Escape. The category bar should return with its fade observer active. [The search regression](../tests/searchMotion.mjs) exercises this ordering inside resize delivery.
 7. Paste Markdown and spreadsheet rows through the custom menu. Deny clipboard access or change the selection before a delayed cut completes. The document must remain untouched. Check Undo and an astral character at the input limit.
 8. Switch away from a draft with a file, then back. Test a new unsent chat, deleting a different conversation, cancelling quit and immediately opening it again. Minimize must keep drafts. Export and opening the folder must leave a running reply alone. Only a confirmed vault replacement clears the drafts.
 9. Resize and recolor a cited card, change one character before debounce, undo, then reload. Compare citation availability with file replacement, a tampered owner and a legacy citation. Replay an applied stage from a second window after deleting the affected card. Nothing may restore or overwrite it.
 10. Alternate embedding widths in a mock and return stale writes. Assert that an unproductive batch stops without a paid retry loop. Switch the model and verify the normal rebuild independently.
-6. Reload a page with a diagram and Handbook categories. Start a search while the diagram initializes, navigate with the keyboard, then clear with Escape. The category bar should return with its fade observer active. [The search regression](../tests/searchMotion.mjs) exercises this ordering inside resize delivery.
+
+### Navigation, removal and indexing
+
+- Launch with an empty profile and a Chinese system locale. Check English, Read mode and collapsed Lumen. Double-click reading text, then use the topbar Edit control. Reopen a nested page, then repeat with a missing page, wrong Space and unreadable preference.
+- Cancel removal of a media item, populated entry and connected node. Inspect the opening and closing frames. Try Escape, Delete, rapid reopen, changing the selection, leaving Edit and clicking an exiting action. Confirm once and reload. Keep the original source file intact and retain any other references to the managed copy.
+- Search for `Sakura Spec` with an exact result, a separated phrase and the words split between a title and two documents. Count a card once. Verify literal page counts, **0 on page**, jump targets and the highlighted excerpt. Repeat in both browser engines and against SQLite.
+- Ask for a page summary with keyword search only. Inspect the disclosure, canvas order, eight-card limit and live citations. Return a malicious edit proposal from the mock. No preview or write should occur. Check that an unrelated miss, attachment, web search or ambiguous follow-up cannot trigger the overview.
+- Seed a second Space and fully index both with fake vectors. Change tint or position, then a short body, then the last line of a long card. Inspect actual pending text and verify reuse after restart. Hold one response during an edit, collapse, reopen and ask a question. Separate the query from the body batch when counting requests.
+- Hold a response past the next save and indexing delay. When SQLite accepts no rows, only a superseding edit with new passage IDs in the same generation may resume indexing. Reject a retry of the same text and any jump to a new generation. Check model changes, loss of consent and restore separately.
+
+### Managed files and backups
+
+- In a temporary vault, open a supported document, replace the managed copy externally and return to PetalDeck. Verify the metadata check alone sends no text. Refresh explicitly, including with two owners and a same-size edit. Try a second replacement before confirming and verify stale data cannot win.
+- Export with missing and unrelated files present. Confirm that the error identifies the missing item and that the repaired ZIP omits unrelated files and the key. Locate the ZIP from Settings. Test an older backup and one over 256 MiB through the native picker or a full path containing spaces and Chinese characters. Cancel first, then confirm in a disposable vault.
+- On Unix, verify `0600` on new, upgraded and restored configuration files and check link rejection. In Windows busy states test dragging, minimizing and maximizing. Closing must still respect pending saves and draft protection.
 
 ## Add evidence
 

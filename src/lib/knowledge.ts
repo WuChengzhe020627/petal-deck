@@ -149,12 +149,86 @@ export async function readMaterial(attachment: Attachment, query: string, signal
 
 type Chunk = { id: string; content: string };
 
+// A render or the start of a question can replace the polling loop while a
+// paid batch is in flight. Share that one batch across both callers. Only a
+// scope/consent change should interrupt an already submitted batch. SQLite
+// still checks generation, model and each live passage before writing.
+export class EmbeddingBatches {
+  private active?: {
+    task: AbortController;
+    result: ReturnType<typeof indexBatch>;
+    observers: Set<() => void>;
+    submitted?: string[];
+    pageId: string | null;
+    model: string;
+    key: string;
+  };
+
+  cancel() {
+    this.active?.task.abort();
+    this.active = undefined;
+  }
+
+  async run(config: AppConfig, pageId: string | null, signal: AbortSignal, started: () => void) {
+    signal.throwIfAborted();
+    const { embeddingModel: model, openrouterApiKey: key } = config;
+    const current = this.active;
+    if (current && (current.pageId !== pageId || current.model !== model || current.key !== key)) this.cancel();
+    if (!this.active) {
+      const task = new AbortController();
+      const observers = new Set<() => void>();
+      const result = indexBatch(config, pageId, task.signal, ids => {
+        if (this.active?.task !== task) return;
+        this.active.submitted = ids;
+        for (const notify of observers) notify();
+      }).finally(() => {
+        if (this.active?.task === task) this.active = undefined;
+      });
+      this.active = { task, result, observers, model, key, pageId };
+    }
+    const batch = this.active;
+    batch.observers.add(started);
+    if (batch.submitted) started();
+    // Stop must release the composer immediately, even when another caller
+    // owns the worker. Before submission, losing the last observer cancels it.
+    let detach: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      const abort = () => {
+        batch.observers.delete(started);
+        if (batch === this.active && !batch.submitted && !batch.observers.size) this.cancel();
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      detach = () => signal.removeEventListener("abort", abort);
+    });
+    try {
+      const progress = await Promise.race([batch.result, cancelled]);
+      if (progress !== "stalled" || current !== batch || !batch.submitted) return progress;
+
+      // A later save can join an older request after replacing every passage
+      // in it. SQLite then writes zero rows. Resume only if the local queue
+      // has moved on to disjoint IDs in the same index generation.
+      signal.throwIfAborted();
+      const pending = await invoke<Chunk[]>("pending_chunks", { pageId, model });
+      signal.throwIfAborted();
+      if (!pending.length) return "complete";
+      const previous = batch.submitted;
+      const generation = previous[0].match(/^\d+:/)?.[0];
+      return generation && pending.every(row => row.id.startsWith(generation) && !previous.includes(row.id))
+        ? "advanced" : "stalled";
+    } finally {
+      detach!();
+      batch.observers.delete(started);
+    }
+  }
+}
+
 // No SQLite transaction spans a provider request.
-export async function indexBatch(
+async function indexBatch(
   config: AppConfig,
   pageId: string | null,
   signal: AbortSignal,
-  started: () => void,
+  started: (ids: string[]) => void,
 ) {
   signal.throwIfAborted();
   const key = config.openrouterApiKey.trim();
@@ -162,13 +236,14 @@ export async function indexBatch(
   const rows = await invoke<Chunk[]>("pending_chunks", { pageId, model });
   signal.throwIfAborted();
   if (!rows.length) return "complete";
-  started();
+  const ids = rows.map(r => r.id);
+  started(ids);
   const payload = await work<ArrayBuffer>(
     {
       kind: "embed",
       model,
       key,
-      ids: rows.map((r) => r.id),
+      ids,
       input: rows.map((r) => redact(r.content, key)),
     },
     signal,
@@ -186,6 +261,30 @@ interface Retrieval {
   partial: boolean;
 }
 
+export async function pageOverview(
+  page: PageRecord, cards: CardRecord[], locale: AppConfig["locale"],
+): Promise<Retrieval> {
+  if (isTauriRuntime()) return {
+    hits: await invoke<Hit[]>("page_overview", { pageId: page.id }),
+    partial: false, fallback: false,
+  };
+  const hits: Hit[] = [];
+  const ordered = cards.filter(c => c.pageId === page.id)
+    .sort((a, b) => a.y - b.y || a.x - b.x || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  for (const card of ordered) {
+    const fields = cardFields(card, locale).map(f => f.value);
+    if (card.showTitle) fields.unshift(card.title);
+    const content = limitText(fields.filter(Boolean).join("\n").trim(), 1000);
+    if (!content) continue;
+    hits.push({
+      spaceId: page.spaceId, pageId: page.id, cardId: card.id, id: card.id,
+      assetId: null, content,
+    });
+    if (hits.length === 8) break;
+  }
+  return { hits, partial: false, fallback: false };
+}
+
 export async function retrieve(
   query: string,
   pageId: string | null,
@@ -194,6 +293,7 @@ export async function retrieve(
   pages: PageRecord[],
   signal: AbortSignal,
   started: () => void,
+  batches: EmbeddingBatches,
 ): Promise<Retrieval> {
   if (!isTauriRuntime())
     return {
@@ -215,12 +315,12 @@ export async function retrieve(
           { kind: "embed", key: config.openrouterApiKey.trim(), model, input: [question] },
           signal,
         ),
-        indexBatch(config, pageId, signal, started),
+        batches.run(config, pageId, signal, started),
       ]);
       if (queryVector.status === "fulfilled" && batch.status === "fulfilled") {
         // Allow one more batch for a page. Never put a whole vault rebuild
         // on the critical path of a single user question.
-        if (pageId && batch.value === "advanced") await indexBatch(config, pageId, signal, started);
+        if (pageId && batch.value === "advanced") await batches.run(config, pageId, signal, started);
         vector = queryVector.value;
       } else fallback = true;
     } catch {

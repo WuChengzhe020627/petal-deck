@@ -19,12 +19,17 @@ import { after, before, describe, test } from "node:test";
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
 import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
-import { testLumenLoading, testLiveMotion, testRails, testNarrowCanvas } from "./rails.mjs";
+import { testLumenLoading, testMissingLumen, testLiveMotion, testRails, testNarrowCanvas } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
 import { testNote } from "./note.mjs";
 import { testDesktopStartup, testDesktopExitFailures, testDraftExit, testExitEditing, testMacQuit, testStaleModule } from "./desktopStartup.mjs";
 import { testLumenCjk } from "./cjk.mjs";
-import { testDirectory } from "./directory.mjs";
+import { testDirectory, testEntryRemoval } from "./directory.mjs";
+import { testWindowControls } from "./windowControls.mjs";
+import { testNativeVault } from "./vault.mjs";
+import { testOpenDocuments } from "./openDocuments.mjs";
+import { overviewFixture, testPageOverview, testReplacedPassage, testSharedIndex } from "./lumenScope.mjs";
+import { testLastPage, withNestedPage } from "./lastPage.mjs";
 import { testDesktopLumen, testIndexProgress, testVaultDuringChat, testWindowsPicker } from "./lumenDesktop.mjs";
 import { testComposerMotion } from "./composerMotion.mjs";
 import { testCanvasMotion } from "./canvasMotion.mjs";
@@ -50,7 +55,8 @@ import { testMatrixContinuity } from "./matrixContinuity.mjs";
 import { testListInsert, testMatrixInsert, testNarrowMatrix } from "./insertion.mjs";
 import { testLanguage, testRewrite } from "./m31.mjs";
 import { testCitationVersions, testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry, testStageReplay } from "./lumen.mjs";
-import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testZipPicker } from "./media.mjs";
+import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testMediaRemoval, testZipPicker } from "./media.mjs";
+import { testMultiwordAssets, testMultiwordSearch } from "./multiwordSearch.mjs";
 
 let server;
 before(async () => {
@@ -290,6 +296,10 @@ for (const engine of [chromium, webkit]) {
       testMacQuit(t, browser, server.resolvedUrls.local[0], workspace()));
     test("desktop quit saves active renames and protects unconfirmed formulas", async t =>
       testExitEditing(t, browser, server.resolvedUrls.local[0], workspace()));
+    test("Windows titlebar keeps drag and minimize available during modal work without bypassing close", async t =>
+      testWindowControls(t, browser, server.resolvedUrls.local[0], workspace()));
+    test("[motion] removing a directory, timeline or handbook entry protects nonempty content", async t =>
+      testEntryRemoval(await open(t, workspace())));
     test("desktop vault reads and exports keep Lumen streaming and make restore cancelable", async t =>
       testVaultDuringChat(await open(t, workspace(), true)));
     if (engine === chromium) {
@@ -297,6 +307,22 @@ for (const engine of [chromium, webkit]) {
     }
     test("desktop Lumen uses raw IPC, scoped semantic indexing and fallback", async (t) =>
       testDesktopLumen(await open(t, workspace(), true)));
+    test("[motion] Lumen page overviews use bounded read-only excerpts without broadening unrelated turns", async t =>
+      testPageOverview(await open(t, overviewFixture(workspace()))));
+    test("desktop Lumen shares an in-flight passage batch across edits and a question", async t =>
+      testSharedIndex(await open(t, { ...workspace(), config: {
+        openrouterApiKey: "mock-only-secret", semanticSearch: true, embeddingModel: "qwen/qwen3-embedding-8b",
+      } }, true)));
+    for (const [nextId, expected] of [
+      ["9:new", "indexes replacement text"],
+      ["9:old", "never resubmits unchanged text on rejection"],
+      ["10:new", "stops on a different index generation"],
+    ]) {
+      test("desktop Lumen " + expected + " after a slow embedding", async t =>
+        testReplacedPassage(await open(t, { ...workspace(), config: {
+          openrouterApiKey: "mock-only-secret", semanticSearch: true, embeddingModel: "test/model",
+        } }, true), nextId));
+    }
     test("desktop Lumen stops background embedding requests on a rejected batch", async (t) =>
       testIndexProgress(await open(t, { ...workspace(), config: {
         openrouterApiKey: "mock-only-secret", semanticSearch: true, embeddingModel: "test/model",
@@ -546,8 +572,10 @@ for (const engine of [chromium, webkit]) {
     test("[motion] sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
     test("[motion] OS settings switch live for rails and language without resetting drafts", async t =>
       testLiveMotion(await open(t, workspace())));
-    test("[motion] Lumen opens while loading and protects the canvas on a missing module", async (t) =>
+    test("[motion] Lumen opens while loading and retains its draft after reopening", async (t) =>
       testLumenLoading(await open(t, workspace())));
+    test("[motion] Lumen protects the canvas on a missing module", async (t) =>
+      testMissingLumen(await open(t, workspace())));
     test("[motion] wide saved panels leave room for the page at minimum window size", async (t) =>
       testNarrowCanvas(await open(t)));
     test("[motion] keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));
@@ -596,12 +624,24 @@ for (const engine of [chromium, webkit]) {
       assert.equal(await page.locator("[title],select,datalist").count(), 0);
     });
 
+    test("[motion] multiword workspace matches preserve literal page find and reveal the chosen card", async t =>
+      testMultiwordSearch(await open(t, workspace())));
+
+    test("multiword file search stays lazy and preserves exact file counts", async t =>
+      testMultiwordAssets(await open(t, mediaFixture(workspace()), true)));
+
+    test("[motion] media removal confirms each file before saving", async t =>
+      testMediaRemoval(await open(t, workspace())));
+
     test("dense notes paint visible highlights and retain full navigation", async (t) =>
       testDenseFind(await open(t)));
 
     test("lazy attachment search, shared references, cached navigation and reindex", async (t) => {
       await testAssetSearch(await open(t, mediaFixture(workspace()), true));
     });
+
+    test("[motion] external document refresh checks only opened files and waits for consent", async t =>
+      testOpenDocuments(await open(t, mediaFixture(workspace()), true)));
 
     test("media file picker, binary uploads, paste, path and unsafe drops", async (t) => {
       await testMedia(await open(t, mediaFixture(workspace(), true), true));
@@ -615,11 +655,17 @@ for (const engine of [chromium, webkit]) {
       await testZipPicker(await open(t, workspace(), true));
     });
 
+    test("[motion] native ZIP selection preserves cancellation, backup location and explicit restore", async t =>
+      testNativeVault(await open(t, workspace(), true)));
+
+    test("Last page restores a nested selection in read mode without auto-opening Lumen", async t =>
+      testLastPage(await open(t, withNestedPage(workspace()))));
+
     test("Escape stays locked during export and works as soon as the result appears", async (t) => {
       const page = await open(t, workspace(), true);
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       const dialog = page.getByRole("dialog");
-      await dialog.getByRole("button", { name: "Data Folder" }).click();
+      await dialog.getByRole("button", { name: "Data Folder & Backups" }).click();
       const include = dialog.getByRole("checkbox", { name: "Include API key" });
       await include.waitFor();
       for (const checked of [false, true]) {

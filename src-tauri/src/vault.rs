@@ -1,5 +1,5 @@
 //! Portable snapshots. The live SQLite file stays open, including on Windows.
-use crate::db::{rebuild_index, AppConfig, DbState};
+use crate::db::{config_file, rebuild_index, AppConfig, DbState};
 use rusqlite::{
     config::DbConfig, params_from_iter, types::ValueRef, Connection, OpenFlags, OptionalExtension,
     MAIN_DB,
@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use tempfile::{tempdir_in, NamedTempFile};
+use tempfile::{NamedTempFile, TempDir};
 use uuid::Uuid;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
@@ -42,6 +42,17 @@ fn require(valid: bool) -> Result<()> {
 fn is_zip(path: &Path) -> bool {
     path.extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("zip"))
+}
+
+fn staging_dir(root: &Path) -> io::Result<TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".vault-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(root)
 }
 
 // Admit only the flat paths produced by store_asset, including on Windows
@@ -78,13 +89,21 @@ impl DbState {
         list().map_err(|e| e.to_string())
     }
 
+    pub fn backup_to_reveal(&self, name: &str) -> CommandResult<PathBuf> {
+        // Only direct, regular ZIP entries from the managed backups directory.
+        if !self.list_backups()?.iter().any(|n| n == name) {
+            return Err("Backup not found".into());
+        }
+        Ok(self.data_dir.join("backups").join(name))
+    }
+
     pub fn export_vault(&self, include_key: bool) -> CommandResult<String> {
         self.write_archive(include_key).map_err(|e| e.to_string())
     }
 
     fn write_archive(&self, include_key: bool) -> Result<String> {
         let backups = self.backups_dir()?;
-        let stage = tempdir_in(&self.data_dir)?;
+        let stage = staging_dir(&self.data_dir)?;
         let db_path = stage.path().join(DATABASE);
         // Asset and config writers share the same lock. SQLite's online backup
         // includes committed WAL pages without copying the WAL or SHM files.
@@ -95,7 +114,7 @@ impl DbState {
         let mut snapshot = Connection::open(&db_path)?;
         snapshot.execute_batch("PRAGMA journal_mode = DELETE")?;
         let tx = snapshot.transaction()?;
-        validate_content(&tx, &self.data_dir, true)?;
+        let tracked = validate_content(&tx, &self.data_dir, true)?;
         tx.commit()?;
         snapshot.close().map_err(|(_, error)| error)?;
         let mut config = serde_json::to_value(self.load_config()?)?;
@@ -115,23 +134,33 @@ impl DbState {
         zip.start_file(CONFIG, options)?;
         zip.write_all(&config)?;
         zip.add_directory("files/", options)?;
-        let mut files = vec![(DATABASE.to_owned(), db_path)];
-        for entry in fs::read_dir(&self.files_dir)? {
-            let entry = entry?;
-            let name = format!("files/{}", entry.file_name().to_string_lossy());
-            // Ignore OS metadata like .DS_Store and unrelated local files.
-            if asset_id(&name).is_some() {
-                require(entry.file_type()?.is_file() && files.len() + 2 < MAX_ENTRIES)?;
-                files.push((name, entry.path()));
-            }
-        }
-        for (name, path) in files {
-            let mut file = File::open(path)?;
-            let size = file.metadata()?.len();
+        // Write exactly the snapshot manifest. A directory rescan could leak
+        // untracked files or silently omit a document deleted during export.
+        let database = (DATABASE.to_owned(), fs::metadata(&db_path)?);
+        for (name, expected) in std::iter::once(database).chain(tracked) {
+            let path = if name == DATABASE {
+                db_path.clone()
+            } else {
+                require(fs::symlink_metadata(&self.files_dir)?.is_dir())?;
+                self.data_dir.join(&name)
+            };
+            let check = |meta: fs::Metadata| {
+                require(
+                    meta.is_file()
+                        && meta.len() == expected.len()
+                        && meta.modified().ok() == expected.modified().ok(),
+                )
+            };
+            check(export_file(&conn, &name, fs::symlink_metadata(&path))?)?;
+            let mut file = export_file(&conn, &name, File::open(&path))?;
+            check(file.metadata()?)?;
+            let size = expected.len();
             require(size <= remaining)?;
             remaining -= size;
-            zip.start_file(name, options.large_file(size >= u32::MAX as u64))?;
-            require(io::copy(&mut file, &mut zip)? == size)?;
+            zip.start_file(&name, options.large_file(size >= u32::MAX as u64))?;
+            require(io::copy(&mut Read::by_ref(&mut file).take(size + 1), &mut zip)? == size)?;
+            check(file.metadata()?)?;
+            check(export_file(&conn, &name, fs::symlink_metadata(path))?)?;
         }
         let stamp: String = conn.query_row(
             "SELECT strftime('%Y-%m-%d-%H%M%S', 'now', 'localtime')",
@@ -169,7 +198,7 @@ impl DbState {
     }
 
     fn read_archive(&self, input: impl Read + Seek) -> Result<()> {
-        let stage = tempdir_in(&self.data_dir)?;
+        let stage = staging_dir(&self.data_dir)?;
         let root = stage.path();
         unpack(input, root)?;
         let mut conn = self.lock_connection()?;
@@ -192,7 +221,7 @@ impl DbState {
         if !matches!(config.close_behavior.as_str(), "ask" | "minimize" | "quit") {
             config.close_behavior = AppConfig::default().close_behavior;
         }
-        fs::write(path, serde_json::to_vec_pretty(&config)?)?;
+        config_file::write(&path, &config)?;
 
         // A small durable journal pairs the file swaps with the SQLite commit.
         // Interruption before commit leaves the original files recoverable.
@@ -209,6 +238,12 @@ impl DbState {
             let version: i64 = source
                 .db
                 .pragma_query_value(None, "user_version", |r| r.get(0))?;
+            // M1 could lose the asset row when an original card was deleted
+            // while a copy survived. Recover only verified UUID paths inside
+            // the staged archive, before reindexing strips legacy paths.
+            if version < 2 {
+                crate::db::recover_m1_assets(&tx, root)?;
+            }
             if version < crate::db::FINE_GRID_VERSION {
                 crate::db::upgrade_grid(&tx)?;
             }
@@ -217,6 +252,10 @@ impl DbState {
             tx.execute("UPDATE vault_restore SET committed = 1", [])?;
 
             let old = self.data_dir.join(format!(".restore-{id}"));
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700)
+                .create(&old)?;
+            #[cfg(not(unix))]
             fs::create_dir(&old)?;
             for name in [FILES, CONFIG] {
                 let current = self.data_dir.join(name);
@@ -293,7 +332,11 @@ fn unpack(input: impl Read + Seek, root: &Path) -> Result<()> {
             name == DATABASE || (name == CONFIG && size <= MAX_CONFIG) || asset_id(&name).is_some(),
         )?;
         remaining -= size;
-        let mut out = File::create_new(root.join(name))?;
+        let mut out = if name == CONFIG {
+            config_file::create_new(&root.join(name))?
+        } else {
+            File::create_new(root.join(name))?
+        };
         require(io::copy(&mut entry.take(size + 1), &mut out)? == size)?;
     }
     Ok(())
@@ -512,7 +555,38 @@ fn replace_rows(source: &Snapshot, tx: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn validate_content(conn: &Connection, root: &Path, exporting: bool) -> Result<()> {
+// Only the original display name and a current owner reach the error UI.
+// Never surface raw filesystem, SQL or configuration errors there.
+fn export_file<T>(conn: &Connection, rel: &str, result: io::Result<T>) -> Result<T> {
+    let error = match result {
+        Ok(file) => return Ok(file),
+        Err(error) => error,
+    };
+    if error.kind() == io::ErrorKind::NotFound && asset_id(rel).is_some() {
+        let detail = conn.query_row(
+            "SELECT a.original_name, coalesce(p.title,''), coalesce(c.title,'')
+             FROM assets a LEFT JOIN card_assets ca ON ca.asset_id=a.id
+             LEFT JOIN cards c ON c.id=coalesce(ca.card_id,a.card_id)
+             LEFT JOIN pages p ON p.id=coalesce(c.page_id,a.page_id)
+             WHERE a.rel_path=?1 ORDER BY c.id LIMIT 1",
+            [rel],
+            |row| {
+                let name: String = row.get(0)?;
+                let page: String = row.get(1)?;
+                let card: String = row.get(2)?;
+                Ok(serde_json::json!({ "name": name, "page": page, "card": card }))
+            },
+        )?;
+        return Err(format!("missing-asset:{detail}").into());
+    }
+    Err(error.into())
+}
+
+fn validate_content(
+    conn: &Connection,
+    root: &Path,
+    exporting: bool,
+) -> Result<Vec<(String, fs::Metadata)>> {
     crate::db::validate_navigation(conn)?;
     require(fs::symlink_metadata(root.join(FILES))?.is_dir())?;
     // A workspace always has at least one Space and one Page per Space.
@@ -526,16 +600,26 @@ fn validate_content(conn: &Connection, root: &Path, exporting: bool) -> Result<(
     )?)?;
     let mut stmt = conn.prepare("SELECT id, rel_path, size_bytes FROM assets")?;
     let mut rows = stmt.query([])?;
+    let mut tracked = Vec::new();
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let rel: String = row.get(1)?;
         require(asset_id(&rel) == Some(&id))?;
-        let file = fs::symlink_metadata(root.join(rel))?;
+        let meta = fs::symlink_metadata(root.join(&rel));
+        let file = if exporting {
+            export_file(conn, &rel, meta)?
+        } else {
+            meta?
+        };
         require(file.is_file())?;
         let size = i64::try_from(file.len())?;
         if size != row.get::<_, i64>(2)? {
             require(exporting)?;
             conn.execute("UPDATE assets SET size_bytes=?1 WHERE id=?2", (size, &id))?;
+        }
+        if exporting {
+            require(tracked.len() + 3 < MAX_ENTRIES)?;
+            tracked.push((rel, file));
         }
     }
     require(!conn.query_row(
@@ -551,7 +635,7 @@ fn validate_content(conn: &Connection, root: &Path, exporting: bool) -> Result<(
         let data: Value = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
         require(valid_card(&kind, &data))?;
     }
-    Ok(())
+    Ok(tracked)
 }
 
 pub(crate) fn valid_card(kind: &str, data: &Value) -> bool {
@@ -678,6 +762,13 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
+    #[cfg(unix)]
+    fn private(path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
+        Ok(())
+    }
+
     fn seed(db: &DbState) -> Result<String> {
         let conn = db.conn.lock().unwrap();
         conn.execute_batch("
@@ -713,6 +804,101 @@ mod tests {
     }
 
     #[test]
+    fn tracked_exports_ignore_strays_and_locate_missing_attachments() -> Result<()> {
+        let root = tempdir()?;
+        let db = DbState::initialize(root.path().into())?;
+        let rel = seed(&db)?;
+        let stray = format!("files/{}.md", Uuid::new_v4());
+        fs::write(root.path().join(&stray), "do not copy")?;
+        let name = db.export_vault(false)?;
+        let path = db.backup_to_reveal(&name)?;
+        assert_eq!(path, db.backups_dir()?.join(&name));
+        for invalid in [
+            "../petal.db",
+            "../../hidden.zip",
+            "missing.zip",
+            "config.json",
+        ] {
+            assert!(db.backup_to_reveal(invalid).is_err());
+        }
+        let mut archive = ZipArchive::new(File::open(&path)?)?;
+        assert!(archive.by_name(&stray).is_err());
+        assert!(archive.by_name(&rel).is_ok());
+        db.conn.lock().unwrap().execute_batch(
+            "UPDATE cards SET title='项目 资料'; UPDATE assets SET original_name='图表 一.txt';",
+        )?;
+        fs::remove_file(root.path().join(&rel))?;
+        let error = db.export_vault(true).unwrap_err();
+        assert_eq!(
+            serde_json::from_str::<Value>(error.strip_prefix("missing-asset:").unwrap())?,
+            json!({"name":"图表 一.txt","page":"Research","card":"项目 资料"})
+        );
+        assert_eq!(db.list_backups()?, [name]);
+        assert_eq!(fs::read_dir(db.backups_dir()?)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_zip_recovers_only_present_vault_copies_before_the_next_export() -> Result<()> {
+        let a = tempdir()?;
+        let b = tempdir()?;
+        let source = DbState::initialize(a.path().into())?;
+        let dest = DbState::initialize(b.path().into())?;
+        let rel = seed(&source)?;
+        let orphan = Uuid::new_v4().to_string();
+        let old = a.path().join("old.db");
+        {
+            let conn = source.lock_connection()?;
+            conn.execute_batch("PRAGMA user_version=1; DELETE FROM assets;")?;
+            let item = json!({
+                "id":orphan, "assetId":orphan, "name":"absent.txt", "mimeType":"text/plain",
+                "sizeBytes":100, "createdAt":1, "absPath":a.path().join(&rel),
+                "relPath":format!("files/{orphan}.txt")
+            });
+            conn.execute(
+                "UPDATE cards SET data_json=json_set(data_json,'$.items[0].relPath',?1,'$.items[#]',json(?2))",
+                [&rel, &item.to_string()],
+            )?;
+            conn.backup(MAIN_DB, &old, None)?;
+        }
+        let zip = archive(&[(DATABASE, &fs::read(old)?), (&rel, b"recoverable text")])?;
+        dest.import_vault_bytes(&zip)?;
+        let snap = dest.load_workspace()?;
+        assert_eq!(snap.assets.len(), 1);
+        assert_eq!(snap.assets[0].rel_path, rel);
+        assert_eq!(dest.search_cards("recoverable")?, ["c"]);
+        assert!(snap.cards[0].data["items"][1].get("absPath").is_none());
+        let next = dest.export_vault(false)?;
+        let mut saved = ZipArchive::new(File::open(dest.backup_to_reveal(&next)?)?)?;
+        let mut body = String::new();
+        saved.by_name(&rel)?.read_to_string(&mut body)?;
+        assert_eq!(body, "recoverable text");
+        Ok(())
+    }
+
+    #[test]
+    fn large_zip_uses_the_selected_unicode_path_without_an_ipc_buffer() -> Result<()> {
+        let a = tempdir()?;
+        let b = tempdir()?;
+        let source = DbState::initialize(a.path().into())?;
+        let dest = DbState::initialize(b.path().into())?;
+        let rel = seed(&source)?;
+        let name = source.export_vault(false)?;
+        let path = a.path().join("资料 备份.ZIP");
+        // A sparse self-extracting ZIP prefix exercises real offsets beyond
+        // the WebView limit without requiring a large fixture or allocation.
+        let mut out = File::create_new(&path)?;
+        out.seek(io::SeekFrom::Start(256 * 1024 * 1024))?;
+        io::copy(&mut File::open(source.backup_to_reveal(&name)?)?, &mut out)?;
+        assert!(out.metadata()?.len() > 256 * 1024 * 1024);
+        drop(out);
+        dest.import_vault(path.to_str().unwrap())?;
+        assert_eq!(fs::read_to_string(b.path().join(rel))?, "archived document");
+        assert_eq!(dest.load_workspace()?.pages[0].title, "Research");
+        Ok(())
+    }
+
+    #[test]
     fn portable_wal_snapshot_preserves_files_history_and_key_preference() -> Result<()> {
         let a = tempdir()?;
         let b = tempdir()?;
@@ -742,6 +928,8 @@ mod tests {
         assert_eq!(archive.len(), 4);
 
         dest.import_vault(&format!("\"{}\"", path.display()))?;
+        #[cfg(unix)]
+        private(&dest.config_path)?;
         let snap = dest.load_workspace()?;
         assert_eq!(snap.config.openrouter_api_key, "local-only");
         assert_eq!(snap.config.sidebar_width, 270);
@@ -768,7 +956,11 @@ mod tests {
         // The drag-and-drop path can explicitly replace the key. Local
         // backups remain available after importing by filename as well.
         let explicit = source.export_vault(true)?;
+        #[cfg(unix)]
+        private(&source.backups_dir()?.join(&explicit))?;
         dest.import_vault_bytes(&fs::read(source.backups_dir()?.join(explicit))?)?;
+        #[cfg(unix)]
+        private(&dest.config_path)?;
         assert_eq!(dest.load_config()?.openrouter_api_key, "source-only");
         source.import_vault(&name)?;
         assert_eq!(source.list_backups()?.len(), 2);
@@ -1136,6 +1328,8 @@ mod tests {
             })?;
             drop(db);
             let reopened = DbState::initialize(root.path().into())?;
+            #[cfg(unix)]
+            private(&reopened.config_path)?;
             assert_eq!(
                 fs::read_to_string(reopened.files_dir.join("test"))?,
                 if committed { "new" } else { "old" }

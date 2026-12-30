@@ -1,6 +1,30 @@
 import stopWords from "./lumenStopWords.json";
 
 const stop = new Set(stopWords);
+
+// An empty keyword result is not consent to send other cards. Only recognize
+// whole requests. In a follow-up, "summarize" may refer to the previous answer.
+export function asksForPageOverview(input: string, followUp: boolean) {
+  if (input.length > 160 || input.includes("@")) return false;
+  const text = input.trim().toLowerCase().replace(/\s+/g, " ").replace(/[.!?。！？]+$/, "");
+  const zh = text.replace(/ /g, "").replace(/^(?:请你?|麻烦你?)?(?:帮我|给我|为我)?/, "");
+  const page = /(?:当前页(?:面)?|本页(?:面)?|这(?:一|个)?页(?:面)?|整个页面|全页)(?:上|中|里)?(?:的)?(?:全部|所有)?(?:内容|卡片)?(?:的)?/;
+  const enPage = /\b(?:this|the current|the entire|the whole) page(?:'s)?\b/;
+  if (followUp && !page.test(zh) && !enPage.test(text)) return false;
+  const topic = zh.replace(page, "@");
+  const action = /^(?:(?:把|将|从)?@)?(总结|概括|归纳|提炼|提取|梳理|列出|审阅|回顾|汇总)(?:一下|下)?@?/.exec(topic);
+  if (action) {
+    const object = topic.slice(action[0].length);
+    if (!object) return topic.includes("@") || ["总结", "概括", "归纳", "汇总"].includes(action[1]);
+    return /^(?:成|出|为)?(?:[一二两三四五六七八九十\d]{1,3}[条点项个])?(?:主要|核心|关键)?(?:要点|重点|内容|结论|待办(?:事项)?|行动项|摘要|建议|问题)$/.test(object);
+  }
+  if (/^@(?:有什么|有哪些|讲了什么|写了什么|说了什么)(?:重点|要点|待办|问题)?$/.test(topic)) return true;
+  const en = text.replace(/^(?:(?:can|could|would) you )?(?:please )?/, "").replace(enPage, "@");
+  return /^(?:summari[sz]e|recap|(?:summari[sz]e|review|recap|give me (?:a summary|an overview) of) @(?: content)?)(?: in \w+ (?:points|bullets|bullet points))?$/.test(en) ||
+    /^(?:what are|list|extract|summari[sz]e|give me) (?:the |@ )?(?:\d+ )?(?:key takeaways|key points|main points|action items|to-dos|highlights)(?: (?:on|from|of|for) @)?$/.test(en) ||
+    /^what(?:'s| is) @ about$/.test(en);
+}
+
 const cjk = /([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\u{20000}-\u{323af}]+)/u;
 
 function sample(set: Set<string>, limit: number) {

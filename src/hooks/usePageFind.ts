@@ -17,6 +17,7 @@ function highlightPage(viewport: HTMLElement, matches: Occurrence[], current?: O
   if (matches.length <= 256) {
     const highlight = new Highlight();
     for (const hit of matches) if (hit.range) highlight.add(hit.range);
+    if (current?.range) highlight.add(current.range);
     CSS.highlights.set("petal-find", highlight);
     return;
   }
@@ -151,12 +152,15 @@ export function usePageFind(
       // target per file, even for a very common word in a large PDF.
       const total = matches.reduce((sum, match) => sum + (match.fileCount ?? 1), 0);
       const pending = jump && jump.pageId === pageId && jump !== state.handled;
+      const selected = jump?.pageId === pageId && jump?.revealTerm;
+      let focus: Occurrence | undefined;
       let reveal = initial;
       if (pending && jump.step && total) {
-        state.index = (state.index + jump.step + total) % total;
+        state.index = state.index < 0 && jump.step === -1 ? total - 1 :
+          (state.index + jump.step + total) % total;
         state.handled = jump;
         reveal = true;
-      } else if (pending && jump.cardId) {
+      } else if ((pending || selected) && jump?.cardId) {
         const index = matches.findIndex(
           (hit) =>
             hit.card.dataset.cardId === jump.cardId &&
@@ -167,8 +171,27 @@ export function usePageFind(
           state.index = matches
             .slice(0, index)
             .reduce((sum, match) => sum + (match.fileCount ?? 1), 0);
+          reveal = jump !== state.handled;
           state.handled = jump;
-          reveal = true;
+        } else if (selected) {
+          // Reveal only one word inside the chosen card. It is not another
+          // literal occurrence, even if other cards do match the full phrase.
+          state.index = -1;
+          const card = byId.get(jump.cardId);
+          const root = jump.mediaId
+            ? Array.from(card?.querySelectorAll<HTMLElement>("[data-media-id]") ?? [])
+              .find(el => el.dataset.mediaId === jump.mediaId)
+            : card;
+          if (card && root) {
+            const found = collectOccurrences(card, selected, layer, root);
+            focus = found.matches[0];
+            mirrors.push(...found.mirrors);
+          }
+          reveal = jump !== state.handled;
+          if (focus) state.handled = jump;
+        } else {
+          // The selected card may still be mounting its editor or document.
+          reveal = false;
         }
       } else if (pending && !jump.step) {
         viewport!.scrollTo({ top: 0, left: 0, behavior: reduced ? "instant" : "smooth" });
@@ -176,9 +199,9 @@ export function usePageFind(
         reveal = false;
       }
 
-      state.index = Math.max(0, Math.min(state.index, total - 1));
+      if (!selected || state.index >= 0) state.index = Math.max(0, Math.min(state.index, total - 1));
       let relative = state.index;
-      current = matches.find((match) => {
+      current = state.index < 0 ? focus : matches.find((match) => {
         if (relative < (match.fileCount ?? 1)) return true;
         relative -= match.fileCount ?? 1;
         return false;
@@ -189,7 +212,8 @@ export function usePageFind(
         initial = false;
         if (current.fileCount !== undefined) {
           current.target.dataset.fileActive = "true";
-          current.target.dispatchEvent(new CustomEvent("petal:excerpt", { detail: relative }));
+          if (current.fileCount)
+            current.target.dispatchEvent(new CustomEvent("petal:excerpt", { detail: relative }));
         }
         if (reveal) {
           revealSearchResult(viewport!, current, reduced);

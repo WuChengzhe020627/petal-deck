@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { useI18n } from "@/i18n";
 import type { AssetSnippet } from "@/lib/assetSearch";
+import type { OpenDocuments } from "@/hooks/useOpenDocuments";
 import type {
   AccordionCardData, BookmarkCardData, CardRecord, DirectoryCardData, FlowchartCardData,
   MediaCardData, MediaItem, MetricCardData, NoteCardData, TableCardData, TimelineCardData,
@@ -19,6 +20,7 @@ const FlowchartCard = lazy(async () => ({
 }));
 
 export interface CanvasActions {
+  documents: OpenDocuments;
   onUpdateCard: (cardId: string, patch: Partial<CardRecord>) => void;
   onUpload: (cardId: string, files: (File | string)[], beforeItemId?: string) => void;
   onOpenLightbox: (images: MediaItem[], index: number) => void;
@@ -53,7 +55,7 @@ export function CardBody(props: BodyProps) {
     case "media": return props.preview ? (
       <div className="h-full grid place-items-center text-(--ink-muted) text-[13px]">{t("mediaCard.emptyVault")}</div>
     ) : (
-      <MediaCard data={data as MediaCardData} {...shared}
+      <MediaCard data={data as MediaCardData} {...shared} fileActions={props.documents}
         fileMatches={props.fileMatches} upload={props.upload}
         onUpload={(files, before) => props.onUpload(id, files, before)}
         onOpenLightbox={props.onOpenLightbox} />

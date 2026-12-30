@@ -17,7 +17,8 @@ import {
 } from "@/lib/chat";
 import {
   contentVersion,
-  indexBatch,
+  EmbeddingBatches,
+  pageOverview,
   pickLumenFiles,
   prepareVersions,
   readAttachment,
@@ -28,6 +29,7 @@ import {
   verifiedSources,
   type FileIssue,
 } from "@/lib/knowledge";
+import { asksForPageOverview } from "@/lib/lumenTerms";
 import { buildRequest, errorFor, planMode, streamAnswer, StreamError, type StreamIssue } from "@/lib/lumenStream";
 import { planConflict, planFromResponse, type PlanAction, type WorkspacePlan } from "@/lib/workspacePlan";
 import { cachedPageGroups } from "@/lib/pageGroups";
@@ -103,12 +105,14 @@ export function useLumen(ctx: LumenContext) {
   const [stream, setStream] = useState<string>();
   const [index, setIndex] = useState<"indexing" | "fallback">();
   const [preparingIndex, setPreparingIndex] = useState(false);
+  const [batches] = useState(() => new EmbeddingBatches());
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const latest = useRef(ctx);
   const locked = useRef(false);
   const key = config.openrouterApiKey.trim();
   const filter = scope === "page" ? pageId : null;
+  const overview = !!filter && !web && !files.length && asksForPageOverview(draft, messages.length > 0 || stream !== undefined);
   const open = !config.aiPanelCollapsed;
   const [verified, setVerified] = useState<Set<Citation>>(new Set());
 
@@ -193,6 +197,12 @@ export function useLumen(ctx: LumenContext) {
     };
   }, [cards, verified]);
 
+  // Closing the panel stops polling. Let a previously submitted batch
+  // finish unless its scope, credentials, model or vault became invalid.
+  useLayoutEffect(() => () => batches.cancel(), [
+    batches, config.semanticSearch, config.embeddingModel, key, filter, vaultBusy,
+  ]);
+
   useEffect(() => {
     setIndex(undefined);
     if (
@@ -214,7 +224,7 @@ export function useLumen(ctx: LumenContext) {
         await saves.flush();
         const started = () => setIndex("indexing");
         while (!signal.aborted) {
-          const progress = await indexBatch(config, filter, signal, started);
+          const progress = await batches.run(config, filter, signal, started);
           if (progress === "advanced") continue;
           if (!signal.aborted) setIndex(progress === "stalled" ? "fallback" : undefined);
           break;
@@ -239,6 +249,8 @@ export function useLumen(ctx: LumenContext) {
     busy,
     cards,
     saves,
+    batches,
+    indexVersion,
   ]);
 
   function lock() {
@@ -540,7 +552,9 @@ export function useLumen(ctx: LumenContext) {
         hits,
         fallback,
         partial: incomplete,
-      } = await retrieve(query, filter, config, baseline, pages, signal, () => setPreparingIndex(true));
+      } = overview
+        ? await pageOverview(page, baseline, config.locale)
+        : await retrieve(query, filter, config, baseline, pages, signal, () => setPreparingIndex(true), batches);
       setPreparingIndex(false);
       const sources = [...attached];
       const verifiedFiles = await verifiedSources(attached);
@@ -570,13 +584,14 @@ export function useLumen(ctx: LumenContext) {
         baseline,
         incomplete || fallback,
         results,
+        overview,
       );
       const { answer, operations } = await streamAnswer(request.body, key, signal, progress);
       signal.throwIfAborted();
       failure = "invalidStage";
-      const plan = origin && planFromResponse(operations, origin, config.llmModel);
+      const plan = !overview && origin ? planFromResponse(operations, origin, config.llmModel) : undefined;
       if (mode && operations.length && (!plan || plan.target.fresh !== (mode === "new"))) throw new Error();
-      const stage = plan ?? (operations.length
+      const stage = plan ?? (!overview && operations.length
         ? makeStage(operations, page.spaceId, pageId, baseline, request.permissions, dictionary(config.locale))
         : null);
       if (stage && JSON.stringify(stage).includes(key)) throw new Error();
@@ -809,6 +824,7 @@ export function useLumen(ctx: LumenContext) {
     error: error && t(`lumen.${error}`),
     clear: () => setError(undefined),
     index: preparingIndex ? ("indexing" as const) : index,
+    overview,
     jump,
     decide,
     generating,

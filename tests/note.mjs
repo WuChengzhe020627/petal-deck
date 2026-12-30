@@ -70,7 +70,7 @@ export async function testNote(page) {
   assert.equal(await lower.textContent(), "Ending note");
 
   await button("Settings").click();
-  await button("Data Folder").click();
+  await button("Data Folder & Backups").click();
   await button("Re-index Knowledge Base").click();
   await lower.locator("strong").waitFor();
   await page.keyboard.press("Escape");

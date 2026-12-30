@@ -1,4 +1,5 @@
 import { firstPageId, neighborPage, validFolders } from "@/lib/folders";
+import { rememberPage, startupPage } from "@/lib/lastPage";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flushSync } from "react-dom";
@@ -28,6 +29,7 @@ import { dictionary, I18nProvider, rememberLanguage, startupLanguage, translate 
 import { SaveQueue } from "@/lib/saveQueue";
 import { warmMath } from "@/lib/renderMath";
 import { useIndexedMatches } from "@/hooks/useIndexedMatches";
+import { useOpenDocuments } from "@/hooks/useOpenDocuments";
 import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import {
   DEFAULT_APP_CONFIG,
@@ -84,6 +86,18 @@ export function App() {
   const vaultBusy = !!vaultAction;
   const [applying, setApplying] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
+  const documents = useOpenDocuments(saves, liveCards, (id, sizeBytes) => {
+    // Patch just the metadata on all current copies, retaining any live edits.
+    setCards(prev => prev.map(card => {
+      if (card.type !== "media") return card;
+      const data = card.data as MediaCardData;
+      const owns = (item: MediaItem) => (item.assetId ?? item.id) === id;
+      if (!data.items.some(owns)) return card;
+      const items = data.items.map(item => owns(item) ? { ...item, sizeBytes } : item);
+      return { ...card, data: { ...data, items } };
+    }));
+    setIndexVersion(version => version + 1);
+  });
   const [lumenUnfinished, setLumenUnfinished] = useState(false);
   const [unsavedEdits, setUnsavedEdits] = useState(0);
   const closePrompt = unsavedEdits > 0 ? "edits" : lumenUnfinished ? "drafts" : "ask";
@@ -169,8 +183,7 @@ export function App() {
         loadedCards = seed.cards;
       }
 
-      const firstSpaceId = loadedSpaces[0]?.id ?? "";
-      const initialPage = firstPageId(loadedPages, firstSpaceId);
+      const { spaceId, pageId: initialPage } = startupPage(loadedSpaces, loadedPages);
       // Only the visible page needs to be fully typeset on the first paint.
       if (loadedCards.some(c => c.pageId === initialPage && c.type === "note" &&
         "html" in c.data && c.data.html.includes("data-petal-math"))) {
@@ -197,7 +210,7 @@ export function App() {
       setCards(loadedCards);
       setConfig({ ...snap.config, aiPanelCollapsed: true });
       setDataDir(snap.dataDir);
-      setActiveSpaceId(firstSpaceId);
+      setActiveSpaceId(spaceId);
       setActivePageId(initialPage);
       setReady(true);
     }
@@ -281,6 +294,10 @@ export function App() {
     [spacePages, activePageId],
   );
 
+  useEffect(() => {
+    if (ready) rememberPage(activeSpaceId, activePage?.id ?? "");
+  }, [ready, activeSpaceId, activePage?.id]);
+
   const pageCards = useMemo(
     () => (activePage ? cards.filter((c) => c.pageId === activePage.id) : []),
     [cards, activePage],
@@ -310,6 +327,7 @@ export function App() {
   };
 
   const refreshWorkspace = (snap: WorkspaceSnapshot, restore: boolean) => {
+    documents.reset();
     setIndexVersion(value => value + 1);
     setCards(snap.cards);
     if (!restore) return;
@@ -797,10 +815,10 @@ export function App() {
           indexPending={pending}
           find={find}
           onNavigate={(step) => setSearchJump({ spaceId: activeSpaceId, pageId: activePageId, query: term, step })}
-          onSelectResult={({ spaceId, pageId, cardId, mediaId }) => {
+          onSelectResult={({ spaceId, pageId, cardId, mediaId, revealTerm }) => {
             setActiveSpaceId(spaceId);
             setActivePageId(pageId);
-            setSearchJump({ spaceId, pageId, cardId, mediaId, query: term });
+            setSearchJump({ spaceId, pageId, cardId, mediaId, revealTerm, query: term });
           }}
           searchInputRef={searchInputRef}
           onToggleSidebar={() =>
@@ -869,6 +887,7 @@ export function App() {
                   onFind={reportFind}
                   uploads={uploads}
                   onUpload={handleUpload}
+                  documents={documents}
                   onRenamePage={handleRenamePage}
                   onAddCard={(type) => void handleAddCard(type)}
                   onUpdateCard={handleUpdateCard}

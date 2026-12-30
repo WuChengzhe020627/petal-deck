@@ -67,6 +67,12 @@ export function Topbar({
   const [isMaximized, setIsMaximized] = useState(false);
   const [windowMode, setWindowMode] = useState<"windowed" | "fullscreen" | "exiting">("windowed");
   const mac = hostPlatform === "macos";
+  const windows = hostPlatform === "windows";
+  // Windows has no OS titlebar. Keep its window actions separate from the
+  // locked workspace, without taking focus from a dialog or an active editor.
+  const windowLocked = windows && (busy || (updater.ready && updater.blocked));
+  const toolsInert = !updater.ready || windowLocked;
+  const toolGroup = `flex items-center gap-1.5 shrink-0 ${windows ? "aria-hidden:opacity-0" : "inert:opacity-0"}`;
 
   useEffect(() => {
     if (!isTauriRuntime() || hostPlatform === "linux") return;
@@ -115,19 +121,18 @@ export function Topbar({
   };
 
   const handleClose = async () => {
-    if (!isTauriRuntime()) return;
+    if (windowLocked || !isTauriRuntime()) return;
     await getCurrentWindow().close();
   };
 
   return (
     <header
-      inert={busy}
+      inert={busy && !windows}
       data-tauri-drag-region
       className="h-[44px] w-full flex items-center justify-between px-2 select-none shrink-0"
     >
       {/* Left: Traffic-light clearance (macOS) + Sidebar Toggle */}
-      <div inert={!updater.ready} aria-hidden={!updater.ready} data-tauri-drag-region
-        className="flex items-center gap-1.5 shrink-0 inert:opacity-0">
+      <div inert={toolsInert} aria-hidden={!updater.ready} data-tauri-drag-region className={toolGroup}>
         <motion.div
           data-tauri-drag-region
           className="shrink-0 h-6"
@@ -154,11 +159,11 @@ export function Topbar({
         </PetalTooltip>
       </div>
 
-      {/* Center: Clean draggable airspace */}
-      <div data-tauri-drag-region className="flex-1 h-full min-w-[40px]" />
+      {/* Only this empty strip and the window buttons sit above modal backdrops. */}
+      <div data-tauri-drag-region className={`flex-1 h-full min-w-[40px] ${windows ? "z-[61]" : ""}`} />
 
       {/* Right: Search Pill, Edit Toggle, + Card, Lumen Toggle, Windows Controls */}
-      <div inert={!updater.ready} aria-hidden={!updater.ready} className="flex items-center gap-1.5 shrink-0 inert:opacity-0">
+      <div inert={toolsInert} aria-hidden={!updater.ready} className={toolGroup}>
         <UpdatePill {...updater} />
         <WorkspaceSearch
           searchQuery={searchQuery}
@@ -267,11 +272,15 @@ export function Topbar({
       </div>
 
       {/* Keep the native window controls usable even if loading fails. */}
-      {hostPlatform === "windows" && (
-        <div className="flex items-center gap-0.5 ml-2.5 pl-1.5 border-l border-[#E4D1D8]">
+      {windows && (
+        <div
+          className="z-[61] flex items-center gap-0.5 ml-2.5 pl-1.5 border-l border-[#E4D1D8]"
+          onMouseDown={event => event.preventDefault()}
+        >
           <PetalTooltip label={t("topbar.minimize")}>
             <button
               type="button"
+              tabIndex={windowLocked ? -1 : undefined}
               onClick={handleMinimize}
               aria-label={t("topbar.minimize")}
               className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-white/85 hover:text-(--ink-primary) transition-colors"
@@ -284,6 +293,7 @@ export function Topbar({
           >
             <button
               type="button"
+              tabIndex={windowLocked ? -1 : undefined}
               onClick={handleToggleMaximize}
               aria-label={
                 isMaximized ? t("topbar.restore") : t("topbar.maximize")
@@ -297,12 +307,13 @@ export function Topbar({
               )}
             </button>
           </PetalTooltip>
-          <PetalTooltip label={t("topbar.close")}>
+          <PetalTooltip label={windowLocked ? "" : t("topbar.close")}>
             <button
               type="button"
+              disabled={windowLocked}
               onClick={handleClose}
               aria-label={t("topbar.close")}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-(--danger) hover:text-white transition-colors"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-(--ink-secondary) enabled:hover:bg-(--danger) enabled:hover:text-white disabled:pointer-events-none disabled:opacity-45 transition-[color,background-color,opacity]"
             >
               <X className="w-3.5 h-3.5" strokeWidth={1.6} />
             </button>

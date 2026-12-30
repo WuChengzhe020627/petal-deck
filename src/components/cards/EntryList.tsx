@@ -4,10 +4,12 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { surfaceTransition } from "@/lib/motion";
+import { restoreFocus } from "@/lib/restoreFocus";
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { CardAction, EmptyCard } from "./CardFields";
 import { EditTools, useEditSurface } from "./EditTools";
 import { EntryGrip, nudgeEntry } from "./EntryGrip";
+import { useRemoval } from "./useRemoval";
 
 export function AnimatedEntry({ count, className, children, entryId, mediaId }: {
   count: number;
@@ -25,7 +27,7 @@ export function AnimatedEntry({ count, className, children, entryId, mediaId }: 
       data-media-id={present ? mediaId : undefined}
       data-find-ignore={present ? undefined : ""}
       className={className + " motion-safe:transition-[padding-block] motion-safe:duration-200"}
-      style={present ? undefined : { paddingBlock: 0, overflow: "hidden" }}
+      style={present ? undefined : { paddingBlock: 0, minHeight: 0, overflow: "hidden" }}
       initial={reduced ? false : { opacity: 0, y: 9 }}
       // A filter can restore this key mid-exit. Always hand height back to
       // layout so the next disclosure or line wrap can grow naturally.
@@ -82,6 +84,7 @@ export function AddEntry({ editMode, label, onAdd }: {
       <div className="pt-2">
         <button
           type="button"
+          data-add-entry=""
           className="h-6 px-2 rounded-[8px] text-[11.5px] font-medium text-(--ink-secondary) hover:text-(--ink-primary) hover:bg-(--accent-soft) inline-flex items-center gap-1 transition-colors"
           onClick={onAdd}
         >
@@ -93,8 +96,37 @@ export function AddEntry({ editMode, label, onAdd }: {
   );
 }
 
+export function useEntryRemoval<T extends { id: string }>(
+  editMode: boolean, items: T[], editing: string | undefined,
+  label: (item: T) => string | undefined, onRemove: (item: T) => void,
+) {
+  const { t } = useI18n();
+  const removal = useRemoval<T>(editMode, items, editing);
+  function remove(item: T, anchor: HTMLButtonElement) {
+    const row = anchor.closest("li");
+    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+    const add = anchor.closest("article")?.querySelector<HTMLButtonElement>("[data-add-entry]");
+    onRemove(item);
+    restoreFocus(() => neighbor?.querySelector<HTMLElement>("[data-edit-entry], textarea") ?? add);
+  }
+
+  function action(item: T, untouched = false) {
+    const confirm = editMode && !untouched && Object.entries(item).some(([key, value]) =>
+      key !== "id" && (typeof value === "string" ? value.trim() : value != null));
+    return confirm ? removal.trigger(item) : {
+      onClick: (event: React.MouseEvent<HTMLButtonElement>) => remove(item, event.currentTarget),
+    };
+  }
+
+  const prompt = removal.prompt(item => {
+    const name = label(item)?.trim();
+    return name ? t("listCard.confirmNamedEntry", { name }) : t("listCard.confirmEntry");
+  }, remove);
+  return { action, prompt };
+}
+
 // Reordering edits the underlying array, never a filtered view of the entries.
-export function EntryList<T extends { id: string }>({
+export function EntryList<T extends { id: string; title: string }>({
   items,
   onChange,
   editMode,
@@ -125,8 +157,12 @@ export function EntryList<T extends { id: string }>({
   const surface = useEditSurface(editMode);
   const reduced = !!useReducedMotion();
   const added = useRef<string | null>(null);
-  const [editing, setEditing] = useState<string>();
-  const editingId = editMode ? editing : undefined;
+  const [editing, setEditing] = useState<{ id: string; inserted?: T }>();
+  const editingId = editMode ? editing?.id : undefined;
+  const removal = useEntryRemoval(editMode, items, editingId, entry => entry.title, entry => {
+    setEditing(undefined);
+    onChange(items.filter(old => old !== entry));
+  });
 
   useLayoutEffect(() => {
     if (!editMode) {
@@ -142,7 +178,9 @@ export function EntryList<T extends { id: string }>({
   function insert(index: number) {
     const entry = makeEntry();
     added.current = entry.id;
-    setEditing(entry.id);
+    // A filtered handbook can prefill the category. The first field edit
+    // replaces the inserted object, even if its title is still blank.
+    setEditing({ id: entry.id, inserted: entry });
     onChange([...items.slice(0, index), entry, ...items.slice(index)]);
   }
 
@@ -165,9 +203,10 @@ export function EntryList<T extends { id: string }>({
           {sortable && items.length > 1 && <EntryGrip onMove={move} />}
           <CardAction
             icon={Pencil}
+            data-edit-entry=""
             label={opened ? t("listCard.finishEntry") : t("listCard.editEntry")}
             aria-expanded={opened}
-            onClick={() => setEditing(opened ? undefined : entry.id)}
+            onClick={() => setEditing(opened ? undefined : { id: entry.id })}
           />
         </EditTools>
         <EditTools open={opened}>
@@ -192,7 +231,7 @@ export function EntryList<T extends { id: string }>({
                 icon={Trash2}
                 label={removeLabel}
                 danger
-                onClick={() => onChange(items.filter((old) => old.id !== entry.id))}
+                {...removal.action(entry, entry === editing?.inserted)}
               />
             </div>
           </div>
@@ -203,12 +242,16 @@ export function EntryList<T extends { id: string }>({
 
   return (
     <div className="h-full flex flex-col">
-      <div ref={surface} className="flex-1 petal-scroll pr-0.5 select-text [overflow-wrap:anywhere]">
-        {!items.length ? <EmptyCard>{emptyLabel}</EmptyCard> : children(render, editingId, insert)}
+      <div ref={surface} className="relative flex-1 petal-scroll pr-0.5 select-text [overflow-wrap:anywhere] [&>ol:empty]:hidden">
+        {children(render, editingId, insert)}
+        <EditTools open={!items.length} overlay="inset-0 items-center justify-center">
+          <EmptyCard>{emptyLabel}</EmptyCard>
+        </EditTools>
       </div>
       <div className={sortable ? "h-8 shrink-0" : "shrink-0"}>
         <AddEntry editMode={editMode} label={addLabel} onAdd={() => insert(items.length)} />
       </div>
+      {removal.prompt}
     </div>
   );
 }

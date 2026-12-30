@@ -5,7 +5,7 @@ import { useI18n } from "@/i18n";
 import type { DirectoryCardData, DirectoryEntry } from "@/types/workspace";
 import { CardAction, InlineField } from "./CardFields";
 import { useEditSurface } from "./EditTools";
-import { AddEntry, AnimatedEntry, focusEntry, InsertHere } from "./EntryList";
+import { AddEntry, AnimatedEntry, focusEntry, InsertHere, useEntryRemoval } from "./EntryList";
 
 interface DirectoryCardProps {
   data: DirectoryCardData;
@@ -23,6 +23,10 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [expanded, expand] = useState<string>();
+  const removal = useEntryRemoval(editMode, data.entries, expanded, entry => entry.primary || entry.label, entry => {
+    if (expanded === entry.id) expand(undefined);
+    onChange({ ...data, entries: data.entries.filter(item => item !== entry) });
+  });
   useEffect(() => {
     if (!editMode) expand(undefined);
   }, [editMode]);
@@ -59,10 +63,6 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
     added.current = next.id;
     expand(next.id);
     onChange({ ...data, entries: [...data.entries.slice(0, index), next, ...data.entries.slice(index)] });
-  };
-
-  const removeEntry = (entryId: string) => {
-    onChange({ ...data, entries: data.entries.filter((x) => x.id !== entryId) });
   };
 
   const handleCopy = async (entry: DirectoryEntry) => {
@@ -137,7 +137,7 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
                       />
                     </div>
                   )}
-                  <div className="size-6 shrink-0 flex flex-col justify-center @max-[280px]:absolute @max-[280px]:right-0 @max-[280px]:top-1/2 @max-[280px]:-translate-y-1/2 [&>button]:shrink-0 opacity-0 group-hover/dir:opacity-100 focus-within:opacity-100 transition-opacity">
+                  <div className="size-6 shrink-0 flex flex-col justify-center @max-[280px]:absolute @max-[280px]:right-0 @max-[280px]:top-1/2 @max-[280px]:-translate-y-1/2 [&>button]:shrink-0 opacity-0 group-hover/dir:opacity-100 focus-within:opacity-100 [&:has([aria-haspopup=dialog][aria-expanded=true])]:opacity-100 transition-opacity">
                     {editMode ? (
                       <>
                         {(hasDetails || fieldsOpen) && (
@@ -152,7 +152,7 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
                           label={t("directoryCard.remove")}
                           danger
                           icon={Trash2}
-                          onClick={() => removeEntry(entry.id)}
+                          {...removal.action(entry)}
                         />
                       </>
                     ) : (
@@ -171,6 +171,7 @@ export function DirectoryCard({ data, editMode, onChange }: DirectoryCardProps) 
       </div>
 
       <AddEntry editMode={editMode} label={t("directoryCard.addItem")} onAdd={() => addEntry(data.entries.length)} />
+      {removal.prompt}
     </div>
   );
 }

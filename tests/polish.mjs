@@ -157,7 +157,7 @@ export async function testSettingsMotion(page) {
       : invoke(cmd, args, opts);
   });
   await btn("Settings").click();
-  const folder = btn("Data Folder");
+  const folder = btn("Data Folder & Backups");
   await folder.click();
   await page.getByRole("checkbox", { name: "Include API key" }).waitFor();
   await page.waitForTimeout(500);

@@ -52,6 +52,7 @@ function CanvasPage({
   onFind,
   uploads,
   onUpload,
+  documents,
   onRenamePage,
   onAddCard,
   onUpdateCard,
@@ -186,29 +187,33 @@ function CanvasPage({
             </motion.div>
           )}
           <BentoGrid layout={layout} editing={present && editMode} onCommit={onCommitLayout}>
-            {cards.map((card) => (
-              <BentoCardShell
-                key={card.id}
-                card={card}
-                editMode={present && editMode}
-                isSearchMatch={matchedCardIds.has(card.id)}
-                findQuery={findQuery}
-                onUpdateCard={(patch) => onUpdateCard(card.id, patch)}
-                onDuplicate={() => onDuplicateCard(card.id)}
-                onDelete={() => onDeleteCard(card.id)}
-              >
-                <CardBody
+            {cards.map((card) => {
+              const term = searchJump?.cardId === card.id ? searchJump.revealTerm ?? findQuery : findQuery;
+              return (
+                <BentoCardShell
+                  key={card.id}
                   card={card}
-                  editMode={editMode}
-                  findQuery={findQuery}
-                  fileMatches={fileMatches}
-                  upload={uploads[card.id]}
-                  onUpdateCard={onUpdateCard}
-                  onUpload={onUpload}
-                  onOpenLightbox={onOpenLightbox}
-                />
-              </BentoCardShell>
-            ))}
+                  editMode={present && editMode}
+                  isSearchMatch={matchedCardIds.has(card.id)}
+                  findQuery={term}
+                  onUpdateCard={(patch) => onUpdateCard(card.id, patch)}
+                  onDuplicate={() => onDuplicateCard(card.id)}
+                  onDelete={() => onDeleteCard(card.id)}
+                >
+                  <CardBody
+                    card={card}
+                    editMode={editMode}
+                    findQuery={term}
+                    fileMatches={fileMatches}
+                    upload={uploads[card.id]}
+                    onUpdateCard={onUpdateCard}
+                    onUpload={onUpload}
+                    documents={documents}
+                    onOpenLightbox={onOpenLightbox}
+                  />
+                </BentoCardShell>
+              );
+            })}
           </BentoGrid>
         </div>
       </div>

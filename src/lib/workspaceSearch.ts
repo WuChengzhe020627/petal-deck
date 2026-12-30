@@ -25,6 +25,23 @@ interface SearchLocation {
   pageId: string;
   cardId?: string;
   mediaId?: string;
+  // For an all-words result, reveal one real hit without changing page find.
+  revealTerm?: string;
+}
+
+export type SearchRanks = Map<string, { order: number; exact: boolean }>;
+
+// Keep in sync with DbState::search_card_matches. Preserve literal operator
+// searches and bound the work for large pasted passages.
+export function searchWords(term: string) {
+  if (!term.includes(" ") || /["*]/.test(term)) return [];
+  const words = new Set<string>();
+  for (const [word] of term.matchAll(/\S+/g)) {
+    if (["and", "or", "not", "near"].includes(word)) return [];
+    words.add(word);
+    if (words.size > 16) return [];
+  }
+  return words.size > 1 ? [...words] : [];
 }
 
 export interface SearchResult extends SearchLocation {
@@ -132,18 +149,37 @@ export function cardFields(card: CardRecord, locale = "en") {
   return fields;
 }
 
+function excerpt(hit: ReturnType<typeof field>, term: string) {
+  const offset = hit.lower.indexOf(term);
+  const boundary = hit.value.indexOf(" ", offset - 23);
+  const start = offset < 24 ? 0 :
+    boundary >= 0 && boundary < offset - 10 ? boundary + 1 : offset - 16;
+  return (start ? "…" : "") + hit.value.slice(start, offset + term.length + 54);
+}
+
+function documentHit(items: MediaItem[], files?: Map<string, AssetSnippet>, word?: string) {
+  for (const item of items) {
+    const file = files?.get(item.assetId ?? item.id);
+    const hit = word ? file?.words?.get(word) : file;
+    if (hit && (word || hit.count)) {
+      return { mediaId: item.id, excerpt: (hit.leading ? "…" : "") + hit.text };
+    }
+  }
+}
+
 export function searchWorkspace(
   spaces: SpaceRecord[],
   pages: PageRecord[],
   cards: CardRecord[],
   query: string,
   activePageId: string,
-  indexed?: Map<string, number> | null,
+  indexed?: SearchRanks | null,
   files?: Map<string, AssetSnippet>,
   locale = "en",
 ): SearchResult[] {
   const term = query.toLowerCase();
   if (!term) return [];
+  const words = searchWords(term);
 
   const spaceById = new Map(spaces.map((space) => [space.id, space]));
   const pageById = pageLabels(pages, locale);
@@ -157,49 +193,72 @@ export function searchWorkspace(
     const index = title.indexOf(term);
     const exactPage = !card && result.path.length &&
       pageById.get(result.pageId)?.page.title.trim().toLowerCase() === term;
-    let rank = exactPage || title === term ? 0 : index === 0 ? 1 : 2;
-    if (index < 0) {
-      if (!card && result.path.slice(1).some(name => name.toLowerCase().includes(term))) {
-        matches.push({ result, rank: 3 });
-        return;
-      }
-      // SQLite stores canonical status codes. Include translated status text
-      // across pages without changing the stored value or rebuilding the index.
-      if (card && indexed !== undefined && card.pageId !== activePageId && !indexed?.has(card.id) &&
-          !(locale === "zh-CN" && card.type === "table")) return;
-      const hit =
-        card && cardFields(card, locale).find((part) => part.lower.includes(term));
-      if (!hit) {
-        if (card?.type !== "media" || !files) return;
-        const { items } = card.data as MediaCardData;
-        for (const item of items) {
-          const excerpt = files.get(item.assetId ?? item.id);
-          if (!excerpt) continue;
-          result.excerpt = (excerpt.leading ? "…" : "") + excerpt.text;
-          result.mediaId = item.id;
-          matches.push({ result, rank: 3 });
-          return;
-        }
-        if (indexed?.has(card.id) && card.pageId !== activePageId) {
-          result.documents = items;
-          matches.push({ result, rank: 3 });
-        }
-        return;
-      }
-      const offset = hit.lower.indexOf(term);
-      const boundary = hit.value.indexOf(" ", offset - 23);
-      const start =
-        offset < 24
-          ? 0
-          : boundary >= 0 && boundary < offset - 10
-            ? boundary + 1
-            : offset - 16;
-      result.excerpt =
-        (start ? "…" : "") + hit.value.slice(start, offset + term.length + 54);
-      result.mediaId = hit.mediaId;
-      rank = 3;
+    if (index >= 0) {
+      const rank = exactPage || title === term ? 0 : index === 0 ? 1 : 2;
+      matches.push({ result, rank });
+      return;
     }
-    matches.push({ result, rank });
+    if (!card && result.path.slice(1).some(name => name.toLowerCase().includes(term))) {
+      matches.push({ result, rank: 3 });
+      return;
+    }
+    const indexedHit = card && indexed?.get(card.id);
+    // SQLite stores canonical status codes. Also search translated table text
+    // across pages without changing the stored value or rebuilding the index.
+    const searchBody = card && (indexed === undefined || card.pageId === activePageId ||
+      !!indexedHit || (locale === "zh-CN" && card.type === "table"));
+    const fields = searchBody ? cardFields(card, locale) : [];
+    const hit = fields.find(part => part.lower.includes(term));
+    if (hit) {
+      result.excerpt = excerpt(hit, term);
+      result.mediaId = hit.mediaId;
+      matches.push({ result, rank: 3 });
+      return;
+    }
+    const items = searchBody && card.type === "media" && files
+      ? (card.data as MediaCardData).items : [];
+    const exact = documentHit(items, files);
+    const remote = items.length && card?.pageId !== activePageId ? indexedHit : undefined;
+    if (exact || remote?.exact) {
+      if (exact) Object.assign(result, exact);
+      else result.documents = items;
+      matches.push({ result, rank: 3 });
+      return;
+    }
+
+    // All words must belong to this one result. Paths, neighboring cards and
+    // dashboard hints are never part of a card's searchable content.
+    if (!words.length) return;
+    const body = words.filter(word => !title.includes(word));
+    if (!body.length) {
+      result.revealTerm = words[0];
+      matches.push({ result, rank: 4 });
+      return;
+    }
+    if (!searchBody) return;
+    let first: ReturnType<typeof field> | undefined;
+    for (const word of body) {
+      const part = fields.find(part => part.lower.includes(word));
+      if (part) {
+        first ??= part;
+        continue;
+      }
+      // An indexed remote file only needs an excerpt once its row is visible.
+      if (remote) {
+        result.documents = items;
+        result.revealTerm = word;
+        break;
+      }
+      const file = documentHit(items, files, word);
+      if (!file) return;
+      if (!result.revealTerm) Object.assign(result, file, { revealTerm: word });
+    }
+    if (!result.revealTerm && first) {
+      result.excerpt = excerpt(first, body[0]);
+      result.mediaId = first.mediaId;
+      result.revealTerm = body[0];
+    }
+    matches.push({ result, rank: 5 });
   }
 
   for (const page of pages) {
@@ -254,8 +313,8 @@ export function searchWorkspace(
     hit.pageId === activePageId ? 0 : hit.spaceId === activeSpace ? 1 : 2;
   matches.sort(
     (a, b) => a.rank - b.rank || distance(a.result) - distance(b.result) ||
-      (indexed?.get(a.result.cardId ?? "") ?? cards.length) -
-      (indexed?.get(b.result.cardId ?? "") ?? cards.length),
+      (indexed?.get(a.result.cardId ?? "")?.order ?? cards.length) -
+      (indexed?.get(b.result.cardId ?? "")?.order ?? cards.length),
   );
   return matches.map(({ result }) => result);
 }

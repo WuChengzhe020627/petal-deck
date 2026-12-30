@@ -418,7 +418,10 @@ export function SettingsModal({
                       htmlFor="embedding-trigger"
                       className="block text-[13px] leading-[18px] font-medium text-(--ink-primary)"
                     >
-                      {t("settings.embeddingModelLabel")}
+                      <span>{t("settings.embeddingModelLabel")}</span>
+                      {!isTauriRuntime() && (
+                        <span className="ml-2 text-[11.5px] font-normal text-(--ink-muted)">{t("settings.desktopIndex")}</span>
+                      )}
                     </label>
                     <MorphingModelPicker
                       mode="embedding"

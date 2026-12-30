@@ -13,7 +13,9 @@ const noteBlock = 'p,li,h1,h2,h3,pre,div[data-petal-math="block"]';
 
 // An inline emphasis boundary is not a word boundary. Map the literal substring
 // back onto text nodes without modifying TipTap content or the user's selection.
-export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer: HTMLElement) {
+export function collectOccurrences(
+  card: HTMLElement, term: string, mirrorLayer: HTMLElement, firstWithin?: HTMLElement,
+) {
   const pattern = new RegExp(
     term
       .replace(/[.*+?^$()|[\]\\]/g, "\\$&")
@@ -28,6 +30,7 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
   let text = "";
 
   function flush(field?: Field) {
+    if (firstWithin && matches.length) return;
     let piece = 0;
     for (const hit of text.matchAll(pattern)) {
       const start = hit.index;
@@ -43,12 +46,14 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
       else range.setEndAfter(last);
       const target = field ?? (first instanceof Text ? first.parentElement! : first);
       matches.push({ card, target, range, field });
+      if (firstWithin) break;
     }
     pieces = [];
     text = "";
   }
 
   function scan(node: Node) {
+    if (firstWithin && matches.length) return;
     // KaTeX has separate visual and accessible subtrees. Match the source
     // once and highlight the entire atom for a hit inside a formula.
     if (node instanceof Text || (node instanceof HTMLElement && node.dataset.latex != null)) {
@@ -80,7 +85,10 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
     }
     if (node.dataset.fileMatches) {
       flush();
-      matches.push({ card, target: node, fileCount: Number(node.dataset.fileMatches) });
+      const fileCount = Number(node.dataset.fileMatches);
+      // A word-only excerpt belongs solely to the selected card's focus.
+      if (firstWithin ? !matches.length && fileCount === 0 : fileCount > 0)
+        matches.push({ card, target: node, fileCount });
       return;
     }
     if (node instanceof HTMLBRElement) {
@@ -89,8 +97,10 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
     }
     if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
       flush();
+      if (firstWithin && matches.length) return;
       if (node.type !== "text" && node.type !== "textarea") return;
-      if (!node.value.match(pattern)) return;
+      if (!pattern.test(node.value)) return;
+      pattern.lastIndex = 0;
       // Form values have no DOM text nodes. Mirror only matching fields, with
       // transparent non-matches, in an inert overlay clipped to the scroller.
       const mirror = document.createElement("div");
@@ -138,7 +148,7 @@ export function collectOccurrences(card: HTMLElement, term: string, mirrorLayer:
     return (node instanceof Text ? node.parentElement : node)?.closest(noteBlock);
   }
 
-  scan(card);
+  scan(firstWithin ?? card);
   flush();
   return { matches, mirrors };
 }

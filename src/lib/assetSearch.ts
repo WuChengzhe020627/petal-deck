@@ -5,6 +5,7 @@ import { isTauriRuntime } from "./platform";
 export interface AssetQuery {
   id: string;
   term: string | RegExp;
+  words?: string[];
   index: number;
   source?: ArrayBuffer | string;
 }
@@ -12,6 +13,8 @@ export interface AssetQuery {
 export interface AssetSnippet {
   text: string;
   count: number;
+  term?: string;
+  words?: Map<string, AssetSnippet>;
   marks: number[];
   selected: number;
   leading: boolean;
@@ -19,6 +22,7 @@ export interface AssetSnippet {
 }
 
 const searchable = new Set<string>();
+const revisions = new Map<string, number>();
 let worker: Worker | undefined;
 let cancel: (() => void) | undefined;
 let generation = 0;
@@ -28,10 +32,19 @@ export function registerAsset(asset: AssetRecord) {
   if (asset.hasText) searchable.add(asset.id);
 }
 
+// Change the worker cache key for just this document. Any old result still
+// in flight belongs to the previous immutable card list, never the new one.
+export function reviseAsset(id: string, hasText: boolean) {
+  revisions.set(id, (revisions.get(id) ?? 0) + 1);
+  if (hasText) searchable.add(id);
+  else searchable.delete(id);
+}
+
 // Reindex and restore can replace the contents without changing any IDs.
 export function resetAssetSearch() {
   generation++;
   searchable.clear();
+  revisions.clear();
   cancel?.();
   worker?.terminate();
   worker = undefined;
@@ -58,7 +71,9 @@ function request(query: AssetQuery) {
 
 // One in-flight body at a time, even for a card with many large attachments.
 // A duplicate card or a new search term reuses the worker's decoded copy.
-export function findInAsset(item: MediaItem, term: string | RegExp, index = 0, signal?: AbortSignal) {
+export function findInAsset(
+  item: MediaItem, term: string | RegExp, index = 0, signal?: AbortSignal, words?: string[],
+) {
   const id = item.assetId ?? item.id;
   const native = isTauriRuntime();
   const previewText = item.mimeType.startsWith("text/") || /\.(md|txt|csv|tsv|json)$/i.test(item.name);
@@ -66,9 +81,10 @@ export function findInAsset(item: MediaItem, term: string | RegExp, index = 0, s
     return Promise.resolve(null);
   }
   const version = generation;
+  const revision = revisions.get(id) ?? 0;
   const task = queue.then(async () => {
     if (version !== generation || signal?.aborted) return null;
-    const query = { id, term: typeof term === "string" ? term.toLowerCase() : term, index };
+    const query = { id: JSON.stringify([id, revision]), term: typeof term === "string" ? term.toLowerCase() : term, index, words };
     const cached = await request(query);
     if (cached !== "missing") return cached;
     if (version !== generation || signal?.aborted) return null;

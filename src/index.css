@@ -209,6 +209,18 @@ input, textarea, [contenteditable] {
   flex-shrink: 0;
 }
 
+/* Reserve the localized label's actual width as the page count changes.
+   Keep the hidden copy out of the live region's text and reading order. */
+.petal-find-count::before {
+  content: attr(data-zero-label);
+  visibility: hidden;
+}
+
+.petal-find-count::before,
+.petal-find-count > span {
+  grid-area: 1 / 1;
+}
+
 .petal-field:focus-within {
   background: white;
   border-color: #D57793;

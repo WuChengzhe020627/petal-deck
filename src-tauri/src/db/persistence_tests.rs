@@ -8,6 +8,8 @@ use tempfile::tempdir;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 mod page_groups;
+mod passage_scope;
+mod search;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

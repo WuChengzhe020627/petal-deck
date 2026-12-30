@@ -21,6 +21,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { restoreFocus } from "@/lib/restoreFocus";
 import type { CardTint, FlowchartCardData, FlowEdge, FlowNode } from "@/types/workspace";
 import { CardTintPicker } from "../ui/CardTintPicker";
 import { CardAction, EmptyCard, type CardProps } from "./CardFields";
@@ -33,6 +34,7 @@ import {
   type DiagramNode,
 } from "./FlowchartElements";
 import { NODE_HEIGHT, NODE_WIDTH, nodeSize } from "./FlowchartSize";
+import { useRemoval } from "./useRemoval";
 import "./FlowchartCard.css";
 
 type Selection = { kind: "node" | "edge"; id: string };
@@ -60,6 +62,7 @@ export function FlowchartCard({
   const reduced = useReducedMotion();
   const duration = reduced ? 0 : 180;
   const viewport = useRef<HTMLDivElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
   const graph = useRef<Graph | null>(null);
   const cardSize = useRef<Dimensions | null>(null);
   const manualView = useRef(false);
@@ -72,11 +75,15 @@ export function FlowchartCard({
   const [sizes, setSizes] = useState(new Map<string, Dimensions>());
   const [drag, setDrag] = useState<{ id: string; position: XYPosition } | null>(null);
   const [leaving, setLeaving] = useState<{ nodes: DiagramNode[]; edges: DiagramEdge[] }>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!leaving) return;
+    if (reduced) {
+      setLeaving(undefined);
+      return;
+    }
     const timer = window.setTimeout(() => setLeaving(undefined), 190);
     return () => window.clearTimeout(timer);
-  }, [leaving]);
+  }, [leaving, reduced]);
   const node =
     editMode && selected?.kind === "node"
       ? data.nodes.find((n) => n.id === selected.id)
@@ -85,6 +92,8 @@ export function FlowchartCard({
     editMode && selected?.kind === "edge"
       ? data.edges.find((e) => e.id === selected.id)
       : undefined;
+  const current = node ?? edge;
+  const removal = useRemoval<FlowNode | FlowEdge>(editMode, data, current);
 
   useEffect(() => {
     if (!editMode) {
@@ -254,6 +263,12 @@ export function FlowchartCard({
     onChange({ ...data, edges: data.edges.map((e) => (e.id === id ? { ...e, ...patch } : e)) });
   }
 
+  function removalMessage() {
+    if (!node) return t("flowchartCard.confirmEdge");
+    const count = data.edges.filter(e => e.source === node.id || e.target === node.id).length;
+    return count ? t("flowchartCard.confirmLinkedNode", { count }) : t("flowchartCard.confirmNode");
+  }
+
   function removeSelected() {
     // Commit the deletion immediately. The renderer keeps only inert copies
     // for the fade, never a delayed write that could undo a subsequent edit.
@@ -286,6 +301,7 @@ export function FlowchartCard({
       onChange({ ...data, edges: data.edges.filter((e) => e.id !== edge.id) });
     }
     setSelected(null);
+    restoreFocus(() => tools.current?.querySelector<HTMLButtonElement>("button"));
   }
 
   function startLabel(selection: Selection) {
@@ -348,12 +364,12 @@ export function FlowchartCard({
     }
   }
 
-  const current = node ?? edge;
   const fieldName = node ? t("flowchartCard.nodeLabel") : t("flowchartCard.edgeLabel");
   return (
     <div className="petal-diagram bento-no-drag h-full flex flex-col-reverse">
       <EditTools open={editMode}>
         <div
+          ref={tools}
           data-find-ignore
           className="flex items-center gap-0.5 pt-1.5 @max-[235px]/card:flex-wrap"
         >
@@ -428,8 +444,9 @@ export function FlowchartCard({
               <CardAction
                 icon={Trash2}
                 label={node ? t("flowchartCard.removeNode") : t("flowchartCard.removeEdge")}
+                data-flow-remove=""
                 danger
-                onClick={removeSelected}
+                {...removal.trigger(current)}
               />
             </>
           ) : (
@@ -507,7 +524,13 @@ export function FlowchartCard({
             if (!editMode || e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Delete" || e.key === "Backspace") {
               e.preventDefault();
-              removeSelected();
+              if (e.repeat || !current || !(e.target instanceof Element)) return;
+              // Tab can move focus to a different step without selecting it.
+              const origin = e.target.closest<HTMLElement | SVGElement>(
+                node ? ".react-flow__node" : ".react-flow__edge",
+              );
+              const anchor = tools.current?.querySelector<HTMLButtonElement>("[data-flow-remove]");
+              if (anchor && origin?.dataset.id === current.id) removal.ask(current, anchor, origin);
             }
           }}
           onNodesChange={(changes) => {
@@ -613,6 +636,7 @@ export function FlowchartCard({
           />
         </div>
       </div>
+      {removal.prompt(removalMessage, removeSelected)}
     </div>
   );
 }

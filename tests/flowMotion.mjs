@@ -40,6 +40,39 @@ export async function testFlowMotion(page) {
   assert.deepEqual(await page.evaluate(() => window.resizeErrors), []);
 
   if (!(await button("Remove node").isVisible())) await node.click();
+  const dialog = page.getByRole("alertdialog");
+  const focused = target => target.evaluate(el => el === document.activeElement);
+  await flow.locator('.react-flow__node[data-id="b"]').press("Delete");
+  assert.equal(await dialog.count(), 0, "never ask to delete a different, still-selected node");
+  await node.dispatchEvent("keydown", { key: "Backspace", keyCode: 229 });
+  assert.equal(await dialog.count(), 0);
+  // Leave the selected node in view with the toolbar below the window.
+  await node.evaluate(el => {
+    const canvas = el.closest(".petal-canvas");
+    canvas.scrollTop += el.getBoundingClientRect().bottom - canvas.getBoundingClientRect().bottom + 32;
+  });
+  assert.ok(await button("Remove node").evaluate(el => el.getBoundingClientRect().top > innerHeight));
+  for (const key of ["Backspace", "Delete"]) {
+    await node.press(key);
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(), /connections \(1\)/);
+    assert.ok(await focused(button("Cancel")));
+    assert.ok(await dialog.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight;
+    }));
+    assert.equal(await flow.locator(".petal-flow-exit").count(), 0);
+    await page.keyboard.press("Escape");
+    assert.ok(await focused(node));
+  }
+  // The connection shares the same toolbar position. Cancelling one
+  // target must never authorize deleting a newly selected one.
+  await flow.locator(".react-flow__edgelabel-renderer [data-find-text]").click();
+  await button("Remove connection").click();
+  await dialog.getByText("Remove this connection?").waitFor();
+  await button("Cancel").click();
+  assert.ok(await focused(button("Remove connection")));
+  await node.click();
   // Capture both surfaces in the same frame. A remote assertion per
   // property can take longer than the complete 170 ms fade.
   await flow.evaluate(el => {
@@ -60,11 +93,16 @@ export async function testFlowMotion(page) {
     observer.observe(el, { subtree: true, attributes: true, childList: true });
   });
   await button("Remove node").click();
+  await dialog.waitFor();
+  assert.equal(await flow.locator(".react-flow__node").count(), 2);
+  assert.equal(await flow.locator(".react-flow__edge").count(), 1);
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await page.waitForFunction(() => window.flowExit);
   assert.deepEqual(await page.evaluate(() => window.flowExit), {
     hidden: "true", pointer: "none", fade: "petal-flow-fade", edges: 1, edgeFade: "petal-flow-fade",
   });
   await node.waitFor({ state: "detached" });
+  assert.ok(await focused(button("Add node")));
   await page.waitForFunction(() => {
     const { data } = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards.find(c => c.id === "flowchart");
     return data.nodes.length === 1 && data.nodes[0].id === "b" && data.edges.length === 0;
@@ -92,5 +130,12 @@ export async function testFlowMotion(page) {
     const { data } = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards.find(c => c.id === "flowchart");
     return data.nodes.length === 2 && data.nodes[1].id === id && data.edges.length === 0;
   }, id);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await button("Remove node").click();
+  await dialog.getByText("Remove this node?").waitFor();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await entering.waitFor({ state: "detached" });
+  assert.equal(await flow.locator(".react-flow__node").count(), 1);
   assert.deepEqual(await page.evaluate(() => window.resizeErrors), []);
 }

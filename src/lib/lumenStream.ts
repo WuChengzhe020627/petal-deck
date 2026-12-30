@@ -189,6 +189,7 @@ export function buildRequest(
   cards: CardRecord[],
   incomplete: boolean,
   web: WebResult[],
+  overview = false,
 ) {
   const key = config.openrouterApiKey.trim();
   const mode = planMode(query);
@@ -202,7 +203,7 @@ export function buildRequest(
   // also need the active page's rectangles, without unrelated text.
   const editable = cards
     .filter(
-      (c) => !mode && c.pageId === session.pageId && (matched.has(c.id) || arrangement),
+      (c) => !overview && !mode && c.pageId === session.pageId && (matched.has(c.id) || arrangement),
     )
     .slice(0, 64)
     .map((card) => {
@@ -242,7 +243,9 @@ export function buildRequest(
     documents: materials.filter((m) => "text" in m),
     editable,
   };
-  let system = instructions + "\n" + (mode ? "" : stagingInstructions + "\n") + planningInstructions;
+  let system = overview
+    ? instructions + "\nRead-only page overview. Return an empty operations array. The sources are excerpts from up to eight cards in reading order, one passage each, without attachment bodies. Summarize only the supplied excerpts. Do not imply complete coverage."
+    : instructions + "\n" + (mode ? "" : stagingInstructions + "\n") + planningInstructions;
   if (editable.some(card => card.primary !== undefined))
     system += "\nFor multi-entry metrics and bookmarks, root data fields edit only the primary excerpt. If primary is false, never change them. Use additional with the matched ID for other entries.";
   if (mode) system += "\nThe user selected workspace planning. Return only plan_workspace with destination " +

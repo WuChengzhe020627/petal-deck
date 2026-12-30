@@ -136,15 +136,39 @@ async fn open_data_folder(app: tauri::AppHandle, state: State<'_, DbState>) -> R
 }
 
 #[tauri::command]
-async fn open_vault_file(app: tauri::AppHandle, asset_id: String) -> Result<(), String> {
-    let (path, program) = run_db(app.clone(), move |db| {
+async fn open_vault_file(
+    app: tauri::AppHandle,
+    asset_id: String,
+) -> Result<Option<db::documents::Stamp>, String> {
+    let ((path, program), stamp) = run_db(app.clone(), move |db| {
         let path = db.openable_asset_path(&asset_id)?;
-        DbState::asset_opener(&path)
+        Ok((
+            DbState::asset_opener(&path)?,
+            db::documents::stamp(&path).ok(),
+        ))
     })
     .await?;
     app.opener()
         .open_path(path, program)
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    Ok(stamp)
+}
+
+#[tauri::command]
+async fn document_stamps(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<std::collections::HashMap<String, db::documents::Stamp>, String> {
+    run_db(app, move |db| Ok(db.document_stamps(ids))).await
+}
+
+#[tauri::command]
+async fn refresh_document(
+    app: tauri::AppHandle,
+    asset_id: String,
+    expected: db::documents::Stamp,
+) -> Result<bool, String> {
+    run_db(app, move |db| db.refresh_document(&asset_id, &expected)).await
 }
 
 #[tauri::command]
@@ -156,9 +180,32 @@ async fn load_asset_text(
     Ok(tauri::ipc::Response::new(text.into_bytes()))
 }
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum CardMatches {
+    Ids(Vec<String>),
+    Ranked {
+        ids: Vec<String>,
+        #[serde(rename = "exactCount")]
+        exact_count: usize,
+    },
+}
+
 #[tauri::command]
-async fn search_cards(app: tauri::AppHandle, query: String) -> Result<Vec<String>, String> {
-    run_db(app, move |db| db.search_cards(&query)).await
+async fn search_cards(
+    app: tauri::AppHandle,
+    query: String,
+    include_exact_count: Option<bool>,
+) -> Result<CardMatches, String> {
+    run_db(app, move |db| {
+        if include_exact_count.unwrap_or(false) {
+            let (ids, exact_count) = db.search_card_matches(&query)?;
+            Ok(CardMatches::Ranked { ids, exact_count })
+        } else {
+            db.search_cards(&query).map(CardMatches::Ids)
+        }
+    })
+    .await
 }
 
 // Even small writes can wait behind an index rebuild or a vault operation.
@@ -187,6 +234,37 @@ async fn export_vault(app: tauri::AppHandle, include_key: bool) -> Result<String
 }
 
 #[tauri::command]
+async fn reveal_backup(app: tauri::AppHandle, name: String) -> Result<(), String> {
+    let path = run_db(app.clone(), move |db| db.backup_to_reveal(&name)).await?;
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|e| e.to_string())
+}
+
+// Only the selected path crosses IPC. Opening and replacing the vault still
+// requires the separate confirmation in Settings. rfd presents on AppKit's
+// main thread and uses the owning window for the Windows file dialog.
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+async fn pick_vault(_window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picker = rfd::FileDialog::new().add_filter("ZIP", &["zip"]);
+        #[cfg(windows)]
+        let picker = picker.set_parent(&_window);
+        picker
+            .pick_file()
+            .map(|path| {
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| "Invalid path".to_owned())
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|_| "Picker failed".to_owned())?
+}
+
+#[tauri::command]
 async fn list_backups(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     run_db(app, DbState::list_backups).await
 }
@@ -204,6 +282,9 @@ async fn import_vault_bytes(
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Expected a ZIP file".into());
     };
+    if bytes.len() > 256 * 1024 * 1024 {
+        return Err("Choose this ZIP by path".into());
+    }
     let bytes = bytes.clone();
     run_db(app, move |db| db.import_vault_bytes(&bytes)).await
 }
@@ -422,6 +503,8 @@ pub fn run() {
             load_asset_text,
             open_data_folder,
             open_vault_file,
+            document_stamps,
+            refresh_document,
             search_cards,
             lumen::chat_sessions,
             lumen::chat_messages,
@@ -436,6 +519,7 @@ pub fn run() {
             lumen::pending_chunks,
             lumen::store_embeddings,
             lumen::retrieve,
+            lumen::page_overview,
             lumen::valid_chunks,
             lumen::asset_revision,
             lumen::extract_document,
@@ -447,6 +531,9 @@ pub fn run() {
             updates::install_update,
             reindex,
             export_vault,
+            reveal_backup,
+            #[cfg(any(windows, target_os = "macos"))]
+            pick_vault,
             import_vault,
             import_vault_bytes,
             list_backups,

@@ -51,6 +51,10 @@ impl Format {
     }
 }
 
+pub(super) fn supported(name: &str) -> bool {
+    Format::for_name(name).is_some()
+}
+
 pub(super) fn from_file(name: &str, path: &Path, size: u64) -> Option<String> {
     if size > MAX_FILE as u64 {
         return None;

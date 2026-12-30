@@ -355,15 +355,18 @@ export async function openDataFolder(dataDir: string): Promise<void> {
   }
 }
 
-export async function openVaultFile(item: MediaItem): Promise<void> {
+export type DocumentStamp = { sizeBytes: number; modified: string };
+
+export async function openVaultFile(item: MediaItem): Promise<DocumentStamp | null> {
   if (isTauriRuntime()) {
-    return invoke("open_vault_file", { assetId: item.assetId ?? item.id });
+    return invoke<DocumentStamp | null>("open_vault_file", { assetId: item.assetId ?? item.id });
   }
   if (!item.previewUrl?.startsWith("data:")) throw new Error("Missing document");
   const link = document.createElement("a");
   link.download = item.name;
   link.href = item.previewUrl;
   link.click();
+  return null;
 }
 
 export async function hideToTray(): Promise<void> {

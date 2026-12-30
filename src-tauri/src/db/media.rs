@@ -60,7 +60,7 @@ pub(super) fn asset_path(root: &Path, id: &str, rel: &str) -> Result<PathBuf, St
 // In M1, deleting an original media card removed its assets rows, even when
 // another card still referenced the files. Only recover a surviving file
 // from a matching UUID and relative vault path, never a saved absolute path.
-pub(super) fn recover_m1_assets(conn: &Connection, root: &Path) -> rusqlite::Result<()> {
+pub(crate) fn recover_m1_assets(conn: &Connection, root: &Path) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT c.id, c.page_id, p.space_id, i.value
          FROM cards c JOIN pages p ON p.id=c.page_id

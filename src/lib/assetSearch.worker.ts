@@ -57,6 +57,7 @@ class DocumentText {
     }
     return {
       count: this.count,
+      term,
       text: this.text.slice(start, end),
       marks: positions.filter((p) => p >= start).map((p) => p - start),
       selected,
@@ -64,10 +65,29 @@ class DocumentText {
       trailing: end < this.text.length,
     };
   }
+
+  // A partial hit helps the card satisfy an all-words query. Never count
+  // individual words as page finds or build anchors for a common letter.
+  findWords(words: string[]): AssetSnippet | null {
+    const hits = new Map<string, AssetSnippet>();
+    for (const term of words) {
+      const pos = this.lower.indexOf(term);
+      if (pos < 0) continue;
+      const start = Math.max(0, pos - 45);
+      const end = pos + term.length + 65;
+      hits.set(term, {
+        count: 0, term, selected: pos - start, marks: [pos - start],
+        text: this.text.slice(start, end), leading: start > 0, trailing: end < this.text.length,
+      });
+    }
+    // The same file may be shared by cards whose titles cover different words.
+    const first = hits.values().next().value;
+    return first ? { ...first, words: hits } : null;
+  }
 }
 
 self.onmessage = ({ data }: MessageEvent<AssetQuery>) => {
-  const { id, term, index, source } = data;
+  const { id, term, index, source, words } = data;
   let doc = cache.get(id);
   if (doc) {
     cache.delete(id);
@@ -89,5 +109,5 @@ self.onmessage = ({ data }: MessageEvent<AssetQuery>) => {
   }
   cache.set(id, doc);
   retained += doc.size;
-  self.postMessage(result);
+  self.postMessage(result ?? (words?.length ? doc.findWords(words) : null));
 };

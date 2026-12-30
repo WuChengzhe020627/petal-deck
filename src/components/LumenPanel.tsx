@@ -147,6 +147,7 @@ export function LumenPanel(props: LumenPanelProps) {
   const prefersReduced = useReducedMotion();
   const chat = useLumen(props);
   const { scope, draft, setDraft, busy } = chat;
+  const indexingEnabled = isTauriRuntime() && config.semanticSearch && !!config.embeddingModel && !!config.openrouterApiKey.trim();
   const newChat = t(chat.current && chat.hasDraft() ? "lumen.resumeNew" : "lumen.newChat");
   const { onUnfinished } = props;
   useLayoutEffect(() => onUnfinished(chat.unfinished), [onUnfinished, chat.unfinished]);
@@ -278,9 +279,11 @@ export function LumenPanel(props: LumenPanelProps) {
               </button>
             </div>
           )}
-          {chat.index && (
+          {(chat.index || chat.overview) && (
             <div role="status" className="text-center text-[11.5px] text-(--ink-muted) pb-2.5">
-              {t(`lumen.${chat.index}`)}
+              {chat.index === "indexing" && <div>{t(scope === "page" ? "lumen.indexingPage" : "lumen.indexingGlobal")}</div>}
+              {chat.index === "fallback" && <div>{t("lumen.fallback")}</div>}
+              {chat.overview && <div>{t("lumen.overview")}</div>}
             </div>
           )}
         </ContentHeight>
@@ -300,7 +303,9 @@ export function LumenPanel(props: LumenPanelProps) {
               return (
                 <PetalTooltip
                   key={option}
-                  label={t(option === "global" ? "lumen.all" : "lumen.current")}
+                  label={indexingEnabled
+                    ? t(option === "global" ? "lumen.scopeIndexGlobal" : "lumen.scopeIndexPage")
+                    : t(option === "global" ? "lumen.all" : "lumen.current")}
                   side="top"
                 >
                   <button

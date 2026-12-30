@@ -12,6 +12,7 @@ const vite = await createServer({
 const { makeStage, validStage, stageMatches, mergeStage, deletionCount, noteDiff, NoteMatchError } =
   await vite.ssrLoadModule("/src/lib/staging.ts");
 const { buildRequest, planMode } = await vite.ssrLoadModule("/src/lib/lumenStream.ts");
+const { asksForPageOverview } = await vite.ssrLoadModule("/src/lib/lumenTerms.ts");
 const { planFromResponse, canRevisePlan, validWorkspacePlan, planConflict, appendWorkspace, dropPlanPage } =
   await vite.ssrLoadModule("/src/lib/workspacePlan.ts");
 const { newFolderCount, placementIndex, placementIssues } = await vite.ssrLoadModule("/src/lib/planFolders.ts");
@@ -30,6 +31,23 @@ const { columnOptions, dotColor, showsDots, tableStatus, withOptions } =
 const { createDefaultCardPayload } = await vite.ssrLoadModule("/src/data/cardDefaults.ts");
 const { buildCardsFromTemplate } = await vite.ssrLoadModule("/src/data/seed.ts");
 const { SaveQueue } = await vite.ssrLoadModule("/src/lib/saveQueue.ts").finally(() => vite.close());
+
+test("Only explicit page synthesis or an unambiguous first turn can broaden retrieval", () => {
+  for (const query of ["总结一下当前页面的重点", "帮我把这页内容提炼成三条待办", "审阅本页", "这页讲了什么？",
+    "Summarize this page", "Please review the current page.", "What are the key takeaways from this page?"]) {
+    assert.equal(asksForPageOverview(query, true), true, query);
+  }
+  for (const query of ["总结重点", "提炼三条待办", "What are the key takeaways?", "Summarize"]) {
+    assert.equal(asksForPageOverview(query, false), true, query);
+    assert.equal(asksForPageOverview(query, true), false, query);
+  }
+  for (const query of ["只总结附件", "总结上一个回答", "帮我总结这页的合同部分", "总结本页但忽略内部底价",
+    "这页提到水星了吗", "Summarize the brief", "Summarize this page except for HR", "Review the last answer",
+    "Delete this page", "Summarize the file", "/pages Summarize this page", "Summarize @", "",
+    "列出", "提取", "提取三个", "请整理", "Review", "Give me a summary of"]) {
+    assert.equal(asksForPageOverview(query, false), false, query);
+  }
+});
 
 function organizeSetup() {
   const target = { id: "origin", name: "Notebook", createdAt: 1 };

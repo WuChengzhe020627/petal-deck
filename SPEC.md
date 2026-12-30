@@ -6,6 +6,7 @@
 - **Repository**: `https://github.com/WuChengzhe020627/petal-deck`
 - **Concept**: A local-first, modular Bento-canvas personal knowledge workspace with an integrated AI copilot. Built for extreme visual elegance, zero clutter, and high extensibility across arbitrary knowledge domains.
 - **UI language**. English (`en`) is the default. Keep copy in `src/i18n/en.ts` and `src/i18n/zh-CN.ts` and use `useI18n()`. The **English** and **简体中文** choices keep their own names. Apply the selected language immediately and persist it across launches. Preserve existing content, drafts and model names.
+- **Startup**. Remember only the Space and Page IDs for navigation on this device. Validate ownership before reopening a Page. Fall back to the first Page in the selected Space, or the first Space if needed. Start in Read mode with Lumen collapsed. Selecting or double-clicking text must leave Read mode intact. Use the topbar **Edit** action to begin editing.
 
 ---
 
@@ -108,8 +109,8 @@ Directory layout inside `<app_data_dir>/`:
 - `config.json` — User settings (`openrouterApiKey`, `llmModel`, `embeddingModel`, `embeddingModelNames`, `locale`, sidebar/AI panel widths).
 
 Data rules:
-- **Security**: `openrouterApiKey` is stored only in local `config.json`, never logged, never committed to Git.
-- **Backup**: Settings provides `Open Data Folder`, `Export Vault (.zip)` (bundles `petal.db` + `files/`, excluding API key by default with optional toggle), and `Import Vault (.zip)`.
+- **Security**. Keep `openrouterApiKey` in local `config.json`. Restrict the file and its temporary copies to the owner on Unix (`0600`). Never log or commit the key. Backups omit the key unless the user explicitly includes it.
+- **Backup**. Export a consistent database snapshot, its tracked files and configuration. Identify missing files and stop before publishing an incomplete archive. Show the saved location and offer to reveal the ZIP. Preserve older vaults and local consent for semantic search during restore. On macOS and Windows, pass the selected ZIP path to Rust. Keep the 256 MiB limit on uploads through the webview and offer the native picker or a full path for larger files. Require confirmation before replacing a workspace.
 
 ### 3.3 Core SQLite Schema
 
@@ -159,19 +160,24 @@ For bookmarks, metrics, timeline events and matrix rows, drag a handle or use it
 
 In Edit, offer insertion between links, metrics, timeline events, directory entries and handbook sections. Matrices support insertion above or below a row, to either side of a column and above a choice. Focus and reveal the new editor inside its own scroller. Anchor media insertion to an existing item ID within the same display group. Validate the anchor when writing the attachment and preserve selection order.
 
+Confirm removal of a media item, diagram node or connection, and populated directory, timeline and handbook entries. Anchor the confirmation to the selected item, default to Cancel and disclose how many connections will be lost with a node. Reject stale targets. An empty entry can be dismissed directly.
+
+After a managed document opens externally, check size and modification time when the window regains focus. Require **Refresh index** before re-reading a changed document. Update every live reference to that file together. Keep unrelated passages and vectors intact.
+
 ---
 
 ## 5. Topbar Workspace Search
 
 ### 5.1 M1 local navigation
 - Click the search pill or press `Cmd/Ctrl + F` to search all loaded Spaces, Pages, card titles and content, including file names and available extracted text. Search stays on the device.
-- Show a path and a highlighted match for each result. Count matching items once each. Prioritize titles and prefer the current page for ties.
+- Rank literal phrases first. For ordinary multiword queries also include results matching every word within one item. A card can match across its title, body, file names and extracted text. Keep quoted queries, explicit search operators and queries with more than 16 distinct terms literal. Count each result once. Prefer titles and the current page for ties.
 - Click or use the arrow keys and Enter to jump. After the target page mounts, scroll the canvas and the card's own viewport to reveal the match. Keep highlighting separate from the editor's document. Escape clears the search.
 
 ### 5.2 M2 indexed search and per-occurrence navigation
 - **In-Page Mode**:
   - Highlights every matching substring inside the current page's cards using soft rose mark (`#FCE8EE` background, `#2D2226` text) and marks the active occurrence with a crisp `#D96B88` outline.
   - Displays `3 / 12` counter + `Up` / `Down` buttons (`Enter` / `Shift+Enter` cycles matches and smoothly scrolls the matching card into view).
+  - Count only occurrences of the whole query. When there are workspace results but no exact local occurrence, show **0 on page**. Let a workspace jump reveal an actual matching word even when the full phrase is absent.
 - **Cross-Page Instant Jump**:
   - Below the search pill, a clean floating popover displays top FTS5 matches from other pages/spaces (zero API calls). Clicking a result navigates to that page, scrolls to the card, and activates the keyword highlight.
 
@@ -193,15 +199,17 @@ In Edit, offer insertion between links, metrics, timeline events, directory entr
   - `Chat Models` (click row to activate with spring pill indicator; hover right-aligned Edit pencil & Trash delete buttons; add multiple OpenRouter models via live `/api/v1/models` search, 2-step delete confirmation)
   - `Embedding Model` uses the catalog display name or a local name saved by model ID in `embeddingModelNames`. Support inline renaming and search by display name or ID, including previously selected models offline. Only changing the actual ID requires the inline re-index confirmation. Fetch live options from OpenRouter `/api/v1/embeddings/models`.
   - Both custom pickers expand downward in place. Keep the header, fields and list widths stable across scrollbar modes. Show three complete results, or two in short windows. Keep the open drawer visible. Arrow keys highlight results, Enter selects and Escape dismisses the picker first.
-  - General holds the `Language` and Windows `Close` capsules. Keep the widths stable across language changes and crossfade the app in place. Keep the collapsible `Data Folder` under storage with the folder path and `Open Folder`.
+  - General holds the `Language` and Windows `Close` capsules. Keep the widths stable across language changes and crossfade the app in place. Keep the collapsible `Data Folder & Backups` under storage with the folder path and `Open Folder`.
   - M2/M3 additions: `Test Connection`, `Re-index Knowledge Base`, and Vault `.zip` Export/Import inside the expanded storage drawer.
 
 ### 6.3 Hybrid RAG Retrieval
-1. Query runs locally against SQLite **FTS5** (BM25 keyword ranking) AND embeds the query via OpenRouter Embedding API to compute cosine similarity against stored chunk embeddings in SQLite (filtered by `page_id` when Scope = `Current Page`, or unrestricted when Scope = `Global`).
+1. Run keyword retrieval locally with SQLite **FTS5** and BM25. Desktop semantic search is off by default. When enabled, disclose the selected scope and potential OpenRouter costs before background indexing. Filter by `page_id` for `Current Page`. `Global` covers all Spaces. Use a separate query embedding for cosine similarity against the stored vectors.
 2. Merge results via **Reciprocal Rank Fusion (RRF)**; fall back gracefully to pure FTS5 if no embedding model/index is configured yet.
 3. Send only bounded, numbered evidence for the active request. Render valid inline citation chips such as `[1]`. Resolve each reference against its original page, card, optional file and live chunk ownership before revealing it. A content fingerprint computed locally in a worker tolerates cosmetic changes and a complete undo. Keep legacy timestamp checks for old conversations. Exclude turns with missing scope from outgoing context.
 4. **Empty-State Dissolve & Typewriter Streaming**: In a fresh empty conversation, render the backgroundless `LumenMark` bulb icon centrally; gently fade it away once the first prompt is submitted, and stream assistant answers with crisp typewriter pacing.
 5. Continue background embedding only when storage confirms progress. Reject late, malformed or incompatible batch results without destroying usable vectors. A confirmed query dimension change invalidates the incompatible cache.
+6. Index only pending passages in scope, up to 16 per batch. Reuse unchanged passages across ordinary saves. Share in-flight work between compatible background and question requests. Recheck scope, model, authorization and storage generation before using results. Opening Lumen can incur embedding charges before the user sends a question.
+7. For a clear **Current Page** overview request without web search or attachments, disclose a bounded sample before sending. Use the first passage of up to eight cards in canvas order, with live citations. Exclude extracted file contents and suppress edit tools and proposals for this answer. Only a first turn may imply the page. Keep unrelated questions, ambiguous follow-ups and Global retrieval on their usual path.
 
 ### 6.4 Unified Chat + File Dropzone (Intent Router + Staging Preview)
 - Use an owner-bound file picker on Windows. Accept only a remaining attachment count from the renderer and return the selected basenames with extracted text or image bytes via raw IPC. Do not store picker selections in the vault. Keep the WebKit file input, paste and drop paths available.

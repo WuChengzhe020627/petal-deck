@@ -6,7 +6,7 @@ import { useI18n } from "@/i18n";
 import { surfaceEasing } from "@/lib/motion";
 import { PetalPopover } from "../ui/PetalPopover";
 
-type Placement = "column" | "cell" | "row";
+type Placement = "column" | "cell" | "row" | "removal";
 
 type Offset = { left: number; top: number };
 function offset(view: HTMLElement) {
@@ -31,8 +31,9 @@ function revealMenu(canvas: HTMLElement, menu: HTMLElement, origin: Offset, dist
   return () => cancelAnimationFrame(frame);
 }
 
-export function TablePopover({ anchor, placement, children, onClose, position }: {
+export function TablePopover({ anchor, placement, children, onClose, position, origin }: {
   anchor: HTMLButtonElement;
+  origin?: Element;
   placement: Placement;
   children: ReactNode;
   onClose: () => void;
@@ -67,6 +68,23 @@ export function TablePopover({ anchor, placement, children, onClose, position }:
     scrollOrigin.current.set(scroller, offset(scroller));
     const canvas = card.closest<HTMLElement>(".petal-canvas");
     if (canvas) scrollOrigin.current.set(canvas, offset(canvas));
+    if (placement === "removal") {
+      // Keyboard deletion can originate on a diagram node while the toolbar
+      // is offscreen. Keep the confirmation clear of a second click, even
+      // when the card itself is narrower than the filename.
+      const target = (origin ?? anchor).getBoundingClientRect();
+      const width = Math.min(innerWidth - 16, 224);
+      const left = target.left + (target.width - width) / 2;
+      menu.style.width = width + "px";
+      const above = target.top - 13;
+      const below = innerHeight - target.bottom - 13;
+      const up = below < menu.scrollHeight + 2 && above > below;
+      menu.style.maxHeight = Math.max(120, up ? above : below) + "px";
+      const top = up ? target.top - 5 - menu.offsetHeight : target.bottom + 5;
+      menu.style.left = Math.max(8, Math.min(innerWidth - width - 8, left)) + "px";
+      menu.style.top = Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, top)) + "px";
+      return;
+    }
     const bounds = card.getBoundingClientRect();
     const left = Math.max(8, bounds.left + 8);
     const right = Math.min(innerWidth - 8, bounds.right - 8);
@@ -109,7 +127,7 @@ export function TablePopover({ anchor, placement, children, onClose, position }:
       grow?.cancel();
       stopReveal?.();
     };
-  }, [anchor, placement, position, present, reduced]);
+  }, [anchor, origin, placement, position, present, reduced]);
 
   useLayoutEffect(() => {
     const menu = panel.current;
@@ -139,11 +157,13 @@ export function TablePopover({ anchor, placement, children, onClose, position }:
     };
     window.addEventListener("scroll", dismiss, true);
     window.addEventListener("resize", dismiss);
+    if (placement === "removal") window.addEventListener("blur", dismiss);
     return () => {
       window.removeEventListener("scroll", dismiss, true);
       window.removeEventListener("resize", dismiss);
+      window.removeEventListener("blur", dismiss);
     };
-  }, [anchor, onClose, present]);
+  }, [anchor, onClose, placement, present]);
 
   function navigate(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;

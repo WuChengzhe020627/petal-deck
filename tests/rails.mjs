@@ -59,9 +59,10 @@ export async function testLiveMotion(page) {
   assert.ok(await input.evaluate(el => el === window.originalDraft && window.originalNote.isConnected));
 }
 
+const panelScript = /\/assets\/LumenPanel-[^/]+\.js$/;
+
 export async function testLumenLoading(page) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const panelScript = /\/assets\/LumenPanel-[^/]+\.js$/;
   const toggle = page.getByRole("button", { name: "Toggle Lumen" });
   const field = page.getByPlaceholder("Ask Lumen…");
   let release;
@@ -87,10 +88,23 @@ export async function testLumenLoading(page) {
   await toggle.click();
   assert.equal(await field.inputValue(), "Keep my draft");
   await page.unroute(panelScript);
-  await page.route(panelScript, route => route.abort());
+}
+
+export async function testMissingLumen(page) {
+  // WebKit can serve a previously imported module from memory after reload,
+  // bypassing interception. Exercise the failure in a fresh browser context.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const toggle = page.getByRole("button", { name: "Toggle Lumen" });
+  let blocked = false;
+  await page.route(panelScript, route => {
+    blocked = true;
+    return route.abort();
+  });
   await page.reload();
   await toggle.click();
   await page.getByRole("alert").filter({ hasText: "Lumen couldn’t load" }).waitFor();
+  assert.ok(blocked, "The browser must actually request the missing Lumen module");
+  assert.equal(await page.getByPlaceholder("Ask Lumen…").count(), 0);
   await toggle.click();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: "Done", exact: true }).waitFor();

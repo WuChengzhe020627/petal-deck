@@ -5,18 +5,24 @@ use std::path::Path;
 
 impl DbState {
     pub fn search_cards(&self, query: &str) -> Result<Vec<String>, String> {
+        self.search_card_matches(query).map(|(ids, _)| ids)
+    }
+
+    pub fn search_card_matches(&self, query: &str) -> Result<(Vec<String>, usize), String> {
         let query = normalize(query).to_lowercase();
         if query.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
         let conn = self.lock_connection()?;
-        let (sql, term) = if query.chars().nth(2).is_some() {
+        let has_trigram = |word: &str| word.chars().nth(2).is_some();
+        let phrase = |word: &str| format!("\"{}\"", word.replace('"', "\"\""));
+        let (sql, term) = if has_trigram(&query) {
             // A single quoted trigram phrase gives literal substring matches, including
             // punctuation and text without word boundaries. Never interpret FTS operators.
             (
                 "SELECT card_id FROM fts_index WHERE fts_index MATCH ?1
                  ORDER BY bm25(fts_index, 0, 0, 0, 8, 1), card_id",
-                format!("\"{}\"", query.replace('"', "\"\"")),
+                phrase(&query),
             )
         } else {
             // Trigrams cannot represent one or two characters. Use the same stored
@@ -25,12 +31,89 @@ impl DbState {
                 "SELECT card_id FROM fts_index
                  WHERE instr(title,?1) OR instr(plain_text,?1)
                  ORDER BY instr(title,?1) = 0, card_id",
-                query,
+                query.clone(),
             )
         };
-        conn.prepare(sql)
-            .and_then(|mut stmt| stmt.query_map([term], |r| r.get(0))?.collect())
-            .map_err(|e| e.to_string())
+        let mut exact = conn
+            .prepare(sql)
+            .and_then(|mut stmt| {
+                stmt.query_map([term], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .map_err(|e| e.to_string())?;
+        let exact_count = exact.len();
+
+        // Keep in sync with searchWords. Operator-shaped input and long pasted
+        // passages remain literal. Limit only the extra per-word work.
+        if !query.contains(' ') || query.contains(['"', '*']) {
+            return Ok((exact, exact_count));
+        }
+        let mut words = Vec::new();
+        for word in query.split_whitespace() {
+            if matches!(word, "and" | "or" | "not" | "near") {
+                return Ok((exact, exact_count));
+            }
+            if !words.contains(&word) {
+                words.push(word);
+                if words.len() > 16 {
+                    return Ok((exact, exact_count));
+                }
+            }
+        }
+        if words.len() < 2 {
+            return Ok((exact, exact_count));
+        }
+
+        // One FTS row per card. Narrow candidates with all available trigrams
+        // before testing short words in either field, without joining large texts.
+        let (long, short): (Vec<_>, Vec<_>) = words.into_iter().partition(|word| has_trigram(word));
+        let fts = (!long.is_empty()).then(|| {
+            long.into_iter()
+                .map(phrase)
+                .collect::<Vec<_>>()
+                .join(" AND ")
+        });
+        let sql = if fts.is_none() {
+            "SELECT card_id, 0.0, title, plain_text FROM fts_index"
+        } else if short.is_empty() {
+            "SELECT card_id, bm25(fts_index, 0, 0, 0, 8, 1) FROM fts_index WHERE fts_index MATCH ?1"
+        } else {
+            "SELECT card_id, bm25(fts_index, 0, 0, 0, 8, 1), title, plain_text
+             FROM fts_index WHERE fts_index MATCH ?1"
+        };
+        // Match escaped literals on borrowed, already folded UTF-8. Only the
+        // score and ID enter the sort, even for multi-megabyte attachments.
+        let checks = short
+            .into_iter()
+            .map(|word| regex::bytes::Regex::new(&regex::escape(word)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let seen: std::collections::HashSet<_> = exact.iter().map(String::as_str).collect();
+        let mut extra = conn
+            .prepare(sql)
+            .and_then(|mut stmt| {
+                let mut rows = stmt.query(rusqlite::params_from_iter(fts))?;
+                let mut hits = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let id = row.get_ref(0)?.as_str()?;
+                    if seen.contains(id) {
+                        continue;
+                    }
+                    if !checks.is_empty() {
+                        let title = row.get_ref(2)?.as_bytes()?;
+                        let text = row.get_ref(3)?.as_bytes()?;
+                        if !checks.iter().all(|p| p.is_match(title) || p.is_match(text)) {
+                            continue;
+                        }
+                    }
+                    hits.push((row.get::<_, f64>(1)?, id.to_owned()));
+                }
+                Ok(hits)
+            })
+            .map_err(|e| e.to_string())?;
+        extra.sort_unstable_by(|(a, aid), (b, bid)| a.total_cmp(b).then_with(|| aid.cmp(bid)));
+        exact.extend(extra.into_iter().map(|(_, id)| id));
+        Ok((exact, exact_count))
     }
 
     pub fn reindex(&self) -> Result<(), String> {
@@ -127,16 +210,7 @@ pub(super) fn index_card(conn: &Connection, id: &str) -> rusqlite::Result<()> {
             params![id, json],
         )?;
         let mut names = card_text(&kind, &data);
-        let mut caption = normalize(&title);
-        for item in list(&data, "items")
-            .iter()
-            .filter(|item| item["assetId"].is_null())
-        {
-            if let Some(name) = item["name"].as_str() {
-                caption.push('\n');
-                caption.push_str(name);
-            }
-        }
+        let caption = media_caption(&title, &data);
         chunks.document(None, &caption, "")?;
         let mut stmt = conn.prepare(
             "SELECT a.id, a.original_name, a.rel_path, a.extracted_text
@@ -183,7 +257,21 @@ pub(super) fn index_card(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn normalize(value: &str) -> String {
+pub(super) fn media_caption(title: &str, data: &Value) -> String {
+    let mut caption = normalize(title);
+    for item in list(data, "items")
+        .iter()
+        .filter(|item| item["assetId"].is_null())
+    {
+        if let Some(name) = item["name"].as_str() {
+            caption.push('\n');
+            caption.push_str(name);
+        }
+    }
+    caption
+}
+
+pub(super) fn normalize(value: &str) -> String {
     let mut text = String::with_capacity(value.len());
     for word in value.split_whitespace() {
         if !text.is_empty() {
@@ -245,7 +333,7 @@ fn list<'a>(data: &'a Value, key: &str) -> &'a [Value] {
 
 // Match the visible fields in workspaceSearch.ts. Never index node IDs, paths,
 // status/tint metadata, HTML tags or embedded images.
-fn card_text(kind: &str, data: &Value) -> String {
+pub(super) fn card_text(kind: &str, data: &Value) -> String {
     let mut fields = Vec::new();
     let mut append = |record: &Value, names: &[&str]| {
         fields.extend(

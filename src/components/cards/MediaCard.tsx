@@ -12,19 +12,22 @@ import {
   Upload,
 } from "lucide-react";
 import { isTauriRuntime } from "@/lib/platform";
+import { restoreFocus } from "@/lib/restoreFocus";
 import { findInAsset, type AssetSnippet } from "@/lib/assetSearch";
 import { useI18n } from "@/i18n";
+import type { OpenDocuments } from "@/hooks/useOpenDocuments";
 import {
   acceptedFiles,
-  openVaultFile,
   resolveMediaSrc,
 } from "@/lib/storage";
 import type { MediaCardData, MediaItem } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
 import { EditTools } from "./EditTools";
 import { AnimatedEntry } from "./EntryList";
+import { useRemoval } from "./useRemoval";
 
 interface MediaCardProps {
+  fileActions: OpenDocuments;
   findQuery: string;
   fileMatches?: Map<string, AssetSnippet>;
   upload?: "busy" | "failed";
@@ -46,6 +49,7 @@ function isImageItem(item: MediaItem): boolean {
 }
 
 export function MediaCard({
+  fileActions,
   findQuery,
   fileMatches,
   upload,
@@ -65,6 +69,8 @@ export function MediaCard({
   const [path, setPath] = useState("");
   const native = isTauriRuntime();
   const busy = upload === "busy";
+  const removal = useRemoval<MediaItem>(editMode && !busy, data.items);
+  const gallery = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!editMode) { setShowPaste(false); setPath(""); }
   }, [editMode]);
@@ -81,7 +87,7 @@ export function MediaCard({
 
   const openFile = (item: MediaItem) => {
     setOpenError(false);
-    void openVaultFile(item).catch(() => setOpenError(true));
+    void fileActions.open(item).catch(() => setOpenError(true));
   };
 
   const browse = (itemId?: string) => {
@@ -94,8 +100,13 @@ export function MediaCard({
     ? node.closest<HTMLElement>("[data-media-id]")?.dataset.mediaId : undefined;
 
   const removeItem = (item: MediaItem) => {
-    if (busy) return;
-    onChange({ ...data, items: data.items.filter((x) => x.id !== item.id) });
+    const ordered = [...images, ...documents];
+    const index = ordered.indexOf(item);
+    const next = ordered[index + 1] ?? ordered[index - 1];
+    onChange({ ...data, items: data.items.filter(x => x !== item) });
+    restoreFocus(() => gallery.current?.querySelector<HTMLButtonElement>(
+      next ? `[data-media-id="${CSS.escape(next.id)}"] button` : "button:enabled:not([inert] *)",
+    ));
   };
 
   return (
@@ -183,16 +194,16 @@ export function MediaCard({
           </PetalTooltip>
         </div>
       </EditTools>
-      <div className="flex-1 petal-scroll space-y-3 pr-0.5">
-        {/* Clean Image Gallery Grid (Caption neatly below thumbnail, zero dark overlay bar) */}
-        {images.length > 0 && (
-          <ul className="petal-sort-list grid grid-cols-2 @max-[220px]/card:grid-cols-1 gap-3 pt-0.5">
+      <div ref={gallery} className="flex-1 petal-scroll pr-0.5">
+        {/* Keep both lists on one measured surface through their last exit. */}
+        <div>
+          <ul aria-label={t("mediaCard.images")} className="petal-sort-list empty:hidden grid grid-cols-2 @max-[220px]/card:grid-cols-1 gap-x-3 gap-y-2.5">
             <AnimatePresence initial={false}>
               {images.map((img, idx) => {
                 const src = resolveMediaSrc(img);
                 return (
                   <AnimatedEntry key={img.id} count={data.items.length} mediaId={img.id}
-                    className={`group/img relative min-w-0 ${dragBefore === img.id ? "petal-drop-before" : ""}`}>
+                    className={`group/img relative min-w-0 pt-0.5 ${dragBefore === img.id ? "petal-drop-before" : ""}`}>
                     <div className="relative aspect-[16/10] rounded-[10px] overflow-hidden border border-(--card-border) bg-[#FAF3F5]">
                       <button
                         type="button"
@@ -230,11 +241,8 @@ export function MediaCard({
                             type="button"
                             aria-label={t("mediaCard.removeFile")}
                             disabled={busy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void removeItem(img);
-                            }}
-                            className="petal-fixed-ink opacity-0 group-hover/img:opacity-100 focus-visible:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/92 border border-(--card-border) text-(--ink-secondary) hover:text-(--danger) flex items-center justify-center shadow-sm transition-opacity"
+                            {...removal.trigger(img)}
+                            className="petal-fixed-ink opacity-0 group-hover/img:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/92 border border-(--card-border) text-(--ink-secondary) hover:text-(--danger) flex items-center justify-center shadow-sm transition-opacity"
                           >
                             <Trash2 className="w-3 h-3" strokeWidth={1.7} />
                           </button>
@@ -249,17 +257,18 @@ export function MediaCard({
               })}
             </AnimatePresence>
           </ul>
-        )}
 
-        {images.length > 0 && documents.length > 0 && (
-          <div className="petal-divider" />
-        )}
+          <EditTools open={images.length > 0 && documents.length > 0}>
+            <div className="py-3"><div className="petal-divider" /></div>
+          </EditTools>
 
-        {documents.length > 0 && (
-          <ul className="petal-sort-list divide-y divide-(--card-border)">
+          <ul aria-label={t("mediaCard.documents")} className="petal-sort-list empty:hidden divide-y divide-(--card-border)">
             <AnimatePresence initial={false}>
               {documents.map((doc) => {
-                const match = fileMatches?.get(doc.assetId ?? doc.id);
+                const assetId = doc.assetId ?? doc.id;
+                const change = fileActions.changes.get(assetId);
+                const file = fileMatches?.get(assetId);
+                const match = file?.count ? file : file?.words?.get(findQuery.toLowerCase());
                 const isSheet = /\.(xlsx|xls|csv|tsv)$/i.test(doc.name);
                 const DocIcon = isSheet ? FileSpreadsheet : FileText;
                 return (
@@ -286,7 +295,7 @@ export function MediaCard({
                       </span>
                     </button>
 
-                    <div className="flex items-center gap-0.5 w-[50px] opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 transition-opacity duration-150 ease-out shrink-0">
+                    <div className="flex items-center gap-0.5 w-[50px] opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 has-aria-expanded:opacity-100 transition-opacity duration-150 ease-out shrink-0">
                       <PetalTooltip label={t(editMode ? "mediaCard.insert" : "mediaCard.openFile")}>
                         <button
                           type="button"
@@ -305,7 +314,7 @@ export function MediaCard({
                             type="button"
                             aria-label={t("mediaCard.removeFile")}
                             disabled={busy}
-                            onClick={() => void removeItem(doc)}
+                            {...removal.trigger(doc)}
                             className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-[#FFF0F3] hover:text-(--danger)"
                           >
                             <Trash2 className="w-3 h-3" strokeWidth={1.6} />
@@ -313,16 +322,40 @@ export function MediaCard({
                         </PetalTooltip>
                       )}
                     </div>
-                    {findQuery && match && <FileExcerpt key={findQuery} first={match} item={doc} query={findQuery} />}
+                    <div className="basis-full min-w-0 empty:hidden" data-find-ignore>
+                      <EditTools open={!!change}>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 text-[11.5px] text-(--ink-secondary)">
+                          <span role="status">{t(change?.state === "failed" ? "mediaCard.refreshFailed" : "mediaCard.changed")}</span>
+                          <button
+                            type="button"
+                            className="shrink-0 px-2 py-1 rounded-[8px] bg-(--accent-soft) text-(--accent-hover) hover:bg-(--card-tint-rose) transition-colors disabled:opacity-50"
+                            disabled={busy || change?.state === "updating"}
+                            onClick={event => {
+                              const trigger = event.currentTarget;
+                              const opener = trigger.closest("[data-media-id]")?.querySelector("button");
+                              void fileActions.refresh(assetId).then(() => {
+                                if (document.activeElement === trigger || document.activeElement === document.body)
+                                  restoreFocus(() => opener);
+                              });
+                            }}
+                          >
+                            {t(change?.state === "updating" ? "mediaCard.refreshing" : "mediaCard.refresh")}
+                          </button>
+                        </div>
+                      </EditTools>
+                    </div>
+                    {findQuery && match && (
+                      <FileExcerpt key={findQuery} first={match} item={doc} query={match.term ?? findQuery} />
+                    )}
                   </AnimatedEntry>
                 );
               })}
             </AnimatePresence>
           </ul>
-        )}
+        </div>
 
         {/* Minimal Empty State */}
-        {data.items.length === 0 && (
+        <EditTools open={data.items.length === 0}>
           <div className={`relative transition-[height] duration-200 ease-out ${editMode ? "h-36" : "h-28"}`}>
             <button
               type="button"
@@ -347,7 +380,7 @@ export function MediaCard({
               {t("mediaCard.emptyVault")}
             </div>
           </div>
-        )}
+        </EditTools>
       </div>
 
       <EditTools open={editMode && (native || data.items.length > 0)}>
@@ -380,6 +413,7 @@ export function MediaCard({
           )}
         </div>
       </EditTools>
+      {removal.prompt(item => t("mediaCard.confirmRemove", { name: item.name }), removeItem)}
     </div>
   );
 }

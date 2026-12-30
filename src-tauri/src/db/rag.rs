@@ -1,7 +1,7 @@
 //! The source rows, FTS rows and their passages always change in one transaction.
 //! Network requests hold no SQLite lock. Only a matching generation and a still
 //! live content ID can accept the result of an outstanding embedding request.
-use super::{media, now_ms, DbState};
+use super::{index, media, now_ms, DbState};
 use aho_corasick::{AhoCorasick, MatchKind};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -385,6 +385,14 @@ impl DbState {
         Ok(valid)
     }
 
+    // An explicit overview needs breadth even if a card happens to contain
+    // the word "summary". Reconstruct each opening passage using the same
+    // text as indexing. Row order is unreliable after an incremental edit.
+    pub fn page_overview(&self, page: &str) -> Result<Vec<Hit>, String> {
+        let conn = self.lock_connection()?;
+        overview(&conn, page).map_err(|e| e.to_string())
+    }
+
     #[cfg(test)]
     pub fn retrieve(
         &self,
@@ -448,6 +456,63 @@ impl DbState {
             fallback,
         })
     }
+}
+
+fn overview(conn: &Connection, page: &str) -> rusqlite::Result<Vec<Hit>> {
+    let mut cards = conn.prepare(
+        "SELECT id, type, title, show_title, data_json FROM cards
+         WHERE page_id=?1 ORDER BY y,x,created_at,id",
+    )?;
+    let mut rows = cards.query([page])?;
+    let mut lookup = conn.prepare_cached(&format!(
+        "SELECT k.id, k.space_id {LIVE}
+         AND k.page_id=?1 AND k.card_id=?2 AND k.asset_id IS NULL AND k.content=?3"
+    ))?;
+    let mut hits = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let kind = row.get_ref(1)?.as_str()?;
+        let title = index::normalize(row.get_ref(2)?.as_str()?);
+        let visible: bool = row.get(3)?;
+        let Ok(data) = serde_json::from_str(row.get_ref(4)?.as_str()?) else {
+            continue;
+        };
+        let source = if kind == "media" {
+            index::media_caption(&title, &data)
+        } else {
+            format!("{title}\n{}", index::card_text(kind, &data))
+        };
+        let Some(first) = passages(&source).next() else {
+            continue;
+        };
+        let content = if visible || title.is_empty() {
+            first
+        } else {
+            first.strip_prefix(&title).unwrap_or_default().trim_start()
+        };
+        if content.is_empty() {
+            continue;
+        }
+        let hit = lookup
+            .query_row(params![page, id, first], |r| {
+                Ok(Hit {
+                    id: r.get(0)?,
+                    space_id: r.get(1)?,
+                    page_id: page.to_owned(),
+                    card_id: id.clone(),
+                    asset_id: None,
+                    content: content.to_owned(),
+                })
+            })
+            .optional()?;
+        if let Some(hit) = hit {
+            hits.push(hit);
+            if hits.len() == RESULTS {
+                break;
+            }
+        }
+    }
+    Ok(hits)
 }
 
 fn valid_vector(values: &[f32]) -> bool {

@@ -102,6 +102,7 @@ export function PetalTooltip({
             {open && label && (
               <motion.div
                 ref={tooltipRef}
+                role="tooltip"
                 initial={
                   prefersReduced
                     ? { opacity: 0 }

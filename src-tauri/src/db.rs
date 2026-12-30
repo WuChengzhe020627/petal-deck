@@ -1,4 +1,6 @@
 pub(crate) mod chat;
+pub(crate) mod config_file;
+pub(crate) mod documents;
 pub(crate) mod extract;
 mod index;
 mod media;
@@ -11,6 +13,7 @@ pub(crate) mod picker;
 pub(crate) mod rag;
 
 pub(crate) use index::rebuild_index;
+pub(crate) use media::recover_m1_assets;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -306,13 +309,8 @@ impl DbState {
         fs::create_dir_all(&files_dir)
             .map_err(|e| format!("Failed to create files directory: {e}"))?;
         let config_path = data_dir.join("config.json");
-        if !config_path.exists() {
-            let default_cfg = AppConfig::default();
-            let serialized = serde_json::to_string_pretty(&default_cfg)
-                .map_err(|e| format!("Failed to serialize default config: {e}"))?;
-            fs::write(&config_path, serialized)
-                .map_err(|e| format!("Failed to write initial config.json: {e}"))?;
-        }
+        config_file::initialize(&config_path)
+            .map_err(|e| format!("Failed to initialize config.json: {e}"))?;
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -492,13 +490,7 @@ impl DbState {
     }
 
     pub fn load_config(&self) -> Result<AppConfig, String> {
-        if !self.config_path.exists() {
-            return Ok(AppConfig::default());
-        }
-        let raw = fs::read_to_string(&self.config_path)
-            .map_err(|e| format!("Failed to read config.json: {e}"))?;
-        let cfg = serde_json::from_str::<AppConfig>(&raw).unwrap_or_default();
-        Ok(cfg)
+        config_file::read(&self.config_path).map_err(|e| format!("Failed to read config.json: {e}"))
     }
 
     pub fn save_config(&self, config: &AppConfig) -> Result<AppConfig, String> {
@@ -511,12 +503,7 @@ impl DbState {
             // regenerated with the old settings, never read under a new model.
             self.reset_vectors(&conn)?;
         }
-        let serialized = serde_json::to_string_pretty(config)
-            .map_err(|e| format!("Failed to serialize config: {e}"))?;
-        let tmp_path = self.config_path.with_extension("json.tmp");
-        fs::write(&tmp_path, serialized)
-            .map_err(|e| format!("Failed to write temp config: {e}"))?;
-        fs::rename(&tmp_path, &self.config_path)
+        config_file::write(&self.config_path, config)
             .map_err(|e| format!("Failed to commit config.json: {e}"))?;
         Ok(config.clone())
     }

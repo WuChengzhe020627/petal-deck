@@ -72,7 +72,7 @@ export async function testAssetSearch(page) {
     };
   });
   await button(page, "Settings").click();
-  await button(page, "Data Folder").click();
+  await button(page, "Data Folder & Backups").click();
   await button(page, "Re-index Knowledge Base").click();
   await page.getByText("Local index rebuilt").waitFor();
   await page.keyboard.press("Escape");
@@ -184,8 +184,101 @@ export async function testBrowserMedia(page) {
   assert.equal(await page.locator("[title],select,datalist").count(), 0);
 }
 
+export async function testMediaRemoval(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    const key = "petaldeck.workspace.v1";
+    const board = JSON.parse(localStorage.getItem(key));
+    const card = board.cards.find(c => c.id === "media");
+    const [doc] = card.data.items;
+    card.y = 0;
+    card.w = 3;
+    board.cards = [board.cards[0], card];
+    card.data.items = [
+      { id: "image", name: "画廊 01.png", mimeType: "image/png", sizeBytes: 0,
+        previewUrl: document.createElement("canvas").toDataURL() },
+      doc, { ...doc, id: "copy", custom: "preserve" },
+    ];
+    localStorage.setItem(key, JSON.stringify(board));
+  });
+  await page.reload();
+  const card = page.locator('[data-card-id="media"]');
+  const row = id => card.locator(`[data-media-id="${id}"]`);
+  const trash = id => button(row(id), "Remove");
+  const dialog = page.getByRole("alertdialog");
+  const cancel = button(dialog, "Cancel");
+  const confirm = button(dialog, "Remove");
+  const focused = target => target.evaluate(el => el === document.activeElement);
+  const snapshot = () => page.evaluate(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1"))
+    .cards.find(c => c.id === "media").data.items);
+  const initial = await snapshot();
+  await button(page, "Edit").click();
+  await trash("image").dblclick();
+  assert.equal(await dialog.count(), 0);
+  assert.ok(await focused(trash("image")));
+  await trash("image").click();
+  await dialog.getByText(/画廊 01\.png/).waitFor();
+  assert.ok(await focused(cancel));
+  await page.keyboard.press("Escape");
+  assert.ok(await focused(trash("image")));
+  assert.equal(await dialog.count(), 0);
+  // Reopen during the previous fade. Enter on the default button is safe.
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  assert.ok(await focused(cancel));
+  await page.keyboard.press("Enter");
+  assert.ok(await focused(trash("image")));
+  await trash("file").click();
+  await dialog.getByText(/example\.txt/).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await dialog.waitFor({ state: "hidden" });
+  await trash("file").click();
+  await button(page, "Done").click();
+  assert.equal(await dialog.count(), 0);
+  assert.deepEqual(await snapshot(), initial);
+
+  await button(page, "Edit").click();
+  await trash("image").click();
+  for (const control of [cancel, confirm]) {
+    assert.ok(await control.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), "the complete confirmation is reachable without scrolling");
+  }
+  await row("image").evaluate(el => {
+    window.fileExit = [];
+    const sample = () => {
+      if (!el.isConnected) return;
+      if (el.inert && !el.hasAttribute("data-media-id") && el.hasAttribute("data-find-ignore")) {
+        window.fileExit.push(Number(getComputedStyle(el).opacity));
+      }
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  await confirm.click();
+  await card.locator("img").waitFor({ state: "detached" });
+  assert.ok(await page.evaluate(() => window.fileExit.some(alpha => alpha > 0 && alpha < 1)),
+    "the last image in its group fades and stops accepting input");
+  assert.ok(await focused(row("file").locator("button").first()));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await trash("file").click();
+  await page.keyboard.press("Tab");
+  assert.ok(await focused(confirm));
+  await page.keyboard.press("Enter");
+  await row("file").waitFor({ state: "detached" });
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1"))
+    .cards.find(c => c.id === "media").data.items.length === 1);
+  await page.reload();
+  await row("copy").waitFor();
+  assert.deepEqual(await snapshot(), [initial[2]]);
+}
+
 export async function testZipPicker(page) {
   await page.evaluate(() => {
+    // The HTML fallback still handles small ZIP drops and platforms without
+    // a native picker. macOS and Windows selection is covered separately.
+    window.__TAURI_OS_PLUGIN_INTERNALS__ = { platform: "linux" };
     const api = window.__TAURI_INTERNALS__;
     const original = api.invoke;
     api.invoke = async (cmd, body, options) => {
@@ -198,7 +291,7 @@ export async function testZipPicker(page) {
     };
   });
   await button(page, "Settings").click();
-  await button(page, "Data Folder").click();
+  await button(page, "Data Folder & Backups").click();
   await button(page, "Import Vault (.zip)").click();
   const dialog = page.getByRole("dialog");
   const input = dialog.locator('input[type="file"]');

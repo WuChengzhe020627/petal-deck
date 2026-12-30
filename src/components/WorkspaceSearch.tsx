@@ -5,7 +5,7 @@ import { AnimatePresence } from "framer-motion";
 import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { observeSize } from "@/lib/observeSize";
-import type { SearchResult } from "@/lib/workspaceSearch";
+import { searchWords, type SearchResult } from "@/lib/workspaceSearch";
 import { findInAsset } from "@/lib/assetSearch";
 import type { MediaItem } from "@/types/workspace";
 import { ContentHeight } from "./ui/ContentHeight";
@@ -30,24 +30,35 @@ export interface WorkspaceSearchProps {
   onSelectResult: (result: SearchResult) => void;
 }
 
-function matchText(text: string, term: string) {
-  const start = text.toLowerCase().indexOf(term);
-  if (start < 0) return text;
-  const end = start + term.length;
-  return (
-    <>
-      {text.slice(0, start)}
-      <mark className="bg-[#FBE6ED] text-(--ink-primary) rounded-[3px]">
-        {text.slice(start, end)}
-      </mark>
-      {text.slice(end)}
-    </>
-  );
+function matchText(text: string, term: string, words?: string[]) {
+  text = text.replace(/\s+/g, " ");
+  const lower = text.toLowerCase();
+  // At most one highlight per word, even for dense snippets.
+  const hits = (words ?? [term]).map(word => ({ word, start: lower.indexOf(word) }))
+    .filter(hit => hit.start >= 0).sort((a, b) => a.start - b.start);
+  if (!hits.length) return text;
+  const parts = [];
+  let cursor = 0;
+  for (const { start, word } of hits) {
+    const end = start + word.length;
+    if (end <= cursor) continue;
+    parts.push(text.slice(cursor, start));
+    parts.push(
+      <mark key={end} className="bg-[#FBE6ED] text-(--ink-primary) rounded-[3px]">
+        {text.slice(Math.max(cursor, start), end)}
+      </mark>,
+    );
+    cursor = end;
+  }
+  parts.push(text.slice(cursor));
+  return parts;
 }
 
 // FTS has already identified this card. Request its first matching document
 // only when the option is visible, even for a query matching the whole vault.
-function RemoteExcerpt({ items, term }: { items: MediaItem[]; term: string }) {
+function RemoteExcerpt({ items, term, revealTerm }: {
+  items: MediaItem[]; term: string; revealTerm?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [text, setText] = useState("");
   useEffect(() => {
@@ -59,7 +70,7 @@ function RemoteExcerpt({ items, term }: { items: MediaItem[]; term: string }) {
       observer.disconnect();
       for (const item of items) {
         if (controller.signal.aborted) return;
-        const hit = await findInAsset(item, term, 0, controller.signal);
+        const hit = await findInAsset(item, term, 0, controller.signal, revealTerm ? [revealTerm] : undefined);
         if (!controller.signal.aborted && hit) {
           setText((hit.leading ? "…" : "") + hit.text);
           return;
@@ -71,10 +82,10 @@ function RemoteExcerpt({ items, term }: { items: MediaItem[]; term: string }) {
       controller.abort();
       observer.disconnect();
     };
-  }, [items, term]);
+  }, [items, term, revealTerm]);
   return (
     <div ref={ref} className="truncate h-[18px] text-[12px] text-(--ink-body)">
-      {matchText(text, term)}
+      {matchText(text, term, revealTerm ? searchWords(term) : undefined)}
     </div>
   );
 }
@@ -100,6 +111,8 @@ export function WorkspaceSearch({
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const term = searchQuery.trim().replace(/\s+/g, " ").toLowerCase();
+  const words = useMemo(() => searchWords(term), [term]);
+  const pageZero = !find.total && (results.length > 0 || indexPending);
   const value = draft ?? searchQuery;
   const hasText = !!value.trim();
   const open = focused && !!term && browsing;
@@ -118,6 +131,7 @@ export function WorkspaceSearch({
   }, [draft, composing, commit]);
 
   const navigate = (step: 1 | -1) => {
+    deferredJump.current = null;
     searchInputRef.current?.focus();
     setActive(-1);
     setBrowsing(false);
@@ -145,7 +159,7 @@ export function WorkspaceSearch({
   // A local attachment may have returned before its excerpt mounts. Queue
   // the step for the canvas scan instead of jumping back to its first hit.
   const pageMatch = useMemo(() => find.total > 0 ||
-    results.some(hit => hit.pageId === activePageId && hit.mediaId),
+    results.some(hit => hit.pageId === activePageId && hit.mediaId && !hit.revealTerm),
     [find.total, results, activePageId]);
   useEffect(() => {
     const step = deferredJump.current;
@@ -172,6 +186,7 @@ export function WorkspaceSearch({
   }, [focused, searchInputRef]);
 
   function jump(result: SearchResult) {
+    deferredJump.current = null;
     setActive(-1);
     setBrowsing(false);
     onSelectResult(result);
@@ -190,12 +205,14 @@ export function WorkspaceSearch({
       event.preventDefault();
       if (open && active >= 0 && results[active] && !event.shiftKey) jump(results[active]);
       else if (pageMatch) navigate(event.shiftKey ? -1 : 1);
+      else if (indexPending && (!results[0] || results[0].revealTerm))
+        deferredJump.current = event.shiftKey ? -1 : 1;
       else if (results[0]) jump(results[0]);
-      else if (indexPending) deferredJump.current = event.shiftKey ? -1 : 1;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!results.length) return;
+      deferredJump.current = null;
       setBrowsing(true);
       const direction = event.key === "ArrowDown" ? 1 : -1;
       const next =
@@ -265,9 +282,12 @@ export function WorkspaceSearch({
               aria-label={t("find.page")}
               aria-busy={draft !== null}
               aria-live="polite"
-              className="ml-1 text-center text-[11px] tabular-nums min-w-[60px] text-(--accent-hover) bg-(--accent-soft) px-1.5 rounded-full"
+              data-zero-label={t("find.pageZero")}
+              className="petal-find-count grid ml-1 text-center text-[11px] tabular-nums min-w-[60px] text-(--accent-hover) bg-(--accent-soft) px-1.5 rounded-full"
             >
-              {t("find.counter", find)}
+              <span key={String(pageZero)} className="petal-fade-in">
+                {pageZero ? t("find.pageZero") : t("find.counter", find)}
+              </span>
             </span>
             {([-1, 1] as const).map((step) => {
               const Icon = step === 1 ? ChevronDown : ChevronUp;
@@ -332,6 +352,7 @@ export function WorkspaceSearch({
                 <AnimatePresence initial={false} mode="popLayout">
                   {visible.rows.map((result, localIndex) => {
                     const index = visible.first + localIndex;
+                    const highlight = result.revealTerm ? words : undefined;
                     return (
                       <FilterOption
                         shortTravel
@@ -345,15 +366,15 @@ export function WorkspaceSearch({
                       >
                         <div className="flex-1 min-w-0">
                           <div className="truncate text-[13px] font-medium">
-                            {matchText(result.title || t("canvas.untitledCard"), term)}
+                            {matchText(result.title || t("canvas.untitledCard"), term, highlight)}
                             {result.hint && <span className="ml-2 text-[12px] font-normal text-(--ink-secondary)">{result.hint}</span>}
                           </div>
                           {result.excerpt && (
                             <div className="truncate text-[12px] text-(--ink-body)">
-                              {matchText(result.excerpt, term)}
+                              {matchText(result.excerpt, term, highlight)}
                             </div>
                           )}
-                          {result.documents && <RemoteExcerpt key={term} items={result.documents} term={term} />}
+                          {result.documents && <RemoteExcerpt key={term} items={result.documents} term={term} revealTerm={result.revealTerm} />}
                           <div className="truncate mt-0.5 text-[11.5px] text-(--ink-secondary)">
                             {result.path.join("  ›  ") || t("topbar.space")}
                           </div>

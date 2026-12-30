@@ -3,13 +3,23 @@ import { ArchiveRestore, Check, FileArchive, FolderOpen, RefreshCw, Upload } fro
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n, type TranslationKey } from "@/i18n";
 import { loadWorkspace, openDataFolder } from "@/lib/storage";
-import { isTauriRuntime } from "@/lib/platform";
+import { detectHostPlatform, isTauriRuntime } from "@/lib/platform";
 import type { WorkspaceSnapshot } from "@/types/workspace";
 import { EditTools } from "./cards/EditTools";
 import { restoreFocus } from "@/lib/restoreFocus";
 import { ContentHeight } from "./ui/ContentHeight";
 
-export type VaultAction = "export" | "import" | "reindex" | "open" | "list";
+export type VaultAction = "export" | "import" | "reindex" | "open" | "list" | "reveal" | "pick";
+
+function missingFile(reason: unknown) {
+  if (typeof reason !== "string" || !reason.startsWith("missing-asset:")) return;
+  try {
+    const { name, page, card } = JSON.parse(reason.slice("missing-asset:".length));
+    if ([name, page, card].every(value => typeof value === "string")) {
+      return [page, card, name].filter(Boolean).join(" › ");
+    }
+  } catch { /* Only display a recognized, structured error. */ }
+}
 
 export interface VaultProps {
   dataDir: string;
@@ -32,28 +42,28 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
   const [path, setPath] = useState("");
   const [file, setFile] = useState<File>();
   const picker = useRef<HTMLInputElement>(null);
+  const pickButton = useRef<HTMLButtonElement>(null);
   const restoreButton = useRef<HTMLButtonElement>(null);
   const [confirm, setConfirm] = useState(false);
-  const [status, setStatus] = useState<{ key: TranslationKey; name?: string }>();
-  const [error, setError] = useState<TranslationKey>();
+  const [status, setStatus] = useState<{ key: TranslationKey; name?: string; error?: boolean }>();
   const native = isTauriRuntime();
+  const byPath = native && detectHostPlatform() !== "linux";
 
   function pick(source: string | File) {
     setFile(typeof source === "string" ? undefined : source);
     setPath(typeof source === "string" ? source : source.name);
     setConfirm(false);
     setStatus(undefined);
-    setError(undefined);
   }
 
   function chooseZip(zip: File) {
     if (busy || !importing) return;
     if (!/\.zip$/i.test(zip.name)) {
       pick("");
-      setError("storage.invalid");
+      setStatus({ key: "storage.invalid", error: true });
     } else if (zip.size > 256 * 1024 * 1024) {
       pick("");
-      setError("storage.large");
+      setStatus({ key: byPath ? "storage.large" : "storage.largePath", error: true });
     } else pick(zip);
   }
 
@@ -65,12 +75,16 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
   async function run(action: VaultAction) {
     if (busy) return;
     onBusy(action);
-    setError(undefined);
-    setStatus(undefined);
+    if (action !== "reveal") setStatus(undefined);
     let replaced = false;
     try {
-      if (action !== "open" && action !== "list") await flush();
-      if (action === "open") {
+      if (action === "import" || action === "export" || action === "reindex") await flush();
+      if (action === "pick") {
+        const selected = await invoke<string | null>("pick_vault");
+        if (selected) pick(selected);
+      } else if (action === "reveal") {
+        await invoke("reveal_backup", { name: status?.name });
+      } else if (action === "open") {
         await openDataFolder(dataDir);
       } else if (action === "list") {
         setBackups(await invoke<string[]>("list_backups"));
@@ -92,16 +106,21 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
         setIncludeKey(false);
         setStatus({ key: restore ? "storage.saved" : "storage.indexed" });
       }
-    } catch {
+    } catch (reason) {
       // Never let a stale editor write into a successfully replaced database.
       if (replaced) {
         window.location.reload();
         return;
       }
-      setError(action === "import" ? "storage.invalid" : "storage.failed");
+      const name = action === "export" ? missingFile(reason) : undefined;
+      setStatus({
+        key: name ? "storage.missingFile" : action === "import" ? "storage.invalid" : "storage.failed",
+        error: true, name,
+      });
     } finally {
       setConfirm(false);
       onBusy();
+      if (action === "pick") restoreFocus(() => pickButton.current);
     }
   }
 
@@ -191,7 +210,12 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
                     if (zip) chooseZip(zip);
                   }}
                 />
-                <button type="button" className={action} onClick={() => picker.current?.click()}>
+                <button
+                  ref={pickButton}
+                  type="button"
+                  className={action}
+                  onClick={() => byPath ? void run("pick") : picker.current?.click()}
+                >
                   <FolderOpen className={icon} strokeWidth={1.5} />
                   {t("storage.chooseZip")}
                 </button>
@@ -264,14 +288,24 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
               </ContentHeight>
             </div>
           </EditTools>
-          {(busy || error || status) && (
-            <div
-              role="status"
-              className={`text-[11.5px] select-text ${error ? "text-(--danger)" : "text-(--accent-hover)"}`}
-            >
-              {busy ? t("storage.running") : error ? t(error) : status && t(status.key, { name: status.name ?? "" })}
-            </div>
-          )}
+          <ContentHeight>
+            {(busy || status) && (
+              <div className="text-[11.5px] select-text [overflow-wrap:anywhere]">
+                <div role="status" className={status?.error ? "text-(--danger)" : "text-(--accent-hover)"}>
+                  {busy ? t("storage.running") : status && t(status.key, { name: status.name ?? "" })}
+                </div>
+                {status?.key === "storage.exported" && (
+                  <div className="flex items-center justify-between gap-2 pt-1.5 text-(--ink-secondary)">
+                    {t("storage.keepCopy")}
+                    <button type="button" className={action} onClick={() => void run("reveal")}>
+                      <FolderOpen className={icon} strokeWidth={1.5} />
+                      {t("storage.reveal")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </ContentHeight>
         </>
       )}
     </div>
