@@ -11,7 +11,7 @@ import {
 import { flushSync } from "react-dom";
 import "./SettingsModal.css";
 import { useI18n } from "@/i18n";
-import { panelSpring, selectionSpring } from "@/lib/motion";
+import { dialogExit, panelSpring, selectionSpring } from "@/lib/motion";
 import { useSettingsRequest } from "@/hooks/useSettingsRequest";
 import { embeddingModelName, testKey } from "@/lib/openrouter";
 import { isTauriRuntime, type HostPlatform } from "@/lib/platform";
@@ -125,21 +125,6 @@ export function SettingsModal({
     }
   }
 
-  useLayoutEffect(() => {
-    if (!open) return;
-    const trigger = document.activeElement;
-    dialogRef.current?.focus({ preventScroll: true });
-    setPicker(null);
-    setShowKey(false);
-    setModelAction(undefined);
-    setPendingEmbedding(null);
-    setFolderExpanded(false);
-    return () => {
-      if (trigger instanceof HTMLElement)
-        trigger.focus({ preventScroll: true });
-    };
-  }, [open]);
-
   // Keep Escape in sync with the dialog's inert state on the first frame after a vault operation.
   useLayoutEffect(() => {
     if (!open) return;
@@ -167,6 +152,22 @@ export function SettingsModal({
     window.addEventListener("keydown", handleDialogKey);
     return () => window.removeEventListener("keydown", handleDialogKey);
   }, [open, picker, modelAction, keepModel, pendingEmbedding, onClose]);
+
+  // Register the dialog keys before moving focus into the opening panel.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const trigger = document.activeElement;
+    dialogRef.current?.focus({ preventScroll: true });
+    setPicker(null);
+    setShowKey(false);
+    setModelAction(undefined);
+    setPendingEmbedding(null);
+    setFolderExpanded(false);
+    return () => {
+      if (trigger instanceof HTMLElement)
+        trigger.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   const handleAddChatModel = (option: OpenRouterModelOption) => {
     const existing = config.chatModels.find((m) => m.modelId === option.id);
@@ -266,12 +267,7 @@ export function SettingsModal({
                 : { opacity: 0, scale: 0.985, y: 8 }
             }
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{
-              opacity: 0,
-              scale: prefersReduced ? 1 : 0.99,
-              y: prefersReduced ? 0 : 4,
-              transition: { duration: prefersReduced ? 0 : 0.15 },
-            }}
+            exit={dialogExit(prefersReduced, 0.99, 4)}
             transition={prefersReduced ? { duration: 0 } : { ...panelSpring, opacity: { duration: 0.16 } }}
             className="w-full max-w-[600px] flex flex-col max-h-[87vh] rounded-[20px] bg-[#FCF9FA] border border-white/90 shadow-[0_20px_56px_rgba(68,25,45,0.15),0_2px_8px_rgba(68,25,45,0.07)] overflow-hidden pb-2 outline-none"
           >

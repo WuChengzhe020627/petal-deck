@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "vite";
+import { dismissOnFocus } from "./interruptedMotion.mjs";
 
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 
@@ -241,6 +242,9 @@ export async function testMacQuit(t, browser, url, workspace) {
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   await draft.focus();
   await draft.evaluate(el => el.setSelectionRange(1, 4));
+  await dismissOnFocus(page, "alertdialog", quit);
+  assert.ok(await draft.evaluate(el => document.activeElement === el));
+  assert.deepEqual(await draft.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 4]);
   const fades = await page.evaluate(async () => {
     window.dispatchPetal("petal:quit-requested");
     const start = performance.now(), frames = [];

@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import { button } from "./lumen.mjs";
 
+// Interrupt the first focus event, before waiting for even one paint.
+// The departing dialog must leave the DOM, including any inert mask.
+export async function dismissOnFocus(page, role, open) {
+  await page.evaluate(role => {
+    window.firstEscape = null;
+    function interrupt(event) {
+      const dialog = event.target.closest("[role=" + role + "]");
+      if (!dialog) return;
+      document.removeEventListener("focusin", interrupt, true);
+      const mask = dialog.parentElement;
+      const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      window.firstEscape = { handled: !event.target.dispatchEvent(key), mask };
+    }
+    document.addEventListener("focusin", interrupt, true);
+  }, role);
+  await open();
+  await page.waitForFunction(() => window.firstEscape !== null);
+  assert.equal(await page.evaluate(() => window.firstEscape.handled), true);
+  await page.waitForFunction(() => !window.firstEscape.mask.isConnected);
+  await page.locator("[role=" + role + "]").waitFor({ state: "detached" });
+}
+
 export async function testSmallTableMenu(page) {
   await page.setViewportSize({ width: 980, height: 640 });
   await page.emulateMedia({ reducedMotion: "no-preference" });

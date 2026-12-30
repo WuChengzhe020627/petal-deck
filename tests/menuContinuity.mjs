@@ -83,6 +83,14 @@ export async function testMenuContinuity(page) {
     await page.keyboard.press(key);
     await focused(remove);
     assert.equal(await list.evaluate(el => el.scrollTop), top);
+    // Focus returns before the list finishes expanding. Clicking a clipped
+    // button would make Playwright scroll the list on the user's behalf.
+    await page.waitForFunction(el => {
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      return [rect.top + 1, rect.bottom - 1].every(y => el.contains(document.elementFromPoint(x, y)));
+    }, await remove.elementHandle());
+    assert.equal(await list.evaluate(el => el.scrollTop), top);
     assert.equal((await snapshot(page)).chat.sessions.length, 23);
   }
   await button(list, "Rename conversation").nth(19).click();

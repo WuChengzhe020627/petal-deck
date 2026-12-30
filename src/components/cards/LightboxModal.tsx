@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { ChevronLeft, ChevronRight, X, ZoomIn, ZoomOut } from "lucide-react";
-import { panelSpring, surfaceEasing } from "@/lib/motion";
+import { dialogExit, panelSpring, surfaceEasing } from "@/lib/motion";
 import { cycleDialogFocus } from "@/lib/restoreFocus";
 import { useI18n } from "@/i18n";
 import { resolveMediaSrc } from "@/lib/storage";
@@ -34,38 +34,41 @@ export function LightboxModal({
   const dialog = useRef<HTMLDivElement>(null);
   const open = !!active;
 
+  const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (activeIndex === null || blocked) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Tab") {
+      cycleDialogFocus(e, dialog.current);
+      return;
+    }
+    if (["+", "=", "-", "0"].includes(e.key)) {
+      e.preventDefault();
+      zoom(e.key === "0" ? 0 : e.key === "-" ? -0.5 : 0.5);
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key === "ArrowLeft" && items.length > 1) {
+      onNavigate((activeIndex - 1 + items.length) % items.length);
+    }
+    if (e.key === "ArrowRight" && items.length > 1) {
+      onNavigate((activeIndex + 1) % items.length);
+    }
+  });
+
   useLayoutEffect(() => {
     if (!open) return;
     const trigger = document.activeElement;
+    // The first focused frame must already accept Escape and Tab.
+    window.addEventListener("keydown", onKeyDown);
     dialog.current?.focus({ preventScroll: true });
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
     };
   }, [open]);
-
-  useEffect(() => {
-    if (activeIndex === null || blocked) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Tab") {
-        cycleDialogFocus(e, dialog.current);
-        return;
-      }
-      if (["+", "=", "-", "0"].includes(e.key)) {
-        e.preventDefault();
-        zoom(e.key === "0" ? 0 : e.key === "-" ? -0.5 : 0.5);
-      }
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowLeft" && items.length > 1) {
-        onNavigate((activeIndex - 1 + items.length) % items.length);
-      }
-      if (e.key === "ArrowRight" && items.length > 1) {
-        onNavigate((activeIndex + 1) % items.length);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeIndex, blocked, items.length, onClose, onNavigate, zoom]);
 
   return (
     <AnimatePresence>
@@ -90,7 +93,7 @@ export function LightboxModal({
             tabIndex={-1}
             initial={reduced ? false : { opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 4 }}
+            exit={dialogExit(reduced, 0.97, 4)}
             transition={reduced ? { duration: 0 } : panelSpring}
             className="relative max-w-4xl w-full outline-none rounded-[18px] bg-white/96 backdrop-blur-xl border border-(--card-border) shadow-[0_28px_70px_rgba(35,15,22,0.35)] overflow-hidden"
           >

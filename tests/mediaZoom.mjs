@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { dismissOnFocus } from "./interruptedMotion.mjs";
 
 export async function testMediaZoom(page) {
   await page.setViewportSize({ width: 1240, height: 800 });
@@ -24,6 +25,7 @@ export async function testMediaZoom(page) {
   const before = await snapshot();
   const card = page.locator('[data-card-id="media"]');
   const dialog = page.getByRole("dialog");
+  const closed = () => page.locator('[role="dialog"]').waitFor({ state: "detached" });
   const button = (name) => dialog.getByRole("button", { name, exact: true });
   const image = dialog.locator("img");
   const fit = button("Fit image");
@@ -84,7 +86,7 @@ export async function testMediaZoom(page) {
   await dialog.getByRole("img", { name: "Portrait" }).waitFor();
   assert.equal(await fit.innerText(), "100%");
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "detached" });
+  await closed();
   const search = page.getByRole("combobox").first();
   await search.fill("Landscape");
   await page.getByText("1 / 1", { exact: true }).waitFor();
@@ -92,11 +94,29 @@ export async function testMediaZoom(page) {
   await card.getByText("Landscape", { exact: true }).click();
   await dialog.getByRole("img", { name: "Landscape" }).waitFor();
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "detached" });
+  await closed();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
-  await card.getByRole("button", { name: "Portrait", exact: true }).press("Enter");
+  const portrait = card.getByRole("button", { name: "Portrait", exact: true });
+  await portrait.press("Enter");
   await dialog.getByRole("img", { name: "Portrait" }).waitFor();
+  assert.ok(await dialog.evaluate(el => document.activeElement === el));
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "detached" });
+  await closed();
+  assert.ok(await portrait.evaluate(el => document.activeElement === el));
+
+  await dismissOnFocus(page, "dialog", () => portrait.press("Enter"));
+  assert.ok(await portrait.evaluate(el => document.activeElement === el));
+  // Reopen during the fade. Navigation must use the live preview.
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(el => document.activeElement === el, await portrait.elementHandle());
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.matches('[role="dialog"]'));
+  await page.keyboard.press("ArrowRight");
+  await dialog.getByRole("img", { name: "Landscape" }).waitFor();
+  await page.keyboard.press("Escape");
+  await closed();
+  assert.ok(await portrait.evaluate(el => document.activeElement === el));
   assert.deepEqual(await snapshot(), before);
 }

@@ -7,6 +7,7 @@ Motion should make it clear what changed and where to continue working. An uncha
 | Interaction | What moves | Reference |
 | --- | --- | --- |
 | Switch Edit and Done | Leave the reading layout in place. Fade overlay controls in and out over 160 ms. Reserve their width in both modes. | `EditTools`, `useEditSurface`, `TileList` |
+| Dismiss Settings, a media preview or a quit warning | Keep the opening spring. Fade, scale and translate the panel together over 150 ms within the 160 ms mask fade. Accept Escape from the first focus event. Reopening mid-exit must leave one active dialog. | `dialogExit`, `LightboxModal`, `CloseBehaviorModal`, `SettingsModal` |
 | Rename a label | Keep the name and editor on the same baseline. Reveal a 1 px underline from the left in 200 ms. Retract it toward the left on save, cancel and Escape. | `.petal-name-line` in `src/index.css`, `InlineRename` |
 | Show a field or ask for confirmation | Keep the selected name mounted. Expand only the space beneath it over 190–230 ms and fade in the new controls. Reverse on cancel. | `EditTools`, `ContentHeight`, `ConfirmRemoval` |
 | Remove an item in a card | Place the confirmation beside its trigger, including for keyboard removal. Focus Cancel. On Escape, return focus to the origin without scrolling. Disable actions as soon as dismissal starts or the selection changes. Animate the last item out before settling into the empty state. | `useRemoval`, `TablePopover`, `EntryList`, `MediaCard`, `FlowchartCard` |

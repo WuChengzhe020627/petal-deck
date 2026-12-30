@@ -16,6 +16,17 @@ export const panelSpring = {
   mass: 0.9,
 } as const;
 
+// In WebKit an interrupted spring can leave a finished transform attached
+// to an invisible dialog. Finish all tracks together inside the mask fade.
+export function dialogExit(reduced: boolean, scale: number, y: number) {
+  return {
+    opacity: 0,
+    scale: reduced ? 1 : scale,
+    y: reduced ? 0 : y,
+    transition: { duration: reduced ? 0 : 0.15 },
+  };
+}
+
 export const railTransition = {
   duration: 0.26,
   ease: [0.25, 0.85, 0.25, 1],

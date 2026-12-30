@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { Check, X } from "lucide-react";
-import { panelSpring } from "@/lib/motion";
+import { dialogExit, panelSpring } from "@/lib/motion";
 import { cycleDialogFocus } from "@/lib/restoreFocus";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useI18n } from "@/i18n";
@@ -59,7 +59,7 @@ function CloseDialog({
     if (warning && present && !pending) cancelButton.current?.focus({ preventScroll: true });
   }, [warning, present, pending, failed]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!present) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Tab") {
@@ -92,7 +92,7 @@ function CloseDialog({
       <motion.div
         initial={reduced ? false : { opacity: 0, scale: 0.95, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 6 }}
+        exit={dialogExit(reduced, 0.96, 6)}
         ref={panel}
         role={warning ? "alertdialog" : "dialog"}
         aria-modal="true"

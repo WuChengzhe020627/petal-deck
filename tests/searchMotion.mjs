@@ -1,4 +1,17 @@
 import assert from "node:assert/strict";
+import { dismissOnFocus } from "./interruptedMotion.mjs";
+
+async function openModelDrawer(page, mode) {
+  await page.locator("#" + mode + "-trigger").click();
+  // Settings scrolls as the drawer expands. A pointer press and release
+  // can land on different controls until the drawer is fully in view.
+  await page.waitForFunction(mode => {
+    const drawer = document.getElementById(mode + "-drawer");
+    return drawer?.style.gridTemplateRows === "1fr" && drawer.clientHeight > 0 &&
+      drawer.clientHeight === drawer.firstElementChild.scrollHeight &&
+      drawer.getBoundingClientRect().bottom <= drawer.closest(".petal-scroll").getBoundingClientRect().bottom;
+  }, mode);
+}
 
 export async function testRankedSearch(page) {
   await page.setViewportSize({ width: 1240, height: 850 });
@@ -54,7 +67,7 @@ export async function testRankedSearch(page) {
     });
   });
   const picker = page.locator("[data-model-picker=embedding]");
-  await picker.locator("#embedding-trigger").click();
+  await openModelDrawer(page, "embedding");
   await picker.getByRole("button", { name: "Fetch", exact: true }).click();
   const input = picker.getByRole("combobox");
   await input.press("ArrowDown");
@@ -72,7 +85,10 @@ export async function testRankedSearch(page) {
 
 export async function testSettingsRequests(page) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await dismissOnFocus(page, "dialog", () => settings.press("Enter"));
+  assert.ok(await settings.evaluate(el => document.activeElement === el));
+  await settings.click();
   const dialog = page.getByRole("dialog");
   const key = dialog.locator("#settings-api-key");
   const test = dialog.getByRole("button", { name: "Test Connection" });
@@ -98,12 +114,15 @@ export async function testSettingsRequests(page) {
   for (const mode of ["chat", "embedding"]) {
     const endpoint = "https://openrouter.ai/api/v1/" + (mode === "chat" ? "models" : "embeddings/models");
     const picker = dialog.locator("[data-model-picker=" + mode + "]");
-    const toggle = picker.locator("#" + mode + "-trigger");
-    const fetch = picker.getByRole("button", { name: "Fetch", exact: true });
-    await toggle.click();
+    const fetchCatalog = async () => {
+      const before = await page.evaluate(() => window.calls.length);
+      await picker.getByRole("button", { name: "Fetch", exact: true }).click();
+      assert.equal(await page.evaluate(() => window.calls.length), before + 1, mode + " Fetch request count");
+    };
+    await openModelDrawer(page, mode);
     const field = picker.getByRole("combobox");
     const width = (await field.boundingBox()).width;
-    await fetch.click();
+    await fetchCatalog();
     assert.ok(await page.evaluate(url => {
       const call = window.calls.at(-1);
       return call.url === url && !call.options.headers && !call.options.body;
@@ -112,8 +131,8 @@ export async function testSettingsRequests(page) {
     await field.waitFor({ state: "detached" });
     assert.ok(await page.evaluate(() => window.calls.at(-1).options.signal.aborted));
     await key.fill("mock-catalog");
-    await toggle.click();
-    await fetch.click();
+    await openModelDrawer(page, mode);
+    await fetchCatalog();
     assert.ok(await page.evaluate(url => {
       const call = window.calls.at(-1);
       return call.url === url && call.options.headers?.Authorization === "Bearer mock-catalog" &&
@@ -125,7 +144,7 @@ export async function testSettingsRequests(page) {
     ]));
     await picker.getByText("2 models", { exact: true }).waitFor();
     await page.evaluate(() => window.calls.at(-2).complete([{ id: "demo/late" }]));
-    await fetch.click();
+    await fetchCatalog();
     await page.evaluate(() => window.calls.at(-1).complete(null, 500));
     await picker.getByText("Refresh failed", { exact: true }).waitFor();
     assert.equal((await field.boundingBox()).width, width);
