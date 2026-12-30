@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useIsPresent } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useDismissMenu } from "@/hooks/useDismissMenu";
@@ -229,21 +229,25 @@ export function DuplicateOption() {
   );
 }
 
-export function ConfirmRemoval({ message, onCancel, onConfirm, choice }: {
+export function ConfirmRemoval({ message, onCancel, onConfirm, choice, detail, confirmLabel }: {
   message: string;
+  detail?: string;
+  confirmLabel?: string;
   onCancel: () => void;
   onConfirm: () => void;
   choice?: boolean;
 }) {
   const { t } = useI18n();
   const cancel = useRef<HTMLButtonElement>(null);
+  const description = useId();
   useLayoutEffect(() => {
     const button = cancel.current!;
     button.focus({ preventScroll: true });
     return followMenuEdge(button);
   }, []);
   return (
-    <div role="alertdialog" aria-label={message} className="px-2 pt-1.5 pb-1.5 text-[11.5px] [overflow-wrap:anywhere]"
+    <div role="alertdialog" aria-label={message} aria-describedby={detail ? description : undefined}
+      className="px-2 pt-1.5 pb-1.5 text-[11.5px] [overflow-wrap:anywhere]"
       onKeyDown={event => {
         if (event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
           event.preventDefault();
@@ -253,12 +257,13 @@ export function ConfirmRemoval({ message, onCancel, onConfirm, choice }: {
       }}
     >
       <p>{message}</p>
+      {detail && <p id={description} className="mt-1 text-(--ink-secondary)">{detail}</p>}
       <div className="flex justify-end gap-1 mt-1.5">
         <button ref={cancel} type="button" tabIndex={0} className="h-6 px-2 rounded-full text-(--ink-secondary) hover:bg-white" onClick={onCancel}>
           {t("tableCard.cancel")}
         </button>
         <button type="button" tabIndex={0} className="h-6 px-2.5 rounded-full bg-(--danger) text-white font-medium" onClick={onConfirm}>
-          {t(choice ? "tableCard.remove" : "sidebar.delete")}
+          {confirmLabel ?? t(choice ? "tableCard.remove" : "sidebar.delete")}
         </button>
       </div>
     </div>

@@ -56,12 +56,16 @@ export function useRemoval<T extends { id: string }>(enabled: boolean, source: o
     };
   }
 
-  function prompt(message: (item: T) => string, remove: (item: T, anchor: HTMLButtonElement) => void) {
+  function prompt(
+    message: (item: T) => string,
+    remove: (item: T, anchor: HTMLButtonElement) => void,
+    copy?: { detail: string; confirmLabel: string },
+  ) {
     return createPortal(
       <AnimatePresence>
         {pending && (
           <TablePopover key={pending.item.id} placement="removal" anchor={pending.anchor} origin={pending.origin} onClose={close}>
-            <ConfirmRemoval choice message={message(pending.item)}
+            <ConfirmRemoval choice message={message(pending.item)} {...copy}
               onCancel={() => {
                 if (close()) pending.origin.focus({ preventScroll: true });
               }}

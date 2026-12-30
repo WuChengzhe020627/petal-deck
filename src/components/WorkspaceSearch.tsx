@@ -278,17 +278,20 @@ export function WorkspaceSearch({
         />
         <div className="petal-search-tools shrink-0" inert={!hasText}>
           <div className="flex items-center justify-end gap-1 whitespace-nowrap min-w-0 overflow-clip">
-            <span
-              aria-label={t("find.page")}
-              aria-busy={draft !== null}
-              aria-live="polite"
-              data-zero-label={t("find.pageZero")}
-              className="petal-find-count grid ml-1 text-center text-[11px] tabular-nums min-w-[60px] text-(--accent-hover) bg-(--accent-soft) px-1.5 rounded-full"
-            >
-              <span key={String(pageZero)} className="petal-fade-in">
-                {pageZero ? t("find.pageZero") : t("find.counter", find)}
+            <PetalTooltip label={t("find.exact")}>
+              <span
+                aria-label={t("find.page")}
+                aria-description={t("find.exact")}
+                aria-busy={draft !== null}
+                aria-live="polite"
+                data-zero-label={t("find.pageZero")}
+                className="petal-find-count grid ml-1 text-center text-[11px] tabular-nums min-w-[60px] text-(--accent-hover) bg-(--accent-soft) px-1.5 rounded-full"
+              >
+                <span key={String(pageZero)} className="petal-fade-in">
+                  {pageZero ? t("find.pageZero") : t("find.counter", find)}
+                </span>
               </span>
-            </span>
+            </PetalTooltip>
             {([-1, 1] as const).map((step) => {
               const Icon = step === 1 ? ChevronDown : ChevronUp;
               const label = t(step === 1 ? "find.next" : "find.previous");

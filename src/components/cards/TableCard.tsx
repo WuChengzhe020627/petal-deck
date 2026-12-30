@@ -315,7 +315,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
             </tr>
           </thead>
 
-          <tbody className="petal-sort-list">
+          <tbody className="petal-sort-list petal-matrix-rows">
             {data.rows.map((row, rowIdx) => (
               <tr key={row.id} data-row={row.id} className="h-10 hover:bg-(--accent-soft)/35 transition-colors">
                 {data.columns.map((col, colIdx) => {
@@ -338,7 +338,7 @@ export function TableCard({ data, editMode, onChange }: TableCardProps) {
                     />
                   );
                 })}
-                <td className={`sticky right-0 z-[1] w-11 transition-colors duration-150 ${editMode ? "petal-row-actions" : "pointer-events-none bg-transparent"}`}>
+                <td className={`petal-row-actions sticky right-0 z-[1] w-11 transition-[opacity,background-color] duration-150 ${editMode ? "" : "pointer-events-none opacity-0"}`}>
                   {editMode && (
                     <div className="petal-row-tools absolute top-1/2 -translate-y-1/2 right-0 flex items-center">
                       {data.rows.length > 1 && <EntryGrip label={t("tableCard.reorder")} onMove={moveRow} />}

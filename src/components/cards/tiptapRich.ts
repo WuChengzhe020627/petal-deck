@@ -1,4 +1,4 @@
-import { getSchema, Node, type Extensions } from "@tiptap/core";
+import { getSchema, InputRule, Node, type Extensions } from "@tiptap/core";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { DOMParser, DOMSerializer, type Node as DocumentNode } from "@tiptap/pm/model";
@@ -116,6 +116,42 @@ const cellAttributes = () => ({
   },
 });
 
+const NoteTaskItem = TaskItem.extend({
+  addNodeView() {
+    const render = this.parent?.();
+    if (!render) return null;
+    return props => {
+      const view = render(props);
+      // The input already has the same accessible name. Keep the library's
+      // styling span out of the reading order without changing saved HTML.
+      view.dom.querySelector(":scope > label > input[aria-label] + span")?.setAttribute("aria-hidden", "true");
+      return view;
+    };
+  },
+  addInputRules() {
+    return [
+      new InputRule({
+        // StarterKit has already converted "- " into a bullet. Lift only
+        // this item so adjacent bullets keep their marks and list type.
+        find: /^\[([ xX])\] $/,
+        handler: ({ state, range, match, chain }) => {
+          const start = state.doc.resolve(range.from);
+          if (start.depth !== 3 || start.node(1).type.name !== "bulletList" ||
+              start.node(2).childCount !== 1 || start.parentOffset || range.to !== start.end()) return null;
+          const applied = chain().liftListItem("listItem").wrapInList("taskList")
+            .command(({ tr }) => {
+              tr.delete(tr.mapping.map(range.from), tr.mapping.map(range.to));
+              return true;
+            })
+            .updateAttributes("taskItem", { checked: match[1] !== " " }).run();
+          if (!applied) return null;
+        },
+      }),
+      ...this.parent?.() ?? [],
+    ];
+  },
+});
+
 export function noteExtensions(taskLabel: () => string): Extensions {
   return [
     StarterKit.configure({
@@ -124,7 +160,7 @@ export function noteExtensions(taskLabel: () => string): Extensions {
       trailingNode: false,
     }),
     TaskList,
-    TaskItem.configure({
+    NoteTaskItem.configure({
       nested: true,
       a11y: { checkboxLabel: (node) => node.textContent || taskLabel() },
       // The NoteCard capture handler updates the corresponding document node.

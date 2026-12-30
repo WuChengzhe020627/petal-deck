@@ -24,6 +24,7 @@ interface Gesture {
   clientX: number;
   clientY: number;
   scroll?: ReturnType<typeof gridScroll>;
+  stopHorizontal?: (restore?: boolean) => void;
   preview?: Preview;
 }
 
@@ -35,6 +36,23 @@ interface Preview {
   top: number;
   span?: string;
   extent?: number;
+}
+
+// A trackpad can move the canvas without another pointermove. Refresh the
+// preview on that scroll, including east-only resizes, before the next paint.
+function followHorizontal(view: HTMLElement, advance: () => void) {
+  const origin = view.scrollLeft;
+  let previous = origin;
+  const follow = () => {
+    if (view.scrollLeft === previous) return;
+    previous = view.scrollLeft;
+    advance();
+  };
+  view.addEventListener("scroll", follow, { passive: true });
+  return (restore = false) => {
+    view.removeEventListener("scroll", follow);
+    if (restore) view.scrollLeft = origin;
+  };
 }
 
 // Wheel and edge scrolling intentionally advance the gesture. Scrolling just
@@ -78,6 +96,7 @@ function gridScroll(view: HTMLElement, gridTop: number, advance: (dy: number) =>
     event.preventDefault();
     stop();
     const unit = event.deltaMode === 1 ? rowStep : event.deltaMode === 2 ? view.clientHeight : 1;
+    if (event.deltaX) view.scrollLeft += event.deltaX * unit;
     advance(event.deltaY * unit);
   }
   window.addEventListener("wheel", wheel, { capture: true, passive: false });
@@ -200,13 +219,14 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     active.current = {
       action,
       scroll: view && action !== "e" ? gridScroll(view, rect.top, update) : undefined,
+      stopHorizontal: view ? followHorizontal(view, () => update(0, true)) : undefined,
       pointer: event.pointerId, start: layout[index], snapshot: layout, index,
       ox: event.clientX - rect.left, oy: event.clientY - rect.top,
       clientX: event.clientX, clientY: event.clientY,
     };
   }
 
-  function update(scrollBy = 0) {
+  function update(scrollBy = 0, horizontal = false) {
     const state = active.current;
     if (!state || !grid.current) return false;
     const { start, snapshot, index, action, clientX, clientY, scroll } = state;
@@ -273,7 +293,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
       span: Number.isInteger(slot.w) ? undefined : `calc(${boundary(start.w)} + ${dx}px)`,
     };
     state.preview = next;
-    if (action === "drag" && offset === previous) show(next);
+    if (action === "drag" && offset === previous && !horizontal) show(next);
     else {
       // Settle the new bounds before descendant ResizeObservers (including
       // React Flow) run, and before scrollTop could be clamped to the old end.
@@ -299,6 +319,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     active.current = null;
     setHeldHeight(0);
     state.scroll?.dispose();
+    state.stopHorizontal?.(restore);
     if (restore && state.scroll) state.scroll.view.scrollTop = state.scroll.origin;
     if (grid.current?.hasPointerCapture(state.pointer)) grid.current.releasePointerCapture(state.pointer);
     show(null);
@@ -350,6 +371,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     window.addEventListener("blur", cancel);
     return () => {
       active.current?.scroll?.dispose();
+      active.current?.stopHorizontal?.();
       window.removeEventListener("keydown", escape, true);
       window.removeEventListener("blur", cancel);
     };

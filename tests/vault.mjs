@@ -37,6 +37,18 @@ export async function testNativeVault(page) {
   await button(page, "Settings").click();
   const dialog = page.getByRole("dialog");
   await button(dialog, "Data Folder & Backups").click();
+  const warning = "This clears all cached vectors. Rebuilding them may incur charges.";
+  const rebuild = button(dialog, "Re-index Knowledge Base");
+  assert.equal(await rebuild.getAttribute("aria-description"), warning);
+  // The drawer follows its lower edge while opening. Hover after the
+  // automatic scroll so the pointer stays over the action in WebKit.
+  await page.waitForFunction(() => {
+    const drawer = document.querySelector(".petal-storage-drawer");
+    return drawer?.style.gridTemplateRows === "1fr" &&
+      drawer.getBoundingClientRect().bottom <= drawer.closest(".petal-scroll").getBoundingClientRect().bottom;
+  });
+  await rebuild.hover();
+  await page.getByRole("tooltip").getByText(warning).waitFor();
   await button(dialog, "Export Vault (.zip)").click();
   await dialog.getByText("Backup stopped. Missing file — 合同 › 报价 › 图表 一.pdf").waitFor();
   assert.equal(await button(dialog, "Show in folder").count(), 0);
@@ -60,13 +72,14 @@ export async function testNativeVault(page) {
     dt.items.add(big);
     el.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: dt }));
   });
-  await dialog.getByText(/over 256 MB, use Choose ZIP/).waitFor();
+  await dialog.getByText(/over 256 MiB, use Choose ZIP/).waitFor();
   assert.ok(await button(dialog, "Restore vault").isDisabled());
   await page.evaluate(() => { window.__TAURI_OS_PLUGIN_INTERNALS__.platform = "windows"; });
   await pick.click();
   await page.waitForFunction(() => document.activeElement?.textContent === "Choose ZIP");
   assert.equal(await path.inputValue(), "/mock/资料 备份.ZIP");
   await button(dialog, "Restore vault").click();
+  await dialog.getByRole("alert").getByText(warning).waitFor();
   await button(dialog.getByRole("alert"), "Cancel").click();
   assert.deepEqual(await trace(), [reveal, "pick_vault", "pick_vault"]);
   await button(dialog, "Restore vault").click();

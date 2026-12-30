@@ -20,6 +20,7 @@ import { PetalContextMenu } from "@/components/ui/PetalContextMenu";
 import { usePetalScrollbars } from "@/hooks/usePetalScrollbars";
 import { UnsavedEdits } from "@/hooks/useUnsavedEdit";
 import { createDefaultCardPayload } from "@/data/cardDefaults";
+import { appendPosition } from "@/lib/bentoLayout";
 import {
   buildCardsFromTemplate,
   createSampleWorkspaceSeed,
@@ -485,15 +486,13 @@ export function App() {
     if (!activePage) return;
     const now = Date.now();
     const defaults = createDefaultCardPayload(type, dictionary(config.locale));
-    const maxY = pageCards.reduce((acc, c) => Math.max(acc, c.y + c.h), 0);
     const card: CardRecord = {
       id: crypto.randomUUID(),
       pageId: activePage.id,
       type,
       title: defaults.title,
       showTitle: true,
-      x: 0,
-      y: maxY,
+      ...appendPosition(pageCards, defaults.w),
       w: defaults.w,
       h: defaults.h,
       tint: defaults.tint,

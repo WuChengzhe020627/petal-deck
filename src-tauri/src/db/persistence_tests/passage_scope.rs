@@ -99,6 +99,94 @@ fn global_index_reuses_other_spaces_and_unchanged_passages_after_a_single_edit()
 }
 
 #[test]
+fn pausing_search_keeps_local_vectors_and_resumes_only_changed_passages() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    db.conn.lock().unwrap().execute_batch(
+        "INSERT INTO spaces(id,name,created_at,updated_at) VALUES('t','Other',1,1);
+         INSERT INTO pages(id,space_id,title,created_at,updated_at) VALUES('r','t','Remote',1,1);",
+    )?;
+    let cards: Vec<_> = (0..12)
+        .map(|i| note(&format!("item{i}"), if i < 6 { "p" } else { "r" }, "before"))
+        .collect();
+    db.seed_workspace(&[], &[], &cards)?;
+    let mut config = enable_semantic(&db, "example")?;
+    assert_eq!(fill(&db)?.len(), 12);
+    config.semantic_search = false;
+    db.save_config(&config)?;
+    let cached: i64 = db.conn.lock().unwrap().query_row(
+        "SELECT COUNT(*) FROM chunks WHERE embedding_blob IS NOT NULL AND model='example'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(cached, 12);
+    assert!(db
+        .retrieve("unmatched", None, "example", vec![1.0, 0.5])?
+        .is_empty());
+    assert_eq!(db.search_cards("before")?.len(), 12);
+    db.upsert_card(&note("item0", "p", "after"))?;
+    assert!(db.pending_chunks(None, "example")?.is_empty());
+    drop(db);
+
+    let db = DbState::initialize(root.path().into())?;
+    assert!(!db.load_config()?.semantic_search);
+    enable_semantic(&db, "example")?;
+    assert!(db.pending_chunks(Some("r"), "example")?.is_empty());
+    assert_eq!(fill(&db)?, ["item0\nafter"]);
+    db.save_config(&config)?;
+    enable_semantic(&db, "example")?;
+    assert!(fill(&db)?.is_empty());
+    db.save_config(&config)?;
+    config.embedding_model = "replacement".into();
+    db.save_config(&config)?;
+    enable_semantic(&db, "replacement")?;
+    assert_eq!(db.pending_chunks(None, "replacement")?.len(), 12);
+    Ok(())
+}
+
+#[test]
+fn a_consent_or_key_change_rejects_late_batches_even_after_reenabling() -> Test {
+    let root = tempdir()?;
+    let db = fixture(root.path());
+    db.upsert_card(&note("cached", "p", "keep"))?;
+    let mut config = enable_semantic(&db, "example")?;
+    assert_eq!(fill(&db)?.len(), 1);
+    db.upsert_card(&note("pending", "p", "waiting"))?;
+    let pending = || {
+        db.pending_chunks(None, "example").map(|mut rows| {
+            assert_eq!(rows.len(), 1);
+            rows.remove(0).id
+        })
+    };
+    let store = |id: String| {
+        db.store_embeddings(
+            "example",
+            vec![rag::Embedding {
+                id,
+                vector: vec![0.5, 1.0],
+            }],
+        )
+    };
+    let before_pause = pending()?;
+    config.semantic_search = false;
+    db.save_config(&config)?;
+    assert_eq!(store(before_pause.clone())?, 0);
+    config.semantic_search = true;
+    db.save_config(&config)?;
+    assert_eq!(store(before_pause)?, 0);
+    let before_key_change = pending()?;
+    config.openrouter_api_key = "mock-only".into();
+    db.save_config(&config)?;
+    assert_eq!(store(before_key_change)?, 0);
+    let same_key = pending()?;
+    config.openrouter_api_key = " mock-only ".into();
+    db.save_config(&config)?;
+    assert_eq!(store(same_key)?, 1);
+    assert!(fill(&db)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn external_refresh_requires_a_current_stamp_and_updates_only_live_copies() -> Test {
     use std::time::{Duration, UNIX_EPOCH};
     let root = tempdir()?;

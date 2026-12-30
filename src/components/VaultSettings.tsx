@@ -8,6 +8,7 @@ import type { WorkspaceSnapshot } from "@/types/workspace";
 import { EditTools } from "./cards/EditTools";
 import { restoreFocus } from "@/lib/restoreFocus";
 import { ContentHeight } from "./ui/ContentHeight";
+import { PetalTooltip } from "./ui/PetalTooltip";
 
 export type VaultAction = "export" | "import" | "reindex" | "open" | "list" | "reveal" | "pick";
 
@@ -158,10 +159,13 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
               <Upload className={icon} strokeWidth={1.5} />
               {t("storage.import")}
             </button>
-            <button type="button" className={action} onClick={() => void run("reindex")}>
-              <RefreshCw className={icon} strokeWidth={1.5} />
-              {t("storage.reindex")}
-            </button>
+            <PetalTooltip label={t("settings.embeddingWarnDesc")} side="top">
+              <button type="button" className={action} onClick={() => void run("reindex")}
+                aria-description={t("settings.embeddingWarnDesc")}>
+                <RefreshCw className={icon} strokeWidth={1.5} />
+                {t("storage.reindex")}
+              </button>
+            </PetalTooltip>
           </div>
           <button
             type="button"
@@ -267,7 +271,10 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
                     role="alert"
                     className="petal-reveal flex items-center gap-2 bg-(--accent-soft) px-3 py-2 rounded-[12px] text-[12px]"
                   >
-                    <span className="flex-1">{t(unfinished ? "storage.confirmDrafts" : "storage.confirm")}</span>
+                    <span className="flex-1">
+                      {t(unfinished ? "storage.confirmDrafts" : "storage.confirm")}
+                      <span className="block">{t("settings.embeddingWarnDesc")}</span>
+                    </span>
                     <button
                       type="button"
                       autoFocus

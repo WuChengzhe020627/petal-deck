@@ -3,6 +3,51 @@ import assert from "node:assert/strict";
 // On macOS End scrolls the viewport, even inside a contenteditable.
 export const lineEnd = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
 
+export async function testTypedTasks(page) {
+  const note = page.locator('[data-card-id="note"] .petal-prosemirror');
+  const button = name => page.getByRole("button", { name, exact: true });
+  const tasks = note.getByRole("checkbox");
+  const list = note.locator("ul:not([data-type]) > li > p");
+  await button("Edit").click();
+  await note.locator("p").first().click();
+  await page.keyboard.type("- [ ] ");
+  assert.equal(await tasks.count(), 1);
+  await page.keyboard.press("ControlOrMeta+z");
+  assert.equal(await tasks.count(), 0);
+  assert.equal((await list.first().innerText()).trim(), "[ ]");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  assert.equal(await tasks.count(), 1);
+  await page.keyboard.insertText("待办 A");
+  const first = note.getByRole("checkbox", { name: "待办 A", exact: true });
+  assert.equal(await first.isChecked(), false);
+  assert.ok(await first.evaluate(el => el.nextElementSibling.getAttribute("aria-hidden") === "true"));
+
+  // Only convert the middle item. Preserve both siblings and their marks.
+  await list.first().click();
+  await page.keyboard.press(lineEnd);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("[x] Completed");
+  assert.equal(await tasks.count(), 2);
+  assert.equal(await note.getByRole("checkbox", { name: "Completed", exact: true }).isChecked(), true);
+  assert.deepEqual(await list.allTextContents(), ["Before", "After"]);
+  assert.equal(await note.locator("strong").textContent(), "Before");
+  await note.locator("p").last().click();
+  await page.keyboard.type("- ordinary [ ] text");
+  assert.equal(await tasks.count(), 2);
+  assert.equal(await list.last().innerText(), "ordinary [ ] text");
+  await button("Done").click();
+  await first.click();
+  await page.waitForFunction(() => {
+    const html = JSON.parse(localStorage.getItem("petaldeck.workspace.v1")).cards[0].data.html;
+    return html.includes("待办 A") && html.match(/data-checked="true"/g)?.length === 2;
+  });
+  await page.reload();
+  await first.waitFor();
+  assert.ok(await first.isChecked());
+  assert.equal(await tasks.count(), 2);
+  assert.deepEqual(await list.allTextContents(), ["Before", "After", "ordinary [ ] text"]);
+}
+
 export async function testNote(page) {
   // A re-index refresh sends new props to the existing editor, unlike a vault
   // restore, which deliberately remounts the entire canvas.

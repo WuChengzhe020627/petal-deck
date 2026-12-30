@@ -9,6 +9,19 @@ const crossing = 0.6;
 export type Action = "drag" | "e" | "s" | "se";
 type Axis = "x" | "y";
 
+// Append at the right edge of the last row only. A taller card starting
+// higher up may still occupy that row. Never backfill a deliberate gap.
+export function appendPosition(cards: Pick<LayoutItem, "x" | "y" | "w" | "h">[], width: number) {
+  const y = cards.reduce((top, card) => Math.max(top, card.y), 0);
+  let x = 0;
+  let bottom = 0;
+  for (const card of cards) {
+    bottom = Math.max(bottom, card.y + card.h);
+    if (card.y + card.h > y) x = Math.max(x, card.x + card.w);
+  }
+  return x + width <= columns ? { x, y } : { x: 0, y: bottom };
+}
+
 const size = { x: "w", y: "h" } as const;
 
 interface Contact {

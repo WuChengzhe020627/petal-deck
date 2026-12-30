@@ -18,17 +18,17 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
-import { testBento, testGridMigration, testResizeMotion } from "./bento.mjs";
+import { testAppendCards, testBento, testGridMigration, testHorizontalScroll, testResizeMotion } from "./bento.mjs";
 import { testLumenLoading, testMissingLumen, testLiveMotion, testRails, testNarrowCanvas } from "./rails.mjs";
 import { testPalette, testPanels } from "./panels.mjs";
-import { testNote } from "./note.mjs";
+import { testNote, testTypedTasks } from "./note.mjs";
 import { testDesktopStartup, testDesktopExitFailures, testDraftExit, testExitEditing, testMacQuit, testStaleModule } from "./desktopStartup.mjs";
 import { testLumenCjk } from "./cjk.mjs";
 import { testDirectory, testEntryRemoval } from "./directory.mjs";
 import { testWindowControls } from "./windowControls.mjs";
 import { testNativeVault } from "./vault.mjs";
 import { testOpenDocuments } from "./openDocuments.mjs";
-import { overviewFixture, testPageOverview, testReplacedPassage, testSharedIndex } from "./lumenScope.mjs";
+import { overviewFixture, testIndexNavigation, testPageOverview, testQuickSummary, testReplacedPassage, testSharedIndex } from "./lumenScope.mjs";
 import { testLastPage, withNestedPage } from "./lastPage.mjs";
 import { testDesktopLumen, testIndexProgress, testVaultDuringChat, testWindowsPicker } from "./lumenDesktop.mjs";
 import { testComposerMotion } from "./composerMotion.mjs";
@@ -309,10 +309,26 @@ for (const engine of [chromium, webkit]) {
       testDesktopLumen(await open(t, workspace(), true)));
     test("[motion] Lumen page overviews use bounded read-only excerpts without broadening unrelated turns", async t =>
       testPageOverview(await open(t, overviewFixture(workspace()))));
+    test("Lumen quick summaries ignore matching file bodies and keep hidden titles out of citations", async t => {
+      const data = overviewFixture(workspace());
+      data.config = { aiPanelWidth: 300 };
+      data.cards.find(c => c.id === "card3").title = "長".repeat(90);
+      const gallery = data.cards.find(c => c.type === "media");
+      gallery.showTitle = false;
+      gallery.title = "private gallery";
+      gallery.data.items[0].previewUrl = "data:text/plain;base64," + Buffer.from("page summary private file").toString("base64");
+      await testQuickSummary(await open(t, data));
+    });
     test("desktop Lumen shares an in-flight passage batch across edits and a question", async t =>
       testSharedIndex(await open(t, { ...workspace(), config: {
         openrouterApiKey: "mock-only-secret", semanticSearch: true, embeddingModel: "qwen/qwen3-embedding-8b",
       } }, true)));
+    test("desktop Lumen retires further indexing on navigation while the original question finishes", async t => {
+      const data = workspace();
+      data.config = { openrouterApiKey: "mock-only-secret", semanticSearch: true, embeddingModel: "test/model" };
+      data.pages.push({ id: "next", title: "Next page", spaceId: "s", orderIndex: 1 });
+      await testIndexNavigation(await open(t, data, true));
+    });
     for (const [nextId, expected] of [
       ["9:new", "indexes replacement text"],
       ["9:old", "never resubmits unchanged text on rejection"],
@@ -567,6 +583,18 @@ for (const engine of [chromium, webkit]) {
     test("Lumen validates document sources and restores pending previews after a failed write", async (t) =>
       testLumenRecovery(await open(t, workspace())));
     test("[motion] reversible drag, edge snapping, Esc, resize and persistence", async (t) => testBento(await open(t)));
+    test("[motion] adding cards uses free width on the final row and reveals each new card", async t => {
+      const data = workspace();
+      data.gridScale = 3;
+      data.cards = [{ ...data.cards[0], w: 6, h: 21 }];
+      await testAppendCards(await open(t, data));
+    });
+    test("[motion] horizontal canvas scrolling keeps drag and resize previews under the pointer", async t => {
+      const data = workspace();
+      data.config = { sidebarWidth: 340, aiPanelWidth: 540 };
+      data.cards = [{ ...data.cards[0], w: 4, h: 5 }];
+      await testHorizontalScroll(await open(t, data));
+    });
     test("[motion] corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
     test("legacy grid preserves exact pixels on reload", async (t) => testGridMigration(await open(t, workspace())));
     test("[motion] sidebar motion and vertical page reveal", async (t) => testRails(await open(t)));
@@ -581,6 +609,12 @@ for (const engine of [chromium, webkit]) {
     test("[motion] keyboard menus, rail widths and fullscreen clearance", async (t) => testPanels(await open(t)));
     test("pink presets and preserved legacy Space and card colors", async (t) => testPalette(await open(t)));
     test("caret menu, external note changes and undo", async (t) => testNote(await open(t)));
+    test("typed Markdown task markers keep neighboring bullets, undo and readable checkbox names", async t => {
+      const data = workspace();
+      const html = "<p></p><ul><li><p><strong>Before</strong></p></li><li><p>After</p></li></ul><p></p>";
+      data.cards = [{ ...data.cards[0], w: 12, h: 9, data: { html } }];
+      await testTypedTasks(await open(t, data));
+    });
 
     test("all nine cards, repeated text, inline marks and a cross-space jump", async (t) => {
       const page = await open(t, workspace());

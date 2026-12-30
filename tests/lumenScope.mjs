@@ -83,6 +83,49 @@ export async function testPageOverview(page) {
   await answer(page, { answer: "Document", operations: [] });
 }
 
+export async function testQuickSummary(page) {
+  await start(page);
+  await page.setViewportSize({ width: 980, height: 640 });
+  const question = "Give me a quick summary of this page";
+  const field = editor(page);
+  await field.fill(question);
+  await hint(page).waitFor();
+  await button(page, "Web search").click();
+  await hint(page).waitFor({ state: "hidden" });
+  await button(page, "Web search").click();
+  await hint(page).waitFor();
+  await field.press("Enter");
+  await page.waitForFunction(() => !!window.sendPart);
+  const refs = await references(page);
+  assert.deepEqual(refs.sources.map(s => s.cardId), ["note", "media", "card0", "card1", "card2", "card3", "card4", "card5"]);
+  assert.deepEqual(refs.editable, []);
+  assert.doesNotMatch(JSON.stringify(refs), /private|Another space|previewUrl|data:text|evidence 6/);
+  await answer(page, { answer: "Evidence [5] and [6]", operations: [] });
+  const log = page.getByRole("log");
+  const longPath = log.locator('[aria-label="Sources"] button').last();
+  await longPath.waitFor();
+  assert.ok(await longPath.evaluate(el => {
+    const number = el.firstElementChild;
+    return number.textContent === "[6]" && number.getBoundingClientRect().height <=
+      Math.ceil(parseFloat(getComputedStyle(number).lineHeight)) && el.scrollWidth <= el.clientWidth;
+  }));
+  const links = button(log, "[5] Home / Board / Untitled Card");
+  await links.last().waitFor();
+  assert.equal(await links.count(), 2);
+  assert.doesNotMatch(await log.innerText(), /private title/);
+  await links.last().hover();
+  const tip = page.getByRole("tooltip").filter({ hasText: "Untitled Card" });
+  await tip.waitFor();
+  assert.doesNotMatch(await tip.innerText(), /private title/);
+  await links.last().click();
+  await page.waitForFunction(() => document.querySelector('[data-card-id="card2"]')
+    ?.getAnimations().some(a => a.id === "petal-source"));
+  await button(page, "Workspace files").click();
+  const item = page.getByRole("menuitem", { name: /example\.txt.*Untitled Card/ });
+  await item.waitFor();
+  assert.doesNotMatch(await item.innerText(), /private gallery/);
+}
+
 export async function testReplacedPassage(page, nextId) {
   // Let a slow response outlive an edit and the next indexing debounce.
   // Zero accepted rows may mean superseded text, incompatible dimensions
@@ -148,6 +191,58 @@ export async function testReplacedPassage(page, nextId) {
   }
 }
 
+export async function testIndexNavigation(page) {
+  // Delay the query vector beyond the first local write. Changing the active
+  // page must retire the second batch without moving the pending question.
+  const inputs = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("https://openrouter.ai/api/v1/embeddings", async route => {
+    const { input } = route.request().postDataJSON();
+    inputs.push(...input);
+    if (input[0] === "Original question") await gate;
+    await route.fulfill({ json: { data: [{ index: 0, embedding: [0.25, 0.5] }] } });
+  });
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const original = api.invoke;
+    const trace = window.indexTrace = { writes: 0, queries: [], pending: [] };
+    api.invoke = async (cmd, args, opts) => {
+      if (cmd === "chat_sessions") return [];
+      if (cmd === "save_config") return args.config;
+      if (cmd === "append_turn") { trace.saved = args.user.citations.pageId; return; }
+      if (cmd === "pending_chunks") {
+        if (!document.querySelector('button[aria-label="Stop streaming"]') || trace.writes >= 2) return [];
+        trace.pending.push(args.pageId);
+        return [{ id: "4:" + trace.writes, content: "Batch " + (trace.writes + 1) }];
+      }
+      if (cmd === "store_embeddings") { trace.writes++; return 1; }
+      if (cmd === "retrieve") {
+        trace.queries.push(args.pageId);
+        return { hits: [], partial: true, fallback: false };
+      }
+      return original(cmd, args, opts);
+    };
+  });
+  try {
+    await start(page);
+    await editor(page).fill("Original question");
+    await editor(page).press("Enter");
+    await page.waitForFunction(() => window.indexTrace.writes === 1);
+    await button(page.locator("nav"), "Next page").click();
+    await page.getByRole("heading", { name: "Next page" }).waitFor();
+    assert.equal(await page.getByText("OpenRouter · Indexing this page…").count(), 0);
+    release();
+    await page.waitForFunction(() => !!window.sendPart);
+    assert.deepEqual(inputs.sort(), ["Batch 1", "Original question"]);
+    await answer(page, { answer: "First page only", operations: [] });
+    assert.deepEqual(await page.evaluate(() => window.indexTrace),
+      { pending: ["p"], writes: 1, queries: ["p"], saved: "p" });
+  } finally {
+    release();
+  }
+}
+
 export async function testSharedIndex(page) {
   // Keep worker fetch, binary IPC encoding and the draft controller real.
   // Hold one paid batch across a card change and a concurrent question.
@@ -206,6 +301,11 @@ export async function testSharedIndex(page) {
     await status.waitFor({ state: "hidden" });
     await button(page, "Toggle Lumen").click();
     await status.waitFor();
+    // A paste with surrounding whitespace still uses the same credential.
+    // Keep the outstanding paid batch, including while a question joins it.
+    await button(page, "Settings").click();
+    await page.locator("#settings-api-key").fill(" mock-only-secret ");
+    await page.keyboard.press("Escape");
     await editor(page).fill("Find the archive");
     const query = page.waitForRequest(request => request.url().endsWith("/embeddings") &&
       request.postDataJSON().input[0].includes("Find the archive"));
@@ -220,7 +320,7 @@ export async function testSharedIndex(page) {
     assert.deepEqual(overview.sources, [{ number: 1, cardId: "note", content: "Local excerpt" }]);
     assert.deepEqual(overview.editable, []);
     await answer(page, { answer: "Local excerpt [1]", operations: [] });
-    await button(page, "[1] Home / Board / note").first().waitFor();
+    await button(page, "[1] Home / Board / Untitled Card").first().waitFor();
     const trace = await page.evaluate(() => window.indexTrace);
     assert.deepEqual(trace.writes, [[{ id: "7:current", vector: [0.25, 0.5] }]]);
     assert.equal(trace.pending.length, 2);

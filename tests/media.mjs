@@ -218,6 +218,8 @@ export async function testMediaRemoval(page) {
   assert.ok(await focused(trash("image")));
   await trash("image").click();
   await dialog.getByText(/画廊 01\.png/).waitFor();
+  await dialog.getByText("The original stays. Removing the last reference deletes the vault copy.").waitFor();
+  assert.equal(await dialog.getAttribute("aria-describedby"), await dialog.getByText(/The original stays/).getAttribute("id"));
   assert.ok(await focused(cancel));
   await page.keyboard.press("Escape");
   assert.ok(await focused(trash("image")));
@@ -320,7 +322,7 @@ export async function testZipPicker(page) {
     input.files = dt.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await dialog.getByText(/over 256 MB/).waitFor();
+  await dialog.getByText(/over 256 MiB/).waitFor();
   assert.ok(await button(dialog, "Restore vault").isDisabled());
   const zip = { name: "vault.ZIP", mimeType: "application/zip", buffer: Buffer.from([80, 75, 3, 4]) };
   await choose(page, button(dialog, "Choose ZIP"), zip, false);

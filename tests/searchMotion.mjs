@@ -80,8 +80,8 @@ export async function testSettingsRequests(page) {
   // A delayed provider can finish even after cancellation.
   await page.evaluate(() => {
     window.calls = [];
-    window.fetch = (_url, options) => new Promise(resolve => {
-      window.calls.push({ options, complete: (data, status = 200) => resolve(Response.json({ data }, { status })) });
+    window.fetch = (url, options) => new Promise(resolve => {
+      window.calls.push({ url, options, complete: (data, status = 200) => resolve(Response.json({ data }, { status })) });
     });
   });
   await test.click();
@@ -96,6 +96,7 @@ export async function testSettingsRequests(page) {
   await key.fill("");
   await dialog.getByText("Key rejected").waitFor({ state: "detached" });
   for (const mode of ["chat", "embedding"]) {
+    const endpoint = "https://openrouter.ai/api/v1/" + (mode === "chat" ? "models" : "embeddings/models");
     const picker = dialog.locator("[data-model-picker=" + mode + "]");
     const toggle = picker.locator("#" + mode + "-trigger");
     const fetch = picker.getByRole("button", { name: "Fetch", exact: true });
@@ -103,11 +104,21 @@ export async function testSettingsRequests(page) {
     const field = picker.getByRole("combobox");
     const width = (await field.boundingBox()).width;
     await fetch.click();
+    assert.ok(await page.evaluate(url => {
+      const call = window.calls.at(-1);
+      return call.url === url && !call.options.headers && !call.options.body;
+    }, endpoint));
     await field.press("Escape");
     await field.waitFor({ state: "detached" });
     assert.ok(await page.evaluate(() => window.calls.at(-1).options.signal.aborted));
+    await key.fill("mock-catalog");
     await toggle.click();
     await fetch.click();
+    assert.ok(await page.evaluate(url => {
+      const call = window.calls.at(-1);
+      return call.url === url && call.options.headers?.Authorization === "Bearer mock-catalog" &&
+        !call.options.body && call.options.referrerPolicy === "no-referrer";
+    }, endpoint));
     await page.evaluate(() => window.calls.at(-1).complete([
       null, { id: 1 }, { id: "  " }, { id: " demo/stable ", name: "Stable" },
       { id: "demo/stable", name: "Duplicate" }, { id: "demo/fallback", name: 17 },
@@ -124,6 +135,7 @@ export async function testSettingsRequests(page) {
       options.redirect === "error" && options.cache === "no-store" && options.credentials === "omit")));
     await field.press("Escape");
     await field.waitFor({ state: "detached" });
+    await key.fill("");
   }
 }
 

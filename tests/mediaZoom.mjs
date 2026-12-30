@@ -85,5 +85,18 @@ export async function testMediaZoom(page) {
   assert.equal(await fit.innerText(), "100%");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
+  const search = page.getByRole("combobox").first();
+  await search.fill("Landscape");
+  await page.getByText("1 / 1", { exact: true }).waitFor();
+  await search.press("Escape");
+  await card.getByText("Landscape", { exact: true }).click();
+  await dialog.getByRole("img", { name: "Landscape" }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await card.getByRole("button", { name: "Portrait", exact: true }).press("Enter");
+  await dialog.getByRole("img", { name: "Portrait" }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await snapshot(), before);
 }

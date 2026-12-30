@@ -20,7 +20,8 @@ export function asksForPageOverview(input: string, followUp: boolean) {
   }
   if (/^@(?:有什么|有哪些|讲了什么|写了什么|说了什么)(?:重点|要点|待办|问题)?$/.test(topic)) return true;
   const en = text.replace(/^(?:(?:can|could|would) you )?(?:please )?/, "").replace(enPage, "@");
-  return /^(?:summari[sz]e|recap|(?:summari[sz]e|review|recap|give me (?:a summary|an overview) of) @(?: content)?)(?: in \w+ (?:points|bullets|bullet points))?$/.test(en) ||
+  const request = en.replace(/^give me (?:a summary|an overview|a (?:quick|brief|short) (?:summary|overview)) of (?=@)/, "summarize ");
+  return /^(?:summari[sz]e|recap|(?:(?:briefly |quickly )?summari[sz]e|review|recap) @(?: content)?)(?: in \w+ (?:points|bullets|bullet points))?$/.test(request) ||
     /^(?:what are|list|extract|summari[sz]e|give me) (?:the |@ )?(?:\d+ )?(?:key takeaways|key points|main points|action items|to-dos|highlights)(?: (?:on|from|of|for) @)?$/.test(en) ||
     /^what(?:'s| is) @ about$/.test(en);
 }

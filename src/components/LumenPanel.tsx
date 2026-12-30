@@ -271,9 +271,11 @@ export function LumenPanel(props: LumenPanelProps) {
           {chat.error && (
             <div role="alert" className="flex items-center gap-1.5 text-[12px] text-(--danger) pb-2.5">
               <span className="flex-1">{chat.error}</span>
-              <button type="button" aria-label={t("lumen.openSettings")} onClick={onOpenSettings}>
-                <SlidersHorizontal strokeWidth={1.5} className="size-3.5" />
-              </button>
+              {chat.settingsHelp && (
+                <button type="button" aria-label={t("lumen.openSettings")} onClick={onOpenSettings}>
+                  <SlidersHorizontal strokeWidth={1.5} className="size-3.5" />
+                </button>
+              )}
               <button type="button" aria-label={t("lumen.dismiss")} onClick={chat.clear}>
                 <X strokeWidth={1.5} className="size-3.5" />
               </button>

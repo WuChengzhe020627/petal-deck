@@ -588,7 +588,7 @@ export async function testOrganizationNavigation(page) {
   await button(page, "Global").click();
   await ask(page, "Another space");
   await answer(page, { answer: "Other source [1]", operations: [] });
-  const remote = button(page, "[1] Other / Remote / Hidden").first();
+  const remote = button(page, "[1] Other / Remote / Untitled Card").first();
   await remote.waitFor();
   await ask(page, "Confidential body");
   await editor(page).fill("/organize Trial rule");

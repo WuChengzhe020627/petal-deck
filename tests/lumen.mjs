@@ -59,13 +59,23 @@ export async function testCitationVersions(page) {
   await start(page);
   await ask(page, "Quartz archive");
   await answer(page, { answer: "From the archive [1]", operations: [] });
-  const source = page.getByRole("button", { name: "[1] Home / Board / note", exact: true }).first();
+  const named = button(page, "[1] Home / Board / note");
+  const source = button(page, "[1] Home / Board / Untitled Card").first();
   const changed = page.getByRole("button", { name: "[1] Source changed or removed", exact: true }).first();
-  await source.waitFor();
+  await named.first().waitFor();
   const saved = (await snapshot(page)).chat.messages.at(-1).citations.sources[0];
   assert.match(saved.contentVersion, /^[0-9a-f]{64}$/);
   const card = page.locator('[data-card-id="note"]');
   await button(page, "Edit").click();
+  await button(card, "Hide title").click();
+  await source.waitFor();
+  assert.equal(await named.count(), 0);
+  await source.hover();
+  const tooltip = page.getByRole("tooltip").filter({ hasText: "Untitled Card" });
+  await tooltip.waitFor();
+  assert.doesNotMatch(await tooltip.innerText(), /note/);
+  await button(card, "Show title").click();
+  await named.first().waitFor();
   await button(card, "Hide title").click();
   await button(card, "Card tint").click();
   await button(page, "Sakura").click();
@@ -126,6 +136,7 @@ export async function testLumen(page) {
   await editor(page).fill("Private");
   await editor(page).press("Enter");
   await page.getByRole("alert").getByText("Add your OpenRouter key", { exact: false }).waitFor();
+  assert.ok(await button(page.getByRole("alert"), "Open Settings").isVisible());
   assert.equal(await editor(page).inputValue(), "Private");
   await button(page, "Toggle Lumen").click();
   await start(page);
@@ -147,7 +158,7 @@ export async function testLumen(page) {
   ]);
   assert.match(JSON.stringify(await page.evaluate(() => window.requests.at(-1))), /elsewhere/);
   await answer(page, { answer: 'Here is <img src="x" onerror="window.injected=true"> [1]', operations: [] });
-  const source = page.getByRole("button", { name: "[1] Other / Shelf / Box / Remote / Hidden" });
+  const source = page.getByRole("button", { name: "[1] Other / Shelf / Box / Remote / Untitled Card" });
   await source.first().click();
   await page.getByRole("heading", { name: "Remote" }).waitFor();
   await page.locator('nav [aria-current="page"]').filter({ hasText: "Remote" }).waitFor();
@@ -376,12 +387,15 @@ export async function testLumenRecovery(page) {
     };
   });
   await button(page, "Apply to Canvas").click();
-  await page.getByText(/Couldn’t access this conversation/).waitFor();
+  const alert = page.getByRole("alert").filter({ hasText: "Couldn’t confirm the changes were applied locally" });
+  await alert.waitFor();
+  assert.equal(await button(alert, "Open Settings").count(), 0);
   const failed = await snapshot(page);
   assert.equal(failed.chat.messages.at(-1).stage.status, "pending");
   assert.equal(failed.cards.find((c) => c.id === "note").title, "note");
   await button(page, "Apply to Canvas").click();
   await page.getByText("Applied", { exact: true }).waitFor();
+  await alert.waitFor({ state: "hidden" });
   assert.equal((await snapshot(page)).cards.find((c) => c.id === "note").title, "New title");
 }
 

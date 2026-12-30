@@ -46,7 +46,7 @@ export const MatrixCell = memo(function MatrixCell({
     <td
       rowSpan={size}
       data-column={column.id}
-      className={`group/cell relative py-2.5 pr-5 align-middle ${start + size < rowCount ? "border-b border-(--card-border)" : ""}`}
+      className={`group/cell relative py-2.5 pr-5 align-middle ${start + size < rowCount ? "petal-matrix-divider" : ""}`}
       onFocus={event => {
         if (mergedRows && !locked && event.target instanceof HTMLTextAreaElement) {
           setEditing({ groups, start, ids: mergedRows.slice(start, start + size).map(row => row.id) });

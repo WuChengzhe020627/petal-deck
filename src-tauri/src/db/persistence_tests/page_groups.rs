@@ -191,6 +191,13 @@ fn models_reindex_and_bad_vectors_never_mix_or_rebuild_during_grouping() -> Test
     assert_eq!(groups(&db, &selection)?, json!({"indexed":[],"groups":[]}));
     fill(&db)?;
     assert_eq!(groups(&db, &selection)?["groups"], json!([[1, 2]]));
+    db.save_config(&AppConfig {
+        semantic_search: false,
+        ..db.load_config()?
+    })?;
+    assert!(groups(&db, &selection).is_err());
+    enable_semantic(&db, MODEL)?;
+    assert_eq!(groups(&db, &selection)?["groups"], json!([[1, 2]]));
     enable_semantic(&db, "replacement")?;
     assert!(groups(&db, &selection).is_err());
     assert!(db

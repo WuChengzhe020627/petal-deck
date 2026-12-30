@@ -4,7 +4,9 @@ function edges(viewport: HTMLElement, isPage = false) {
   const { scrollTop, scrollLeft, clientHeight, clientWidth, scrollHeight, scrollWidth } = viewport;
   const above = Math.max(0, scrollTop);
   const below = scrollHeight - clientHeight - above;
-  const right = scrollWidth - clientWidth - Math.max(0, scrollLeft);
+  const left = Math.max(0, scrollLeft);
+  const right = scrollWidth - clientWidth - left;
+  const canvas = isPage && viewport.classList.contains("petal-canvas");
   const fade = Math.min(isPage ? 32 : 26, Math.floor(clientHeight / 4));
   const set = (key: string, value: number) => {
     const next = Math.max(0, Math.round(value)) + "px";
@@ -12,10 +14,12 @@ function edges(viewport: HTMLElement, isPage = false) {
   };
   set("--fade-start", isPage ? Math.min(above, fade) : 0);
   set("--fade-end", Math.min(below, fade));
-  set("--fade-right", isPage ? 0 : Math.min(right, 22));
+  if (canvas) set("--fade-left", Math.min(left, 22));
+  set("--fade-right", !isPage || canvas ? Math.min(right, 22) : 0);
   set("--fade-gutter", viewport.offsetHeight - clientHeight);
   set("--fade-side-gutter", viewport.offsetWidth - clientWidth);
-  viewport.toggleAttribute("data-fade", below > 1 || (isPage ? above > 1 : right > 1));
+  const horizontal = canvas ? left > 1 || right > 1 : !isPage && right > 1;
+  viewport.toggleAttribute("data-fade", below > 1 || (isPage && above > 1) || horizontal);
 }
 
 export function observePageFade(viewport: HTMLElement | null) {

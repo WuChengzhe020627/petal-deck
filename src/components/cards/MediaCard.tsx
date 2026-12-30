@@ -40,8 +40,8 @@ interface MediaCardProps {
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 function isImageItem(item: MediaItem): boolean {
@@ -204,12 +204,13 @@ export function MediaCard({
                 return (
                   <AnimatedEntry key={img.id} count={data.items.length} mediaId={img.id}
                     className={`group/img relative min-w-0 pt-0.5 ${dragBefore === img.id ? "petal-drop-before" : ""}`}>
-                    <div className="relative aspect-[16/10] rounded-[10px] overflow-hidden border border-(--card-border) bg-[#FAF3F5]">
-                      <button
-                        type="button"
-                        onClick={() => onOpenLightbox(images, idx)}
-                        className="w-full h-full block rounded-[9px]"
-                      >
+                    <button
+                      type="button"
+                      onClick={() => onOpenLightbox(images, idx)}
+                      aria-label={img.name}
+                      className="block w-full rounded-[10px] text-left"
+                    >
+                      <span className="block aspect-[16/10] rounded-[10px] overflow-hidden border border-(--card-border) bg-[#FAF3F5]">
                         {src ? (
                           <img
                             src={src}
@@ -217,12 +218,17 @@ export function MediaCard({
                             className="w-full h-full object-cover transition-transform duration-200 group-hover/img:scale-[1.03]"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center text-(--ink-muted)">
+                          <span className="w-full h-full flex items-center justify-center text-(--ink-muted)">
                             <ImageIcon className="w-5 h-5" strokeWidth={1.5} />
-                          </div>
+                          </span>
                         )}
-                      </button>
-                      {editMode && (
+                      </span>
+                      <span data-find-text className="block mt-1.5 text-[11.5px] text-(--ink-secondary) truncate transition-colors group-hover/img:text-(--accent-hover)">
+                        {img.name}
+                      </span>
+                    </button>
+                    {editMode && (
+                      <div className="absolute inset-x-px top-[3px] h-0">
                         <PetalTooltip label={t("mediaCard.insert")}>
                           <button
                             type="button"
@@ -234,8 +240,6 @@ export function MediaCard({
                             <Plus className="size-3.5" strokeWidth={1.7} />
                           </button>
                         </PetalTooltip>
-                      )}
-                      {editMode && (
                         <PetalTooltip label={t("mediaCard.removeFile")}>
                           <button
                             type="button"
@@ -247,11 +251,8 @@ export function MediaCard({
                             <Trash2 className="w-3 h-3" strokeWidth={1.7} />
                           </button>
                         </PetalTooltip>
-                      )}
-                    </div>
-                    <div className="mt-1.5 text-[11.5px] text-(--ink-secondary) truncate">
-                      {img.name}
-                    </div>
+                      </div>
+                    )}
                   </AnimatedEntry>
                 );
               })}
@@ -413,7 +414,9 @@ export function MediaCard({
           )}
         </div>
       </EditTools>
-      {removal.prompt(item => t("mediaCard.confirmRemove", { name: item.name }), removeItem)}
+      {removal.prompt(item => t("mediaCard.confirmRemove", { name: item.name }), removeItem, {
+        detail: t("mediaCard.removeDetail"), confirmLabel: t("mediaCard.removeFile"),
+      })}
     </div>
   );
 }

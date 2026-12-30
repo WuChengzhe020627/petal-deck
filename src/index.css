@@ -332,7 +332,27 @@ input, textarea, [contenteditable] {
 }
 
 .petal-sort-list > tr[data-moving] > td {
-  background: var(--card-surface);
+  background-color: var(--card-surface);
+}
+
+/* Keep the existing cell height. WebKit rounds borders and backgrounds
+   differently at fractional scales, so paint all parts of the rule alike. */
+.petal-matrix-divider {
+  border-bottom: 1px solid transparent;
+}
+.petal-matrix-divider,
+.petal-matrix-rows > tr:not(:last-child),
+.petal-matrix-rows > tr:not(:last-child) > .petal-row-actions {
+  background-image: linear-gradient(var(--card-border) 0 0);
+  background-origin: border-box;
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
+  background-position: right bottom;
+}
+/* Finish the line at the real end of the row. The sticky copy fades
+   with the tools so it won't cross merged cells in read mode. */
+.petal-matrix-rows > tr:not(:last-child) {
+  background-size: 44px 1px;
 }
 
 /* Keep the sticky controls opaque over scrolled cells, with the same
@@ -591,6 +611,13 @@ article[data-titled="false"] .petal-card-head {
 :is(.petal-canvas, .petal-stage-contents)[data-fade] {
   mask: var(--fade-tracks), var(--fade-vertical);
   scroll-padding-block: 32px;
+}
+
+.petal-canvas[data-fade] {
+  --canvas-edge: calc(100% - var(--fade-side-gutter));
+  mask: var(--fade-tracks), var(--fade-vertical) intersect,
+    linear-gradient(to right, transparent, #000 var(--fade-left),
+      #000 calc(var(--canvas-edge) - var(--fade-right)), transparent var(--canvas-edge));
 }
 
 .petal-reveal {

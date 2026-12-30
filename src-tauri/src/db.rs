@@ -496,12 +496,16 @@ impl DbState {
     pub fn save_config(&self, config: &AppConfig) -> Result<AppConfig, String> {
         let conn = self.lock_connection()?;
         let current = self.load_config()?;
-        if current.embedding_model != config.embedding_model
-            || current.semantic_search != config.semantic_search
-        {
+        if current.embedding_model != config.embedding_model {
             // Clear first. If writing the file fails the index can still be
             // regenerated with the old settings, never read under a new model.
             self.reset_vectors(&conn)?;
+        } else if current.semantic_search != config.semantic_search
+            || current.openrouter_api_key.trim() != config.openrouter_api_key.trim()
+        {
+            // Retire requests made with the previous authorization. Unchanged
+            // passages can reuse their local vectors when indexing resumes.
+            self.invalidate_embedding_jobs();
         }
         config_file::write(&self.config_path, config)
             .map_err(|e| format!("Failed to commit config.json: {e}"))?;

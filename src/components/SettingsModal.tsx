@@ -434,11 +434,12 @@ export function SettingsModal({
                     {isTauriRuntime() && (
                       <button type="button" role="switch" aria-checked={config.semanticSearch}
                         aria-label={t("settings.semantic")}
+                        aria-describedby="semantic-info"
                         onClick={() => onUpdateConfig({ ...config, semanticSearch: !config.semanticSearch })}
                         className="flex items-center w-full gap-4 rounded-[9px] pt-1.5 pb-0.5 text-left">
                         <span className="flex-1">
                           <span className="block text-[13px] font-medium">{t("settings.semantic")}</span>
-                          <span className="block text-[12px] leading-[17px] min-h-[34px] text-(--ink-secondary)">{t("settings.semanticInfo")}</span>
+                          <span id="semantic-info" className="block text-[12px] leading-[17px] min-h-[34px] text-(--ink-secondary)">{t("settings.semanticInfo")}</span>
                         </span>
                         <span className={`rounded-full w-8 p-0.5 shrink-0 transition-colors ${config.semanticSearch ? "bg-(--accent)" : "bg-[#CFC6CA]"}`}>
                           <span className={`block size-4 rounded-full bg-white transition-transform ${config.semanticSearch ? "translate-x-3" : ""}`} />

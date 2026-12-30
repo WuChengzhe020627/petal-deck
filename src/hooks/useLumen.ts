@@ -63,6 +63,16 @@ export interface LumenContext {
     action: OrganizationAction) => Promise<OrganizationResult>;
 }
 
+// A write can succeed before the reply or the workspace refresh fails.
+// Keep the proposal available for a manual, idempotent retry.
+const decisionErrors = {
+  apply: "applyFailed",
+  discard: "discardFailed",
+  save: "saveFailed",
+  generate: "storage",
+} as const;
+type DecisionIssue = typeof decisionErrors[PlanAction];
+
 type Issue =
   | "planTopic"
   | "organizePrivate"
@@ -72,7 +82,7 @@ type Issue =
   | "planChanged"
   | FileIssue
   | StreamIssue
-  | "storage"
+  | DecisionIssue
   | "invalidStage"
   | "ambiguousEdit"
   | "missing"
@@ -100,12 +110,13 @@ export function useLumen(ctx: LumenContext) {
   const [conflict, setConflict] = useState("");
   const [generating, setGenerating] = useState("");
   const [picking, setPicking] = useState<{ space: SpaceRecord; key: string }>();
-  const [planFailure, setPlanFailure] = useState<{ id: string; issue: PlanIssue }>();
+  const [planFailure, setPlanFailure] = useState<{ id: string; issue: PlanIssue | DecisionIssue }>();
   const [busy, setBusy] = useState(false);
   const [stream, setStream] = useState<string>();
   const [index, setIndex] = useState<"indexing" | "fallback">();
   const [preparingIndex, setPreparingIndex] = useState(false);
   const [batches] = useState(() => new EmbeddingBatches());
+  const indexScope = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const latest = useRef(ctx);
@@ -127,7 +138,7 @@ export function useLumen(ctx: LumenContext) {
     latest.current = ctx;
     const invalidate =
       vaultBusy ||
-      previous.openrouterApiKey !== config.openrouterApiKey ||
+      previous.openrouterApiKey.trim() !== key ||
       previous.semanticSearch !== config.semanticSearch ||
       previous.embeddingModel !== config.embeddingModel;
     if (invalidate || (generating && previous.llmModel !== config.llmModel)) controller.current?.abort();
@@ -199,7 +210,13 @@ export function useLumen(ctx: LumenContext) {
 
   // Closing the panel stops polling. Let a previously submitted batch
   // finish unless its scope, credentials, model or vault became invalid.
-  useLayoutEffect(() => () => batches.cancel(), [
+  useLayoutEffect(() => {
+    setPreparingIndex(false);
+    return () => {
+      indexScope.current++;
+      batches.cancel();
+    };
+  }, [
     batches, config.semanticSearch, config.embeddingModel, key, filter, vaultBusy,
   ]);
 
@@ -404,6 +421,13 @@ export function useLumen(ctx: LumenContext) {
     // React card updates are immutable. This snapshot precedes both the save
     // barrier and the provider request. Never rebuild it from a late answer.
     const baseline = cards;
+    // Sending a question fixes its evidence scope. Navigating away (even
+    // briefly) retires permission to start further batches for that page.
+    const scopeAtSend = indexScope.current;
+    const nextBatch = () => {
+      if (indexScope.current !== scopeAtSend || latest.current.config.aiPanelCollapsed) return;
+      return batches.run(config, filter, signal, () => setPreparingIndex(true));
+    };
     const now = Date.now();
     const session: Session = {
       id: current?.id ?? crypto.randomUUID(),
@@ -554,7 +578,7 @@ export function useLumen(ctx: LumenContext) {
         partial: incomplete,
       } = overview
         ? await pageOverview(page, baseline, config.locale)
-        : await retrieve(query, filter, config, baseline, pages, signal, () => setPreparingIndex(true), batches);
+        : await retrieve(query, filter, config, baseline, pages, signal, nextBatch);
       setPreparingIndex(false);
       const sources = [...attached];
       const verifiedFiles = await verifiedSources(attached);
@@ -679,7 +703,7 @@ export function useLumen(ctx: LumenContext) {
       );
       setConflict("");
     } catch {
-      setError("storage");
+      setError(apply ? "applyFailed" : "discardFailed");
     } finally {
       unlock();
     }
@@ -697,7 +721,7 @@ export function useLumen(ctx: LumenContext) {
       const stage = status === "saved" ? draft : { ...draft, status };
       setMessages(prev => prev.map(m => m.id === message.id ? { ...m, stage } : m));
     } catch (error) {
-      setPlanFailure({ id: message.id, issue: error instanceof PlanError ? error.issue : "storage" });
+      setPlanFailure({ id: message.id, issue: error instanceof PlanError ? error.issue : decisionErrors[action] });
     } finally {
       unlock();
     }
@@ -762,7 +786,7 @@ export function useLumen(ctx: LumenContext) {
         },
       });
     } catch (error) {
-      const issue = signal.aborted ? "planPaused" : error instanceof PlanError ? error.issue : "storage";
+      const issue = signal.aborted ? "planPaused" : error instanceof PlanError ? error.issue : decisionErrors[action];
       setPlanFailure({ id, issue });
     } finally {
       controller.current = null;
@@ -822,6 +846,7 @@ export function useLumen(ctx: LumenContext) {
     pickerFailed: () => setError("pickerFailed"),
     remove: (i: number) => dispatch({ type: "change", patch: { files: files.filter((_, n) => n !== i) } }),
     error: error && t(`lumen.${error}`),
+    settingsHelp: error === "needKey" || error === "key" || error === "model" || error === "onlineModel",
     clear: () => setError(undefined),
     index: preparingIndex ? ("indexing" as const) : index,
     overview,

@@ -73,7 +73,43 @@ export async function testMatrixContinuity(page) {
     assert.ok(high - low < 3 || frames.some(x => x > low + 1 && x < high - 1),
       "An adjacent column jumped " + Math.round(high - low) + "px");
   }
+  const dividers = () => card.locator("tbody tr").evaluateAll(async rows => {
+    const track = rows[0].lastElementChild;
+    await Promise.all(track.getAnimations().map(a => a.finished));
+    // Compare with a real CSS pixel in this engine. WebKit can report a
+    // 1px border as 0.666667px at 150% scale.
+    const probe = document.createElement("span");
+    probe.style.borderBottom = "1px solid var(--card-border)";
+    document.body.append(probe);
+    const { borderBottomWidth } = getComputedStyle(probe);
+    probe.remove();
+    const line = node => {
+      const style = getComputedStyle(node);
+      if (style.backgroundImage === "none") return null;
+      return style.backgroundOrigin === "border-box" ? style.backgroundSize : "misaligned";
+    };
+    return rows.map(row => {
+      const cells = [...row.querySelectorAll("td[data-column]")];
+      return {
+        columns: cells.map(line),
+        spacing: cells.map(cell => getComputedStyle(cell).borderBottomWidth === borderBottomWidth
+          ? "hairline" : getComputedStyle(cell).borderBottomWidth),
+        end: line(row),
+        tools: line(row.lastElementChild),
+        opacity: getComputedStyle(row.lastElementChild).opacity,
+      };
+    });
+  });
+  await card.locator("tbody tr").last().waitFor();
+  const expectedDividers = opacity => [
+    { columns: Array(3).fill("100% 1px"), spacing: Array(3).fill("hairline"),
+      end: "44px 1px", tools: "100% 1px", opacity },
+    { columns: Array(3).fill(null), spacing: Array(3).fill("0px"),
+      end: null, tools: null, opacity },
+  ];
+  assert.deepEqual(await dividers(), expectedDividers("0"));
   await button("Edit").click();
+  assert.deepEqual(await dividers(), expectedDividers("1"));
   await header("Status").click();
   await row("Active").waitFor();
   const box = await menu.boundingBox();

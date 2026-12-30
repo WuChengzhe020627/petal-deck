@@ -23,6 +23,94 @@ async function start(page, handle) {
   return move;
 }
 
+export async function testAppendCards(page) {
+  await page.setViewportSize({ width: 980, height: 640 });
+  await page.getByRole("button", { name: "Toggle Lumen" }).click();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const saved = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)).cards, key);
+  const first = (await saved())[0];
+  for (const [name, x, y, w] of [[/Rich Note/, 6, 0, 6], [/Matrix Table/, 0, 21, 7], [/Media & Files/, 7, 21, 5]]) {
+    const count = (await saved()).length;
+    await page.getByRole("button", { name: "Card", exact: true }).click();
+    await page.getByRole("menuitem", { name }).click();
+    await page.waitForFunction(([k, n]) => JSON.parse(localStorage.getItem(k)).cards.length === n, [key, count + 1]);
+    const next = (await saved()).at(-1);
+    assert.deepEqual([next.x, next.y, next.w], [x, y, w]);
+    await page.waitForFunction(id => {
+      const target = document.querySelector('[data-card-id="' + id + '"]');
+      if (!target) return false;
+      const card = target.getBoundingClientRect();
+      const view = target.closest(".petal-canvas").getBoundingClientRect();
+      return Math.min(card.right, view.right) - Math.max(card.left, view.left) > 200 &&
+        Math.min(card.bottom, view.bottom) - Math.max(card.top, view.top) > 200;
+    }, next.id);
+  }
+  const final = await saved();
+  assert.deepEqual(final[0], first);
+  await page.reload();
+  await page.locator("[data-grid-index]").nth(3).waitFor();
+  assert.deepEqual(await saved(), final);
+}
+
+export async function testHorizontalScroll(page) {
+  await page.setViewportSize({ width: 980, height: 640 });
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("Toggle Lumen").click();
+  await page.waitForFunction(() => document.querySelector("main").getBoundingClientRect().width === 300);
+  await button("Edit").click();
+  const view = page.locator(".petal-canvas");
+  const cell = view.locator("[data-grid-index]").first();
+  const left = () => view.evaluate(el => el.scrollLeft);
+  const fades = () => view.evaluate(el => ["left", "right"].map(side =>
+    parseFloat(el.style.getPropertyValue("--fade-" + side))));
+  const initial = await boxes(page);
+  const saved = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)).cards[0], key);
+  const original = await saved();
+  const pitch = await view.locator(".react-grid-layout").evaluate(el => (el.clientWidth + 16) / 12);
+  for (const [action, release] of [["drag", false], ["e", false], ["se", false], ["drag", true]]) {
+    const drag = action === "drag";
+    const handle = cell.locator(drag ? ".petal-card-grip" : '[data-resize="' + action + '"]');
+    const origin = drag ? 0 : 48;
+    await view.evaluate((el, x) => { el.scrollLeft = x; }, origin);
+    await boxes(page);
+    const move = await start(page, handle);
+    await move(34, 0, 3);
+    await boxes(page);
+    const before = await handle.boundingBox();
+    await page.mouse.wheel(114, 0);
+    await page.waitForFunction(start => document.querySelector(".petal-canvas").scrollLeft > start + 100, origin);
+    const preview = await boxes(page);
+    const offset = await left() - origin;
+    const shift = (await handle.boundingBox()).x - before.x;
+    assert.ok(Math.abs(shift) <= 1, action + " lost the stationary pointer by " + shift + " px");
+    const column = Math.round((34 + offset) / pitch);
+    if (drag) assert.equal(preview.at(-1)[0], Math.round(column * pitch));
+    else assert.ok(Math.abs(preview[0][2] - initial[0][2] - 34 - offset) <= 1);
+    assert.ok((await fades()).every(size => size > 0));
+    if (release) {
+      await page.mouse.up();
+      await page.waitForFunction(([k, x]) => JSON.parse(localStorage.getItem(k)).cards[0].x === x, [key, column]);
+      await page.waitForFunction(x => document.querySelector("[data-grid-index]").offsetLeft === x, preview.at(-1)[0]);
+    } else {
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      assert.deepEqual(await boxes(page), initial);
+      assert.equal(await left(), origin);
+      assert.deepEqual(await saved(), original);
+    }
+    await page.emulateMedia({ reducedMotion: action === "e" ? "reduce" : "no-preference" });
+  }
+
+  // At either boundary fade only the side that still has content.
+  for (const x of [9999, 7, 0]) {
+    await view.evaluate((el, x) => { el.scrollLeft = x; }, x);
+    await boxes(page);
+    const [start, end] = await fades();
+    if (x === 9999) assert.ok(start > 0 && end === 0);
+    else assert.ok(start === x && end > 0);
+  }
+}
+
 export async function testBento(page) {
   await page.setViewportSize({ width: 1360, height: 1080 });
   const cards = page.locator(".react-grid-item[data-grid-index]");

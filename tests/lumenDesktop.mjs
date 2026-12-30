@@ -320,7 +320,7 @@ export async function testDesktopLumen(page) {
   await button(panel, "Global").click();
   await send("Search everywhere", 3);
   await panel.getByRole("log").getByText("Semantic search unavailable. Using keywords.").waitFor();
-  await button(panel, "[1] Other / Remote / Hidden").first().waitFor();
+  await button(panel, "[1] Other / Remote / Untitled Card").first().waitFor();
   const result = await trace();
   assert.deepEqual(result.searches.at(-1), { query: "Search everywhere", pageId: null, model, vector: [] });
   assert.ok(result.pending.some((p) => p.pageId === null));

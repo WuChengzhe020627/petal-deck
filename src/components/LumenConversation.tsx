@@ -13,7 +13,7 @@ import type { Citation, Message } from "@/lib/chat";
 import type { WebSource } from "@/lib/lumenWeb";
 import { WebLink } from "./cards/WebLink";
 import { sourceCard } from "@/lib/knowledge";
-import type { MediaCardData } from "@/types/workspace";
+import type { CardRecord, MediaCardData } from "@/types/workspace";
 import { PetalTooltip } from "./ui/PetalTooltip";
 import { StagingPreview } from "./StagingPreview";
 import { WorkspacePlanView } from "./WorkspacePlanView";
@@ -28,6 +28,11 @@ function location(ctx: LumenContext, pageId: string) {
   const entry = pageLabels(ctx.pages, ctx.config.locale).get(pageId);
   const space = ctx.spaces.find(s => s.id === entry?.page.spaceId);
   return space && entry ? [space.name, ...folderPath(space, entry.page), entry.label].join(" / ") : "";
+}
+
+function cardPath(ctx: LumenContext, card: CardRecord, untitled: string) {
+  const title = card.showTitle && card.title.trim() ? card.title : untitled;
+  return [location(ctx, card.pageId), title].filter(Boolean).join(" / ");
 }
 
 export function WorkspaceFiles({ chat, ctx }: Props) {
@@ -71,7 +76,7 @@ export function WorkspaceFiles({ chat, ctx }: Props) {
                 >
                   <span className="block truncate">{item.name}</span>
                   <span className="block truncate text-[11px] text-(--ink-secondary)">
-                    {location(ctx, card.pageId)} / {card.title}
+                    {cardPath(ctx, card, t("canvas.untitledCard"))}
                   </span>
                 </button>
               ))}
@@ -91,13 +96,15 @@ function Source({ chat, ctx, hit, inline }: Props & { hit: Citation; inline?: bo
     card.type === "media" &&
     (card.data as MediaCardData).items.find((i) => (i.assetId ?? i.id) === hit.assetId);
   const path = card
-    ? [location(ctx, card.pageId), card.title || t("canvas.untitledCard"), file && file.name]
+    ? [cardPath(ctx, card, t("canvas.untitledCard")), file && file.name]
         .filter(Boolean)
         .join(" / ")
     : t("lumen.missing");
   const label = "[" + hit.number + "]";
+  // Historical excerpts can start with the title even after it is hidden.
+  const tooltip = card && (card.showTitle || file) ? path + " · " + hit.content : path;
   return (
-    <PetalTooltip label={card ? path + " · " + hit.content : path} side="top">
+    <PetalTooltip label={tooltip} side="top">
       <button
         type="button"
         disabled={!card}
@@ -109,8 +116,8 @@ function Source({ chat, ctx, hit, inline }: Props & { hit: Citation; inline?: bo
             : "flex gap-1.5 items-start px-1.5 py-0.5 text-left"
         }`}
       >
-        <span>{label}</span>
-        {!inline && <span className="text-(--ink-secondary)">{path}</span>}
+        <span className="shrink-0 whitespace-nowrap">{label}</span>
+        {!inline && <span className="min-w-0 text-(--ink-secondary)">{path}</span>}
       </button>
     </PetalTooltip>
   );

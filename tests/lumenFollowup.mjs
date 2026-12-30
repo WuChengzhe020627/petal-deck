@@ -241,7 +241,7 @@ export async function testLumenPaused(page) {
   await answer(page, { answer: "There [1]", operations: [] });
   await ask(page, "Look here");
   await queue();
-  await button(page, "[1] Other / Remote / Hidden").first().click();
+  await button(page, "[1] Other / Remote / Untitled Card").first().click();
   await page.getByRole("heading", { name: "Remote" }).waitFor();
   await answer(page, { answer: "Final", operations: [] });
   await paused(4);

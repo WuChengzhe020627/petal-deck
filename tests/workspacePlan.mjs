@@ -317,7 +317,7 @@ export async function testPlanAppend(page) {
     };
   });
   await apply.click();
-  await root.getByText(/Couldn’t access this conversation/).waitFor();
+  await root.getByText(/Couldn’t confirm the changes were applied locally/).waitFor();
   const failed = await snapshot(page);
   assert.equal(planOf(failed).status, "pending");
   assert.deepEqual(canvasOf(failed), canvasOf(before));

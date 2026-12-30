@@ -171,7 +171,8 @@ export class EmbeddingBatches {
 
   async run(config: AppConfig, pageId: string | null, signal: AbortSignal, started: () => void) {
     signal.throwIfAborted();
-    const { embeddingModel: model, openrouterApiKey: key } = config;
+    const model = config.embeddingModel;
+    const key = config.openrouterApiKey.trim();
     const current = this.active;
     if (current && (current.pageId !== pageId || current.model !== model || current.key !== key)) this.cancel();
     if (!this.active) {
@@ -292,8 +293,7 @@ export async function retrieve(
   cards: CardRecord[],
   pages: PageRecord[],
   signal: AbortSignal,
-  started: () => void,
-  batches: EmbeddingBatches,
+  nextBatch: () => ReturnType<EmbeddingBatches["run"]> | undefined,
 ): Promise<Retrieval> {
   if (!isTauriRuntime())
     return {
@@ -315,12 +315,12 @@ export async function retrieve(
           { kind: "embed", key: config.openrouterApiKey.trim(), model, input: [question] },
           signal,
         ),
-        batches.run(config, pageId, signal, started),
+        nextBatch(),
       ]);
       if (queryVector.status === "fulfilled" && batch.status === "fulfilled") {
         // Allow one more batch for a page. Never put a whole vault rebuild
         // on the critical path of a single user question.
-        if (pageId && batch.value === "advanced") await batches.run(config, pageId, signal, started);
+        if (pageId && batch.value === "advanced") await nextBatch();
         vector = queryVector.value;
       } else fallback = true;
     } catch {

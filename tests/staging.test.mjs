@@ -29,12 +29,27 @@ const { orderedTiles, setTileOrder } = await vite.ssrLoadModule("/src/lib/tiles.
 const { columnOptions, dotColor, showsDots, tableStatus, withOptions } =
   await vite.ssrLoadModule("/src/lib/tableStatus.ts");
 const { createDefaultCardPayload } = await vite.ssrLoadModule("/src/data/cardDefaults.ts");
+const { appendPosition } = await vite.ssrLoadModule("/src/lib/bentoLayout.ts");
 const { buildCardsFromTemplate } = await vite.ssrLoadModule("/src/data/seed.ts");
 const { SaveQueue } = await vite.ssrLoadModule("/src/lib/saveQueue.ts").finally(() => vite.close());
 
+test("manual additions use the final row without filling gaps or overlapping earlier tall cards", () => {
+  assert.deepEqual(appendPosition([], 6), { x: 0, y: 0 });
+  const first = { x: 0, y: 0, w: 6, h: 21 };
+  assert.deepEqual(appendPosition([first], 6), { x: 6, y: 0 });
+  assert.deepEqual(appendPosition([first], 7), { x: 0, y: 21 });
+  const lower = { x: 0, y: 42, w: 4, h: 15 };
+  const tall = { x: 6, y: 0, w: 3, h: 60 };
+  assert.deepEqual(appendPosition([lower, tall, first], 4), { x: 0, y: 60 });
+  assert.deepEqual(appendPosition([tall, lower, first], 3), { x: 9, y: 42 });
+  assert.deepEqual(appendPosition([first, lower], 5), { x: 4, y: 42 });
+});
+
 test("Only explicit page synthesis or an unambiguous first turn can broaden retrieval", () => {
   for (const query of ["总结一下当前页面的重点", "帮我把这页内容提炼成三条待办", "审阅本页", "这页讲了什么？",
-    "Summarize this page", "Please review the current page.", "What are the key takeaways from this page?"]) {
+    "Summarize this page", "Please review the current page.", "What are the key takeaways from this page?",
+    "Give me a quick summary of this page", "Please give me a brief overview of the current page.",
+    "Could you give me a short summary of this page in 3 bullet points?", "Briefly summarise this page"]) {
     assert.equal(asksForPageOverview(query, true), true, query);
   }
   for (const query of ["总结重点", "提炼三条待办", "What are the key takeaways?", "Summarize"]) {
@@ -44,7 +59,10 @@ test("Only explicit page synthesis or an unambiguous first turn can broaden retr
   for (const query of ["只总结附件", "总结上一个回答", "帮我总结这页的合同部分", "总结本页但忽略内部底价",
     "这页提到水星了吗", "Summarize the brief", "Summarize this page except for HR", "Review the last answer",
     "Delete this page", "Summarize the file", "/pages Summarize this page", "Summarize @", "",
-    "列出", "提取", "提取三个", "请整理", "Review", "Give me a summary of"]) {
+    "列出", "提取", "提取三个", "请整理", "Review", "Give me a summary of",
+    "Give me a quick summary", "Give me a quick summary of the attachment on this page",
+    "Give me a brief summary of this page except for pricing", "Give me a short overview of this page’s budget",
+    "Give me a quick summary of the previous answer", "Briefly summarize this page and create a note"]) {
     assert.equal(asksForPageOverview(query, false), false, query);
   }
 });

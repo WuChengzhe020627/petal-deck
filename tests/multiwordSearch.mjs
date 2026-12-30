@@ -41,6 +41,8 @@ export async function testMultiwordSearch(page) {
   assert.ok(await search.evaluate(input => input === document.activeElement));
   await search.fill("Sakura   Spec");
   await count(page, "1 / 2");
+  await page.getByLabel("Find on this page").hover();
+  await page.getByRole("tooltip").filter({ hasText: "Exact matches on this page" }).waitFor();
   await options.nth(1).waitFor();
   assert.match(await options.first().innerText(), /Field notes/);
   assert.deepEqual(await options.nth(1).locator("mark").allTextContents(), ["Sakura", "Spec"]);
