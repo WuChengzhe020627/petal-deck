@@ -242,24 +242,38 @@ export async function testResizeMotion(page) {
     assert.deepEqual(live.slice(1), before.slice(1));
   }
 
-  // Sample real rendered sizes from release, including a fast first frame.
+  // On a busy runner the first paint can arrive after the whole snap would
+  // normally have elapsed. Follow the actual CSS transitions from pointerup.
   await card.evaluate((el) => {
-    el.samples = new Promise((resolve) => {
-      window.addEventListener("pointerup", () => {
-        const frames = [];
-        const start = performance.now();
-        function sample() {
-          const rect = el.getBoundingClientRect();
-          frames.push([rect.width, rect.height]);
-          if (performance.now() - start < 250) requestAnimationFrame(sample);
-          else resolve(frames);
-        }
-        requestAnimationFrame(sample);
-      }, { once: true });
-    });
+    window.addEventListener("pointerup", () => {
+      const snap = el.getAnimations().filter(a => ["--grid-span", "--grid-height"].includes(a.transitionProperty));
+      const timing = snap.map(a => {
+        const { duration, delay } = a.effect.getTiming();
+        return [a.transitionProperty, duration, delay];
+      }).sort();
+      const frames = [];
+      const measure = () => {
+        const { width, height } = el.getBoundingClientRect();
+        frames.push([width, height]);
+      };
+      // Sample both dimensions at the same instant even if a paint is
+      // skipped, then restore their clocks and record the natural release.
+      const times = snap.map(a => a.currentTime);
+      for (const a of snap) a.currentTime = a.effect.getTiming().duration * .4;
+      measure();
+      snap.forEach((a, i) => { a.currentTime = times[i]; });
+      function sample() {
+        measure();
+        if (snap.every(a => a.playState === "finished")) el.samples = { timing, frames };
+        else requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    }, { once: true });
   });
   await page.mouse.up();
-  const frames = await card.evaluate((el) => el.samples);
+  await page.waitForFunction(() => document.querySelector("[data-grid-index]")?.samples);
+  const { timing, frames } = await card.evaluate((el) => el.samples);
+  assert.deepEqual(timing, [["--grid-height", 130, 0], ["--grid-span", 130, 0]]);
   const [width, height] = frames.at(-1);
   const pitch = await grid.evaluate((el) => (el.clientWidth + 16) / 12);
   assert.equal(width, Math.round(6 * pitch) - 16);
