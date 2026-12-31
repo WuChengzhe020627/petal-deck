@@ -49,6 +49,8 @@ test("Only explicit page synthesis or an unambiguous first turn can broaden retr
   for (const query of ["总结一下当前页面的重点", "帮我把这页内容提炼成三条待办", "审阅本页", "这页讲了什么？",
     "Summarize this page", "Please review the current page.", "What are the key takeaways from this page?",
     "Give me a quick summary of this page", "Please give me a brief overview of the current page.",
+    "Briefly recap this page", "Could you quickly review the current page?", "这页主要讲了什么要点？",
+    "这页主要讲了什么", "本页主要有哪些重点？",
     "Could you give me a short summary of this page in 3 bullet points?", "Briefly summarise this page"]) {
     assert.equal(asksForPageOverview(query, true), true, query);
   }
@@ -61,6 +63,8 @@ test("Only explicit page synthesis or an unambiguous first turn can broaden retr
     "Delete this page", "Summarize the file", "/pages Summarize this page", "Summarize @", "",
     "列出", "提取", "提取三个", "请整理", "Review", "Give me a summary of",
     "Give me a quick summary", "Give me a quick summary of the attachment on this page",
+    "Briefly recap the last reply", "Briefly recap this page without any prices", "Quickly review this page's budget",
+    "Briefly recap", "这页主要讲了什么合同条款？", "上一条回答主要讲了什么？", "这页主要有哪些附件？",
     "Give me a brief summary of this page except for pricing", "Give me a short overview of this page’s budget",
     "Give me a quick summary of the previous answer", "Briefly summarize this page and create a note"]) {
     assert.equal(asksForPageOverview(query, false), false, query);

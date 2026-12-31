@@ -21,7 +21,7 @@ export const emptyComposer: Composer = {
 type ComposerAction =
   | { type: "change"; patch: Partial<Draft> }
   | { type: "restore"; value: Composer }
-  | { type: "attach"; file: Attachment }
+  | { type: "attach"; files: Attachment[] }
   | { type: "queue" | "pause" | "edit" | "clear" | "start" | "swap" | "dismiss" }
   | { type: "recover"; reason: "stopped" | "failed"; request: Draft; attaching: boolean };
 
@@ -39,7 +39,7 @@ export function composer(state: Composer, action: ComposerAction): Composer {
       if (state.state === "queued") return state;
       return { ...state, draft: { ...draft, ...action.patch }, state: "editing" };
     case "attach":
-      return { ...state, draft: { ...draft, files: [...draft.files, action.file] } };
+      return { ...state, draft: { ...draft, files: [...draft.files, ...action.files] } };
     case "queue":
       return draft.text.trim() ? { ...state, state: "queued" } : state;
     case "pause":

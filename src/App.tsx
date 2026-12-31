@@ -40,6 +40,7 @@ import {
   fileType,
   hideToTray,
   loadWorkspace,
+  mediaFailure,
   quitApp,
   organizePages,
   saveConfig,
@@ -49,6 +50,7 @@ import {
   upsertCard,
   upsertPage,
   upsertSpace,
+  type MediaUpload,
 } from "@/lib/storage";
 import type {
   AppConfig,
@@ -81,7 +83,7 @@ export function App() {
   const [saveError, setSaveError] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [saves] = useState(() => new SaveQueue(setSaveError));
-  const [uploads, setUploads] = useState<Record<string, "busy" | "failed">>({});
+  const [uploads, setUploads] = useState<Record<string, MediaUpload>>({});
   const [vaultVersion, setVaultVersion] = useState(0);
   const [vaultAction, setVaultAction] = useState<VaultAction | "install">();
   const vaultBusy = !!vaultAction;
@@ -516,6 +518,13 @@ export function App() {
     });
   };
 
+  const dismissUpload = (cardId: string) => setUploads(prev => {
+    if (!prev[cardId] || prev[cardId] === "busy") return prev;
+    const next = { ...prev };
+    delete next[cardId];
+    return next;
+  });
+
   const handleUpload = (cardId: string, files: (File | string)[], before?: string) => {
     if (!files.length || uploads[cardId] === "busy") return;
     setUploads((prev) => ({ ...prev, [cardId]: "busy" }));
@@ -523,13 +532,18 @@ export function App() {
     // preserves picker order, even while the user is on a different page.
     void saves.flush().catch(() => {});
     saves.enqueue(async () => {
-      let failed = false;
-      for (const file of files) {
+      let failure: ReturnType<typeof mediaFailure> | undefined;
+      let skipped = 0;
+      for (const [i, file] of files.entries()) {
         const card = liveCards.current.find((c) => c.id === cardId);
         if (!card) break;
         try {
           const anchor = (card.data as MediaCardData).items.find(item => item.id === before);
-          if (before !== undefined && !anchor) { failed = true; break; }
+          if (before !== undefined && !anchor) {
+            failure ??= { reason: "missingTarget" };
+            skipped += files.length - i;
+            break;
+          }
           // The gallery and the document list have independent display order.
           const beforeItemId = anchor && (typeof file === "string" ||
             fileType(file.name).startsWith("image/") === anchor.mimeType.startsWith("image/"))
@@ -544,13 +558,14 @@ export function App() {
           const next = { ...latest, data, updatedAt: item.createdAt };
           if (!isTauriRuntime()) await upsertCard(next);
           setCards((prev) => prev.map((c) => c.id === cardId ? next : c));
-        } catch {
-          failed = true;
+        } catch (error) {
+          failure ??= mediaFailure(file, error);
+          skipped++;
         }
       }
       setUploads((prev) => {
         const next = { ...prev };
-        if (failed) next[cardId] = "failed";
+        if (failure) next[cardId] = { ...failure, skipped, total: files.length };
         else delete next[cardId];
         return next;
       });
@@ -886,6 +901,7 @@ export function App() {
                   onFind={reportFind}
                   uploads={uploads}
                   onUpload={handleUpload}
+                  onDismissUpload={dismissUpload}
                   documents={documents}
                   onRenamePage={handleRenamePage}
                   onAddCard={(type) => void handleAddCard(type)}

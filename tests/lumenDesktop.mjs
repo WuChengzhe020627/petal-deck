@@ -79,6 +79,41 @@ export async function testIndexProgress(page) {
   assert.equal(await page.evaluate(() => window.indexReads), 2);
 }
 
+export async function testAttachmentBatch(page) {
+  await start(page);
+  const panel = page.getByRole("region", { name: "Lumen" });
+  const draft = panel.locator("textarea");
+  const input = panel.locator("input[type=file]");
+  const alert = panel.getByRole("alert");
+  const files = () => panel.getByRole("button", { name: /^Remove attachment/ }).allTextContents();
+  const file = name => ({ name, mimeType: "text/plain", buffer: Buffer.from("sample") });
+  await draft.fill("Keep the original selection");
+  await input.setInputFiles(file("prior.md"));
+  await button(panel, "Remove attachment prior.md").waitFor();
+  await input.setInputFiles(["first.md", "blocked.py", "last.md"].map(file));
+  await alert.waitFor();
+  assert.deepEqual(await files(), ["prior.md"]);
+  assert.match(await alert.innerText(), /Unsupported/);
+  await input.setInputFiles({ ...file("empty.png"), buffer: Buffer.alloc(0) });
+  await alert.getByText(/Couldn’t read/).waitFor();
+  assert.deepEqual(await files(), ["prior.md"]);
+  assert.equal(await draft.inputValue(), "Keep the original selection");
+  await input.setInputFiles(["first.md", "last.md"].map(file));
+  await button(panel, "Remove attachment last.md").waitFor();
+  assert.deepEqual(await files(), ["prior.md", "first.md", "last.md"]);
+  assert.equal(await alert.count(), 0);
+  await input.setInputFiles(file("unavailable.jpg"));
+  await button(panel, "Remove attachment unavailable.jpg").waitFor();
+  await page.evaluate(() => {
+    FileReader.prototype.readAsDataURL = function () { this.dispatchEvent(new Event("error")); };
+  });
+  await draft.press("Enter");
+  await alert.getByText("Couldn’t read the attachment. Check the file and try again.").waitFor();
+  assert.deepEqual(await files(), ["prior.md", "first.md", "last.md", "unavailable.jpg"]);
+  assert.equal(await draft.inputValue(), "Keep the original selection");
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+}
+
 export async function testWindowsPicker(page) {
   await page.evaluate(() => {
     window.__TAURI_OS_PLUGIN_INTERNALS__ = { platform: "windows" };
@@ -87,6 +122,7 @@ export async function testWindowsPicker(page) {
     window.pickerInputs = [];
     api.invoke = async (cmd, args, opts) => {
       if (cmd === "chat_sessions") return [];
+      if (cmd === "asset_revision") throw "Missing attachment text";
       if (cmd !== "pick_lumen_files") return original(cmd, args, opts);
       window.pickerInputs.push(args);
       if (window.pickerInputs.length === 1) return new ArrayBuffer(0);
@@ -110,9 +146,14 @@ export async function testWindowsPicker(page) {
   await attach.click();
   await button(panel, "Remove attachment 资料.PDF").waitFor();
   await button(panel, "Remove attachment photo.PNG").waitFor();
+  await button(panel, "Workspace files").click();
+  await page.getByRole("menuitem", { name: /example\.txt.*Home/ }).click();
+  await panel.getByRole("alert").getByText("No readable text. Try a document with a text layer.").waitFor();
   await attach.click();
   await panel.getByRole("alert").getByText(/No readable text/).waitFor();
   assert.equal(await draft.inputValue(), "Keep this draft");
+  assert.deepEqual(await panel.getByRole("button", { name: /^Remove attachment/ }).allTextContents(),
+    ["资料.PDF", "photo.PNG"]);
   assert.deepEqual(await page.evaluate(() => window.pickerInputs), [
     { remaining: 4 }, { remaining: 4 }, { remaining: 2 },
   ]);

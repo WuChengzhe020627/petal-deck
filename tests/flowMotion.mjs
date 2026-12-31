@@ -1,5 +1,76 @@
 import assert from "node:assert/strict";
 
+export async function testFlowInsertion(page) {
+  await page.setViewportSize({ width: 1360, height: 850 });
+  const flow = page.locator('[data-card-id="flowchart"]');
+  const nodes = flow.locator(".react-flow__node");
+  const camera = flow.locator(".react-flow__viewport");
+  const transform = () => camera.evaluate(el => getComputedStyle(el).transform);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1"))
+    .cards.find(c => c.id === "flowchart").data);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await nodes.nth(1).waitFor();
+  const initial = await saved();
+  const original = await transform();
+  await flow.getByRole("button", { name: "Zoom out" }).click();
+  await page.waitForFunction(before => getComputedStyle(document.querySelector(".react-flow__viewport")).transform !== before, original);
+  const view = await transform();
+  const end = await nodes.nth(1).boundingBox();
+  const zoom = end.width / 160;
+  assert.ok(end.height > 42 * zoom);
+  const x = end.x + end.width / 2;
+  // The pointer is on empty space but the area of a centered step is not.
+  await page.mouse.dblclick(x, end.y + end.height + 12 * zoom);
+  await nodes.nth(2).waitFor();
+  const added = await nodes.nth(2).boundingBox();
+  assert.ok(added.y >= end.y + end.height + 11 * zoom, "leave clearance for both connection handles");
+  assert.ok(Math.abs(added.x + added.width / 2 - x) < 2);
+  const label = page.getByRole("textbox", { name: "Node label" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Node label");
+  await label.fill("Follow-up");
+  assert.equal(await transform(), view);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("petaldeck.workspace.v1"))
+    .cards.find(c => c.id === "flowchart").data.nodes[2]?.label === "Follow-up");
+  const result = await saved();
+  assert.deepEqual(result.nodes.slice(0, 2), initial.nodes);
+  assert.deepEqual(result.edges, initial.edges);
+  await page.reload();
+  await nodes.nth(2).waitFor();
+  assert.deepEqual(await saved(), result);
+}
+
+export async function testRepeatedPlacement(page) {
+  await page.setViewportSize({ width: 1360, height: 850 });
+  const flow = page.locator('[data-card-id="flowchart"]');
+  const nodes = flow.locator(".react-flow__node");
+  const camera = flow.locator(".react-flow__viewport");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await nodes.nth(1).waitFor();
+  await flow.getByRole("button", { name: "Zoom in" }).click();
+  await page.waitForFunction(() => {
+    const camera = document.querySelector(".react-flow__viewport");
+    return new DOMMatrix(getComputedStyle(camera).transform).a > 1.3;
+  });
+  const view = await camera.evaluate(el => getComputedStyle(el).transform);
+  const a = await nodes.first().boundingBox();
+  const b = await nodes.nth(1).boundingBox();
+  const x = (a.x + a.width + b.x) / 2;
+  const y = b.y + b.height / 2;
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.dblclick(x, y);
+    await nodes.nth(i + 2).waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Node label");
+    await page.getByRole("textbox", { name: "Node label" }).fill("Item " + i);
+    assert.equal(await camera.evaluate(el => getComputedStyle(el).transform), view);
+  }
+  const boxes = await nodes.evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().toJSON()));
+  for (const [i, a] of boxes.entries()) {
+    for (const b of boxes.slice(i + 1)) {
+      assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+    }
+  }
+}
+
 export async function testFlowMotion(page) {
   await page.setViewportSize({ width: 1360, height: 850 });
   await page.emulateMedia({ reducedMotion: "no-preference" });

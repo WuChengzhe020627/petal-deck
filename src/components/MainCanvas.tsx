@@ -11,6 +11,7 @@ import { cardMenu } from "./cardMenu";
 import { CardBody, type CanvasActions } from "./CardBody";
 import type { SearchJump } from "@/lib/workspaceSearch";
 import type { AssetSnippet } from "@/lib/assetSearch";
+import type { MediaUpload } from "@/lib/storage";
 import type { CardLayoutPatch, CardRecord, CardType, PageRecord } from "@/types/workspace";
 import { BentoCardShell } from "./BentoCardShell";
 
@@ -23,7 +24,7 @@ interface MainCanvasProps extends CanvasActions {
   findQuery: string;
   fileMatches?: Map<string, AssetSnippet>;
   onFind: (count: { current: number; total: number }) => void;
-  uploads: Record<string, "busy" | "failed">;
+  uploads: Record<string, MediaUpload>;
   onRenamePage: (pageId: string, title: string) => void;
   onAddCard: (type: CardType) => void;
   onDuplicateCard: (cardId: string) => void;
@@ -52,6 +53,7 @@ function CanvasPage({
   onFind,
   uploads,
   onUpload,
+  onDismissUpload,
   documents,
   onRenamePage,
   onAddCard,
@@ -208,6 +210,7 @@ function CanvasPage({
                     upload={uploads[card.id]}
                     onUpdateCard={onUpdateCard}
                     onUpload={onUpload}
+                    onDismissUpload={onDismissUpload}
                     documents={documents}
                     onOpenLightbox={onOpenLightbox}
                   />

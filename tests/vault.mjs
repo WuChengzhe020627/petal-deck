@@ -78,6 +78,27 @@ export async function testNativeVault(page) {
   await pick.click();
   await page.waitForFunction(() => document.activeElement?.textContent === "Choose ZIP");
   assert.equal(await path.inputValue(), "/mock/资料 备份.ZIP");
+  const longPath = "D:\\资料\\" + "项目 A\\旧备份\\".repeat(30) + "本周资料 27.ZIP";
+  await path.fill(longPath);
+  await path.press("Enter");
+  const warningPath = dialog.getByRole("alert").getByText(longPath, { exact: true });
+  await warningPath.waitFor();
+  const bounds = await warningPath.evaluate(el => ({
+    bottom: el.scrollHeight - el.scrollTop - el.clientHeight,
+    overflow: el.scrollWidth - el.clientWidth,
+  }));
+  assert.deepEqual(bounds, { bottom: 0, overflow: 0 });
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Cancel");
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await warningPath.evaluate(el => document.activeElement === el));
+  await page.keyboard.press("PageUp");
+  await page.waitForFunction(() => {
+    const path = document.activeElement;
+    return path.scrollTop < path.scrollHeight - path.clientHeight;
+  });
+  await page.keyboard.press("Escape");
+  assert.equal(await path.inputValue(), longPath);
+  await path.fill("/mock/资料 备份.ZIP");
   await button(dialog, "Restore vault").click();
   await dialog.getByRole("alert").getByText(warning).waitFor();
   await button(dialog.getByRole("alert"), "Cancel").click();

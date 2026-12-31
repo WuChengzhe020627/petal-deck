@@ -18,10 +18,10 @@ export function asksForPageOverview(input: string, followUp: boolean) {
     if (!object) return topic.includes("@") || ["总结", "概括", "归纳", "汇总"].includes(action[1]);
     return /^(?:成|出|为)?(?:[一二两三四五六七八九十\d]{1,3}[条点项个])?(?:主要|核心|关键)?(?:要点|重点|内容|结论|待办(?:事项)?|行动项|摘要|建议|问题)$/.test(object);
   }
-  if (/^@(?:有什么|有哪些|讲了什么|写了什么|说了什么)(?:重点|要点|待办|问题)?$/.test(topic)) return true;
+  if (/^@(?:主要)?(?:有什么|有哪些|讲了什么|写了什么|说了什么)(?:重点|要点|待办|问题)?$/.test(topic)) return true;
   const en = text.replace(/^(?:(?:can|could|would) you )?(?:please )?/, "").replace(enPage, "@");
   const request = en.replace(/^give me (?:a summary|an overview|a (?:quick|brief|short) (?:summary|overview)) of (?=@)/, "summarize ");
-  return /^(?:summari[sz]e|recap|(?:(?:briefly |quickly )?summari[sz]e|review|recap) @(?: content)?)(?: in \w+ (?:points|bullets|bullet points))?$/.test(request) ||
+  return /^(?:summari[sz]e|recap|(?:(?:briefly|quickly) )?(?:summari[sz]e|review|recap) @(?: content)?)(?: in \w+ (?:points|bullets|bullet points))?$/.test(request) ||
     /^(?:what are|list|extract|summari[sz]e|give me) (?:the |@ )?(?:\d+ )?(?:key takeaways|key points|main points|action items|to-dos|highlights)(?: (?:on|from|of|for) @)?$/.test(en) ||
     /^what(?:'s| is) @ about$/.test(en);
 }

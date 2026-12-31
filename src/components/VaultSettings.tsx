@@ -35,6 +35,14 @@ const action =
   "h-7 px-2 rounded-[9px] border border-(--card-border) hover:bg-(--accent-soft) text-[11.5px] font-medium text-(--ink-primary) inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-50";
 const icon = "size-3.5 text-(--accent)";
 
+// A blurred path input shows its beginning. Start the confirmation at the
+// filename and leave the full path available for comparison and copying.
+function revealFilename(element: HTMLElement | null) {
+  if (!element) return;
+  element.scrollTop = element.scrollHeight;
+  if (element.scrollTop > 0) element.tabIndex = 0;
+}
+
 export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefresh }: VaultProps) {
   const { t } = useI18n();
   const [includeKey, setIncludeKey] = useState(false);
@@ -271,9 +279,15 @@ export function VaultSettings({ dataDir, busy, unfinished, onBusy, flush, onRefr
                     role="alert"
                     className="petal-reveal flex items-center gap-2 bg-(--accent-soft) px-3 py-2 rounded-[12px] text-[12px]"
                   >
-                    <span className="flex-1">
+                    <span className="flex-1 min-w-0">
                       {t(unfinished ? "storage.confirmDrafts" : "storage.confirm")}
                       <span className="block">{t("settings.embeddingWarnDesc")}</span>
+                      <bdi
+                        ref={revealFilename}
+                        className="block mt-1 max-h-14 petal-scroll overflow-x-hidden! overflow-y-scroll! select-text font-mono-petal text-[11px] [overflow-wrap:anywhere]"
+                      >
+                        {file?.name ?? path.trim()}
+                      </bdi>
                     </span>
                     <button
                       type="button"

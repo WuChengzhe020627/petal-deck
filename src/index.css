@@ -597,7 +597,7 @@ article[data-titled="false"] .petal-card-head {
 /* Distances shrink as each edge comes into view. Leave the side and bottom
    scrollbar tracks outside the fade and keep focused editors fully legible. */
 :is(.petal-canvas, .petal-stage-contents)[data-fade],
-.petal-card-body .petal-scroll[data-fade]:not(:has(input:focus, textarea:focus, [contenteditable="true"]:focus, :focus-visible)) {
+.petal-card-body .petal-scroll[data-fade]:not(.petal-note-table, :has(input:focus, textarea:focus, [contenteditable="true"]:focus, :focus-visible)) {
   --fade-vertical: linear-gradient(to bottom, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
   --fade-tracks:
     linear-gradient(#000 0 0) right / var(--fade-side-gutter) 100% no-repeat,

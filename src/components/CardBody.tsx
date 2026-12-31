@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { useI18n } from "@/i18n";
 import type { AssetSnippet } from "@/lib/assetSearch";
+import type { MediaUpload } from "@/lib/storage";
 import type { OpenDocuments } from "@/hooks/useOpenDocuments";
 import type {
   AccordionCardData, BookmarkCardData, CardRecord, DirectoryCardData, FlowchartCardData,
@@ -23,6 +24,7 @@ export interface CanvasActions {
   documents: OpenDocuments;
   onUpdateCard: (cardId: string, patch: Partial<CardRecord>) => void;
   onUpload: (cardId: string, files: (File | string)[], beforeItemId?: string) => void;
+  onDismissUpload: (cardId: string) => void;
   onOpenLightbox: (images: MediaItem[], index: number) => void;
 }
 
@@ -31,7 +33,7 @@ type BodyProps = { card: CardRecord } & ({ preview: true } | (CanvasActions & {
   editMode: boolean;
   findQuery: string;
   fileMatches?: Map<string, AssetSnippet>;
-  upload?: "busy" | "failed";
+  upload?: MediaUpload;
 }));
 
 // Preview shares the destination readers, but cannot receive write callbacks,
@@ -58,6 +60,7 @@ export function CardBody(props: BodyProps) {
       <MediaCard data={data as MediaCardData} {...shared} fileActions={props.documents}
         fileMatches={props.fileMatches} upload={props.upload}
         onUpload={(files, before) => props.onUpload(id, files, before)}
+        onDismissUpload={() => props.onDismissUpload(id)}
         onOpenLightbox={props.onOpenLightbox} />
     );
     case "table": return <TableCard data={data as TableCardData} {...shared} />;

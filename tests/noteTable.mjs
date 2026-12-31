@@ -1,5 +1,71 @@
 import assert from "node:assert/strict";
-import { button, snapshot } from "./lumen.mjs";
+import { answer, ask, button, snapshot, start } from "./lumen.mjs";
+
+export async function testWideTable(page) {
+  await start(page);
+  const markdown = "| Name | Time | Room | Limit |\n|---|---|---|---|\n| Batch | Noon | Hall | 24°C |";
+  const wide = ["Case", "---", "Test"].map(cell => "|" + (cell + "|").repeat(10)).join("\n");
+  await ask(page, "Make a reference table");
+  await answer(page, {
+    answer: markdown + "\n\n" + wide,
+    operations: [{ op: "create_card", type: "note", title: "Sheet", data: { text: markdown } }],
+  });
+  const scroll = async table => {
+    await table.waitFor();
+    assert.ok(await table.evaluate(el => el.scrollWidth > el.clientWidth));
+    await table.and(page.locator('[tabindex="0"]')).waitFor();
+    const edges = () => table.evaluate(el => ({
+      left: parseFloat(el.style.getPropertyValue("--fade-left")),
+      right: parseFloat(el.style.getPropertyValue("--fade-right")),
+      mask: getComputedStyle(el).maskImage !== "none",
+    }));
+    assert.deepEqual(await edges(), { left: 0, right: 22, mask: true });
+    await table.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => {
+      const el = document.activeElement;
+      return el.scrollLeft > 0 && el.style.getPropertyValue("--fade-right") === "0px";
+    });
+    assert.deepEqual(await edges(), { left: 22, right: 0, mask: true });
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForFunction(() => document.activeElement?.scrollLeft === 0);
+  };
+  const replies = page.getByRole("log").locator(".petal-markdown .petal-note-table");
+  await scroll(replies.first());
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await replies.nth(1).focus();
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft"]) await page.keyboard.press(key);
+  await page.waitForFunction(() => document.activeElement.scrollLeft === 176, null, { timeout: 3000 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await scroll(page.locator("[data-note-preview] .petal-note-table"));
+  await button(page, "Apply to Canvas").click();
+  await page.getByText("Applied", { exact: true }).waitFor();
+  const table = page.locator("[data-card-id] .petal-note-table");
+  await scroll(table);
+  const height = await table.evaluate(el => el.offsetHeight);
+  const toggle = button(page, "Toggle Lumen");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await toggle.click();
+  await page.waitForFunction(() => {
+    const el = document.querySelector("[data-card-id] .petal-note-table");
+    return el.scrollWidth === el.clientWidth && el.tabIndex === -1 && getComputedStyle(el).maskImage === "none";
+  });
+  assert.equal(await table.evaluate(el => el.offsetHeight), height);
+  await toggle.click();
+  await table.and(page.locator('[tabindex="0"]')).waitFor();
+  await button(page, "Edit").click();
+  await table.locator("td").first().click();
+  assert.equal(await table.getAttribute("tabindex"), null);
+  assert.equal(await table.evaluate(el => getComputedStyle(el).maskImage), "none");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => getSelection().anchorNode.parentElement.closest("td").textContent), "Noon");
+  await button(page, "Done").click();
+  await table.and(page.locator('[tabindex="0"]')).waitFor();
+  await page.reload();
+  await table.waitFor();
+  const html = (await snapshot(page)).cards.find(c => c.title === "Sheet").data.html;
+  assert.doesNotMatch(html, /tabindex|data-fade|--fade-/);
+}
 
 export async function testNoteTable(page) {
   await page.setViewportSize({ width: 1360, height: 900 });

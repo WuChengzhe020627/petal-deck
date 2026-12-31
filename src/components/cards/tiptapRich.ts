@@ -5,6 +5,7 @@ import { DOMParser, DOMSerializer, type Node as DocumentNode } from "@tiptap/pm/
 import { columnResizing, updateColumnsOnResize } from "@tiptap/pm/tables";
 import { StarterKit } from "@tiptap/starter-kit";
 import { renderMath } from "@/lib/renderMath";
+import { observeTableScroll } from "@/lib/cardFade";
 import { CalloutExtension } from "./tiptapCallout";
 import "./noteRich.css";
 
@@ -67,6 +68,7 @@ const NoteTable = Table.extend({
       return {
         dom,
         contentDOM: table.createTBody(),
+        destroy: observeTableScroll(dom),
         update(next) {
           if (next.type !== node.type) return false;
           updateColumnsOnResize(next, columns, table, 88);
@@ -131,9 +133,9 @@ const NoteTaskItem = TaskItem.extend({
   addInputRules() {
     return [
       new InputRule({
-        // StarterKit has already converted "- " into a bullet. Lift only
-        // this item so adjacent bullets keep their marks and list type.
-        find: /^\[([ xX])\] $/,
+        // StarterKit consumes "- " on an empty paragraph, but keeps it
+        // inside a new bullet. Lift only this item in either case.
+        find: /^(?:- )?\[([ xX])\] $/,
         handler: ({ state, range, match, chain }) => {
           const start = state.doc.resolve(range.from);
           if (start.depth !== 3 || start.node(1).type.name !== "bulletList" ||

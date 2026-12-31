@@ -4,6 +4,7 @@ import { AnimatePresence } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { surfaceEasing } from "@/lib/motion";
 import { warmMath } from "@/lib/renderMath";
+import { observeTableScroll, tableTabStop } from "@/lib/cardFade";
 import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { createTable } from "@tiptap/extension-table";
@@ -39,7 +40,10 @@ import { NoteTableTools } from "./NoteTableTools";
 export const NotePreview = memo(function NotePreview({ html }: { html: string }) {
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    body.current?.replaceChildren(previewNote(html));
+    const root = body.current!;
+    root.replaceChildren(previewNote(html));
+    const cleanup = Array.from(root.querySelectorAll<HTMLDivElement>(".petal-note-table"), observeTableScroll);
+    return () => cleanup.forEach(stop => stop?.());
   }, [html]);
   return <div ref={body} data-note-preview="" className="petal-prosemirror whitespace-pre-wrap" />;
 });
@@ -346,6 +350,7 @@ export function NoteCard({ data, editMode, onChange }: NoteCardProps) {
     if (!editor) return;
     editorRef.current = editor;
     editor.setEditable(editMode, false);
+    editor.view.dom.querySelectorAll<HTMLElement>(".petal-note-table").forEach(tableTabStop);
     if (editMode) void warmMath();
     if (!editMode) {
       setFocused(false);

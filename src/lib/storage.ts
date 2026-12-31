@@ -32,6 +32,31 @@ export function fileType(name: string): string {
   return assetTypes[ext as keyof typeof assetTypes];
 }
 
+// Store only localizable reasons and a short suffix. Native I/O errors can
+// include absolute paths, and a selection may contain several rejected files.
+type MediaFailure = {
+  reason: "unsupportedExtension" | "unsupportedFile" | "invalidFile" | "invalidPath" |
+    "internalFile" | "browserFull" | "uploadFailed" | "missingTarget";
+  extension?: string;
+};
+export type MediaUpload = "busy" | (MediaFailure & { skipped: number; total: number });
+
+export function mediaFailure(file: File | string, error: unknown): MediaFailure {
+  if (error instanceof DOMException && error.name === "QuotaExceededError") return { reason: "browserFull" };
+  switch (error instanceof Error ? error.message : error) {
+    case "Unsupported file type": {
+      const name = typeof file === "string" ? file.trim().replace(/"+$/, "") : file.name;
+      const extension = name.match(/\.[a-z0-9]{1,16}$/i)?.[0].toLowerCase();
+      return extension ? { reason: "unsupportedExtension", extension } : { reason: "unsupportedFile" };
+    }
+    case "Invalid file name": return { reason: "invalidFile" };
+    case "Expected an absolute path to a regular file": return { reason: "invalidPath" };
+    case "Cannot attach application data": return { reason: "internalFile" };
+    case "Media insertion target no longer exists": return { reason: "missingTarget" };
+    default: return { reason: "uploadFailed" };
+  }
+}
+
 const DEFAULT_CHAT_MODELS: SavedChatModel[] = [
   {
     id: "preset-gemini-flash",

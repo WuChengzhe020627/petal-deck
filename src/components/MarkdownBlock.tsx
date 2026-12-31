@@ -1,5 +1,6 @@
 import { createElement, Fragment, memo, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { citationParts } from "@/lib/chat";
+import { observeTableScroll } from "@/lib/cardFade";
 import { parseFragment, type RichNode } from "@/lib/noteMarkup";
 import { renderMath } from "@/lib/renderMath";
 
@@ -28,7 +29,7 @@ function nodes(content: RichNode[], citation?: Citation): ReactNode {
     const first = typeof body !== "string" && body.children[0];
     const columns = first && typeof first !== "string" ? first.children.length : 1;
     return (
-      <div key={index} className="petal-note-table petal-scroll"
+      <div key={index} ref={observeTableScroll} className="petal-note-table petal-scroll"
         style={{ "--petal-columns": columns } as CSSProperties}>
         {element}
       </div>

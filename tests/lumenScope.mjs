@@ -27,6 +27,10 @@ export async function testPageOverview(page) {
   await start(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const field = editor(page);
+  await field.fill("Briefly recap this page");
+  await hint(page).waitFor();
+  await field.fill("Briefly recap this page about invoices");
+  await hint(page).waitFor({ state: "hidden" });
   await field.fill("总结重点");
   await hint(page).waitFor();
   await field.fill("总结上一个回答");
@@ -55,6 +59,8 @@ export async function testPageOverview(page) {
   assert.deepEqual((await references(page)).sources, []);
   await field.fill("总结重点");
   await hint(page).waitFor({ state: "hidden" });
+  await field.fill("这页主要讲了什么要点？");
+  await hint(page).waitFor();
   await field.fill("总结本页");
   await hint(page).waitFor();
   await field.press("Enter");

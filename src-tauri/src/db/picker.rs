@@ -68,7 +68,7 @@ fn pack(paths: &[PathBuf], root: &Path, remaining: usize) -> Result<Vec<u8>, &'s
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("fileType")?;
-        let size = fs::metadata(&path).map_err(|_| "noText")?.len();
+        let size = fs::metadata(&path).map_err(|_| "fileReadFailed")?.len();
         if size > if image(mime) { 5 * MIB } else { 128 * MIB } {
             return Err("tooLarge");
         }
@@ -76,7 +76,7 @@ fn pack(paths: &[PathBuf], root: &Path, remaining: usize) -> Result<Vec<u8>, &'s
             let mut data = Vec::new();
             fs::File::open(&path)
                 .and_then(|file| file.take(5 * MIB + 1).read_to_end(&mut data))
-                .map_err(|_| "noText")?;
+                .map_err(|_| "fileReadFailed")?;
             if data.len() as u64 > 5 * MIB {
                 return Err("tooLarge");
             }
@@ -88,7 +88,7 @@ fn pack(paths: &[PathBuf], root: &Path, remaining: usize) -> Result<Vec<u8>, &'s
                 .into_bytes()
         };
         if bytes.is_empty() {
-            return Err("noText");
+            return Err("fileReadFailed");
         }
         for part in [name.as_bytes(), bytes.as_slice()] {
             out.extend_from_slice(&(part.len() as u32).to_le_bytes());
@@ -122,6 +122,8 @@ mod tests {
         assert!(cursor.is_empty());
         assert!(pack(&[], &root, 1).unwrap().is_empty());
         assert_eq!(pack(&selection, &root, 1).unwrap_err(), "fileCount");
+        fs::write(&png, []).unwrap();
+        assert_eq!(pack(&selection, &root, 2).unwrap_err(), "fileReadFailed");
         fs::File::create(&png)
             .unwrap()
             .set_len(5 * MIB + 1)

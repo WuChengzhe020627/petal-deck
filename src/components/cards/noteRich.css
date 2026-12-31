@@ -1,11 +1,28 @@
 /* A stable column grid keeps streaming rows and edits from resizing cells.
    The table alone scrolls when a narrow card cannot fit all the columns. */
-.petal-note-table {
+.petal-note-table.petal-scroll {
   width: 100%;
   min-width: 0;
+  /* Reserve WebKit's track so rail motion never nudges the next paragraph. */
+  overflow-x: scroll;
   margin: 0.55rem 0;
   border: 1px solid var(--card-border);
   border-radius: 10px;
+}
+
+.petal-note-table[data-fade] {
+  mask:
+    linear-gradient(#000 0 0) bottom / 100% var(--fade-gutter) no-repeat,
+    linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+}
+
+.petal-prosemirror[contenteditable="true"]:focus .petal-note-table,
+.petal-note-table:has(:focus-visible) {
+  mask: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .petal-note-table:focus-visible { scroll-behavior: smooth; }
 }
 
 .petal-note-table table {

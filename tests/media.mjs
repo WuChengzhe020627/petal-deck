@@ -89,10 +89,12 @@ export async function testMedia(page) {
     window.uploads = [];
     api.invoke = async (cmd, body, options) => {
       if (cmd === "open_vault_file") {
+        if (body.assetId === "upload-1") throw "private system error";
         window.opened = body.assetId;
         return;
       }
       if (!["store_asset", "store_asset_path"].includes(cmd)) return original(cmd, body, options);
+      if (cmd === "store_asset_path" && body.path.endsWith('.py"')) throw "Unsupported file type";
       const meta = cmd === "store_asset_path"
         ? { ...body, originalName: body.path.split("/").pop() }
         : JSON.parse(new TextDecoder().decode(Uint8Array.from(
@@ -101,7 +103,8 @@ export async function testMedia(page) {
       const sizeBytes = body.byteLength ?? 0;
       const id = "upload-" + window.uploads.length;
       window.uploads.push({ meta, sizeBytes, binary: body instanceof ArrayBuffer });
-      return { ...meta, id, sizeBytes, mimeType: "text/plain", hasText: true };
+      const relPath = id === "upload-1" ? "files/managed.rs" : undefined;
+      return { ...meta, id, sizeBytes, mimeType: "text/plain", relPath, hasText: true };
     };
   });
   await button(page, "Edit").click();
@@ -109,7 +112,8 @@ export async function testMedia(page) {
   const empty = card.getByRole("button", { name: /Drop images/ });
   const file = { name: "研究笔记.rs", mimeType: "application/octet-stream", buffer: Buffer.alloc(1024 * 1024, 65) };
   await choose(page, empty, [file, { ...file, name: "two.txt", buffer: Buffer.from("OK") }]);
-  await card.getByText("two.txt").waitFor();
+  const renamed = card.getByText("two.txt", { exact: true });
+  assert.equal(await renamed.evaluate(el => el.closest("button").getAttribute("aria-description")), "Open in text editor");
   const first = (await page.evaluate(() => window.uploads))[0];
   assert.deepEqual(first, {
     meta: { spaceId: "s", pageId: "p", cardId: "media", originalName: file.name },
@@ -120,11 +124,14 @@ export async function testMedia(page) {
   assert.equal(await page.evaluate(() => window.opened), "upload-0");
   await choose(page, button(card, "Add files"), [file]);
   await card.getByText(file.name).nth(1).waitFor();
+  await card.getByText("two.txt").click();
+  await card.getByText("Can’t open this file").waitFor();
   await button(card, "Paste a file path").click();
   const field = card.getByPlaceholder("Paste a file path");
   await field.fill("/Users/test/pasted.txt");
   await field.press("Enter");
   await card.getByText("pasted.txt").waitFor();
+  assert.equal(await card.getByRole("status").count(), 0);
   const deliver = (kind, name, at = card.locator('[tabindex="0"]').first()) => at.evaluate((target, [type, name]) => {
     const dt = new DataTransfer();
     dt.items.add(new File(["sample"], name, { type: "text/plain" }));
@@ -135,8 +142,15 @@ export async function testMedia(page) {
   await deliver("paste", "clipboard.md");
   await card.getByText("clipboard.md").waitFor();
   await deliver("drop", "blocked.pdf.exe");
-  await card.getByText("Couldn’t add a file").waitFor();
+  await card.getByText("Unsupported file type (.exe)").waitFor();
+  await button(card, "Paste a file path").click();
+  await field.fill('"C:\\private\\资料 源码.py"');
+  await field.press("Enter");
+  await card.getByText("Unsupported file type (.py)").waitFor();
+  assert.doesNotMatch(await card.innerText(), /private/);
   assert.equal(await page.evaluate(() => window.uploads.length), 5);
+  await button(card, "Dismiss").click();
+  await card.getByRole("status").waitFor({ state: "hidden" });
   const anchor = card.locator('[data-media-id="upload-1"]');
   await choose(page, button(anchor, "Insert files before this item"), ["first.txt", "second.txt"].map(name => ({
     name, mimeType: "text/plain", buffer: Buffer.from(name),
@@ -158,6 +172,49 @@ export async function testMedia(page) {
     elements.slice(2, 6).map(el => el.dataset.mediaId)), ["upload-6", "upload-7", "upload-8", "upload-1"]);
   await button(page, "Done").click();
   assert.ok(await card.locator('input[type="file"]').isDisabled());
+  await button(card.locator('[data-media-id="upload-0"]'), "Open in text editor").hover();
+  await page.getByRole("tooltip").getByText("Open in text editor").waitFor();
+}
+
+export async function testMediaFeedback(page) {
+  await page.setViewportSize({ width: 980, height: 640 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const original = api.invoke;
+    api.invoke = async (cmd, args, options) => {
+      if (cmd !== "store_asset") return original(cmd, args, options);
+      await new Promise(resolve => setTimeout(resolve, 65));
+      throw "Cannot attach application data";
+    };
+  });
+  await button(page, "Edit").click();
+  const card = page.locator("[data-card-type=media]");
+  const path = button(card, "Paste a file path");
+  await path.waitFor();
+  const frames = await card.locator("input[type=file]").evaluate(async input => {
+    const root = input.parentElement;
+    const gallery = root.querySelector(":scope > .petal-scroll");
+    const files = new DataTransfer();
+    for (const name of ["demo.txt", "demo.py", "ignored.py"]) files.items.add(new File(["sample"], name));
+    root.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: files }));
+    const heights = [];
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      heights.push(gallery.getBoundingClientRect().top - root.getBoundingClientRect().top);
+    } while (performance.now() - start < 650);
+    return heights;
+  });
+  const status = card.getByRole("status");
+  assert.match(await status.innerText(), /Skipped 3 of 3.*Choose a file outside/s);
+  const final = frames.at(-1);
+  assert.ok(final > 40 && frames.some(h => h > final * 0.45 && h < final * 0.9), JSON.stringify(frames));
+  await path.click();
+  await card.getByPlaceholder("Paste a file path").waitFor();
+  await status.waitFor({ state: "hidden" });
+  await card.getByPlaceholder("Paste a file path").press("Escape");
+  assert.equal(await card.locator("[data-media-id]").count(), 2);
 }
 
 export async function testBrowserMedia(page) {
@@ -170,11 +227,15 @@ export async function testBrowserMedia(page) {
   }]);
   await card.getByText("example.TS").waitFor();
   const insert = button(card, "Insert files before this item");
-  await choose(page, insert, ["α.md", "β.md"].map(name => ({ name, mimeType: "text/markdown", buffer: Buffer.from(name) })));
+  await choose(page, insert, ["α.md", "script.PY", "β.md"].map(name => ({ name, mimeType: "text/markdown", buffer: Buffer.from(name) })));
   await card.getByText("β.md").waitFor();
+  await card.getByText("Skipped 1 of 3. Unsupported file type (.py)").waitFor();
   const order = () => card.locator("[data-media-id] [data-find-text]").allTextContents();
   assert.deepEqual(await order(), ["α.md", "β.md", "example.TS"]);
   await button(page, "Done").click();
+  await button(card, "Dismiss").press("Enter");
+  await card.getByRole("status").waitFor({ state: "hidden" });
+  assert.equal(await button(card, "Download file").count(), 3);
   await page.reload();
   await card.getByText("example.TS").waitFor();
   assert.deepEqual(await order(), ["α.md", "β.md", "example.TS"]);

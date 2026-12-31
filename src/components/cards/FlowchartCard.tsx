@@ -43,6 +43,45 @@ type Graph = ReactFlowInstance<DiagramNode, DiagramEdge>;
 const arrow = { type: MarkerType.ArrowClosed, width: 13, height: 13, orient: "auto-start-reverse" };
 const fitOptions = { padding: "10%", maxZoom: 1.1, minZoom: 0.05 } as const;
 const flowOptions = { hideAttribution: true };
+
+// A point on the empty pane can still place half a step over its neighbor.
+// Keep the click centered when possible. Otherwise try the nearest clear
+// edge on either axis, in diagram coordinates, without moving existing steps.
+function placeStep(
+  point: XYPosition, nodes: FlowNode[], sizes: Map<string, Dimensions>, view: Viewport, plot: HTMLElement,
+): XYPosition & { reveal?: boolean } {
+  const { zoom } = view;
+  const left = (8 - view.x) / zoom;
+  const top = (8 - view.y) / zoom;
+  const right = (plot.clientWidth - 8 - view.x) / zoom - NODE_WIDTH;
+  const bottom = (plot.clientHeight - 8 - view.y) / zoom - NODE_HEIGHT;
+  const x = Math.max(left, Math.min(point.x - NODE_WIDTH / 2, right));
+  const y = Math.max(top, Math.min(point.y - NODE_HEIGHT / 2, bottom));
+  const gap = 12; // keep opposing connection handles separate
+  const blocked = nodes.map(n => {
+    const size = nodeSize(n);
+    const measured = sizes.get(n.id);
+    return {
+      left: n.x - NODE_WIDTH - gap, right: n.x + Math.max(size.width, measured?.width ?? 0) + gap,
+      top: n.y - NODE_HEIGHT - gap, bottom: n.y + Math.max(size.height, measured?.height ?? 0) + gap,
+    };
+  });
+  const clear = (p: XYPosition) => !blocked.some(r =>
+    p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom);
+  if (clear({ x, y })) return { x, y };
+  const candidates = blocked.flatMap(r => [
+    { x, y: r.bottom }, { x, y: r.top }, { x: r.right, y }, { x: r.left, y },
+    { x: r.left, y: r.top }, { x: r.right, y: r.top },
+    { x: r.left, y: r.bottom }, { x: r.right, y: r.bottom },
+  ]);
+  const distance = (p: XYPosition) => Math.abs(p.x - x) + Math.abs(p.y - y);
+  candidates.sort((a, b) => distance(a) - distance(b));
+  const visible = candidates.find(p =>
+    p.x >= left && p.x <= right && p.y >= top && p.y <= bottom && clear(p));
+  // At least the outermost edge is always free on the unbounded diagram.
+  return visible ?? { ...candidates.find(clear)!, reveal: true };
+}
+
 const retiring = {
   className: "petal-flow-exit",
   selected: false,
@@ -313,14 +352,17 @@ export function FlowchartCard({
   }
 
   function addNode(point?: XYPosition) {
-    if (!editMode || !graph.current) return;
+    if (!editMode || !graph.current || !viewport.current) return;
     const last = node ?? data.nodes.at(-1);
     let x = 0;
     let y = 0;
+    let reveal = !point;
     if (point) {
-      const position = graph.current.screenToFlowPosition(point);
-      x = position.x - NODE_WIDTH / 2;
-      y = position.y - NODE_HEIGHT / 2;
+      const flow = graph.current;
+      const step = placeStep(flow.screenToFlowPosition(point), data.nodes, sizes, flow.getViewport(), viewport.current);
+      x = step.x;
+      y = step.y;
+      reveal = !!step.reveal;
     } else if (last) {
       // Continue left-to-right while the next step still fits at a readable
       // scale. For a crowded or narrow card, begin a new row below the graph.
@@ -330,7 +372,7 @@ export function FlowchartCard({
       x = Math.max(last.x + 240, right(last) + 64);
       y = last.y;
       if (
-        x + NODE_WIDTH - left > (viewport.current?.clientWidth ?? 0) * 1.1 ||
+        x + NODE_WIDTH - left > viewport.current.clientWidth * 1.1 ||
         data.nodes.some(
           (n) => right(n) + 12 > x && n.x < x + NODE_WIDTH + 12 && bottom(n) > y && n.y < y + NODE_HEIGHT,
         )
@@ -349,12 +391,12 @@ export function FlowchartCard({
     setNewStep(next.id);
     onChange({ ...data, nodes: [...data.nodes, next] });
     startLabel({ kind: "node", id: next.id });
-    if (!point) {
+    if (reveal) {
       requestAnimationFrame(() => {
         const flow = graph.current;
         if (!flow) return;
-        // Reveal a toolbar-added step at the user's chosen scale.
-        if (manualView.current) {
+        // Keep a manually chosen scale, even when the visible area is full.
+        if (point || manualView.current) {
           void flow.setCenter(x + NODE_WIDTH / 2, y + NODE_HEIGHT / 2, {
             zoom: flow.getZoom(),
             duration,

@@ -10,6 +10,7 @@ import {
   Plus,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { isTauriRuntime } from "@/lib/platform";
 import { restoreFocus } from "@/lib/restoreFocus";
@@ -19,9 +20,12 @@ import type { OpenDocuments } from "@/hooks/useOpenDocuments";
 import {
   acceptedFiles,
   resolveMediaSrc,
+  type MediaUpload,
 } from "@/lib/storage";
 import type { MediaCardData, MediaItem } from "@/types/workspace";
 import { PetalTooltip } from "../ui/PetalTooltip";
+import { ContentHeight } from "../ui/ContentHeight";
+import { SettingsDrawer } from "../ui/SettingsDrawer";
 import { EditTools } from "./EditTools";
 import { AnimatedEntry } from "./EntryList";
 import { useRemoval } from "./useRemoval";
@@ -30,8 +34,9 @@ interface MediaCardProps {
   fileActions: OpenDocuments;
   findQuery: string;
   fileMatches?: Map<string, AssetSnippet>;
-  upload?: "busy" | "failed";
+  upload?: MediaUpload;
   onUpload: (files: (File | string)[], beforeItemId?: string) => void;
+  onDismissUpload: () => void;
   data: MediaCardData;
   editMode: boolean;
   onChange: (next: MediaCardData) => void;
@@ -53,7 +58,8 @@ export function MediaCard({
   findQuery,
   fileMatches,
   upload,
-  onUpload,
+  onUpload: addFiles,
+  onDismissUpload,
   data,
   editMode,
   onChange,
@@ -63,17 +69,40 @@ export function MediaCard({
   const [dragActive, setDragActive] = useState(false);
   const [dragBefore, setDragBefore] = useState<string>();
   const [openError, setOpenError] = useState(false);
+  const opening = useRef(0);
+  const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const before = useRef<string>(undefined);
   const [showPaste, setShowPaste] = useState(false);
   const [path, setPath] = useState("");
   const native = isTauriRuntime();
   const busy = upload === "busy";
+  const failure = busy ? undefined : upload;
+  let message = "";
+  if (busy) message = t("storage.adding");
+  else if (failure) {
+    const { reason, extension, skipped, total } = failure;
+    message = t(`storage.${reason}`, { extension: extension ?? "" });
+    if (total > 1) message = t(skipped > 1 ? "storage.skippedMany" : "storage.skipped", { skipped, total, reason: message });
+  } else if (openError) message = t("storage.openFailed");
   const removal = useRemoval<MediaItem>(editMode && !busy, data.items);
   const gallery = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!editMode) { setShowPaste(false); setPath(""); }
   }, [editMode]);
+
+  const clearMessage = () => {
+    opening.current++;
+    setOpenError(false);
+    if (failure) onDismissUpload();
+  };
+
+  const onUpload = (files: (File | string)[], anchor?: string) => {
+    if (!files.length) return;
+    opening.current++;
+    setOpenError(false);
+    addFiles(files, anchor);
+  };
 
   const submitPath = () => {
     if (!editMode || busy || !path.trim()) return;
@@ -86,8 +115,11 @@ export function MediaCard({
   const documents = data.items.filter((item) => !isImageItem(item));
 
   const openFile = (item: MediaItem) => {
-    setOpenError(false);
-    void fileActions.open(item).catch(() => setOpenError(true));
+    clearMessage();
+    const request = opening.current;
+    void fileActions.open(item).catch(() => {
+      if (request === opening.current) setOpenError(true);
+    });
   };
 
   const browse = (itemId?: string) => {
@@ -111,6 +143,7 @@ export function MediaCard({
 
   return (
     <div
+      ref={root}
       tabIndex={editMode ? 0 : -1}
       onPaste={(e) => {
         if (!editMode || busy || !e.clipboardData.files.length) return;
@@ -158,16 +191,35 @@ export function MediaCard({
           event.currentTarget.value = "";
           if (!editMode || busy || !files.length) return;
           setShowPaste(false);
-          setOpenError(false);
           onUpload(files, anchor);
         }}
       />
-      <EditTools open={busy || upload === "failed" || openError}>
-        <div data-find-ignore role="status" className="shrink-0 pb-2 text-[11.5px] text-(--ink-secondary)">
-          {busy ? t("storage.adding") : upload === "failed" ? t("storage.uploadFailed") :
-            t("storage.openFailed")}
-        </div>
-      </EditTools>
+      <AnimatePresence initial={false}>
+        {message && (
+          <SettingsDrawer className="shrink-0">
+            <ContentHeight>
+              <div data-find-ignore className="flex items-center gap-1 pb-1 text-[11.5px] text-(--ink-secondary)">
+                <span role="status" className="flex-1 min-w-0 [overflow-wrap:anywhere]">{message}</span>
+                {!busy && (
+                  <PetalTooltip label={t("mediaCard.dismiss")}>
+                    <button
+                      type="button"
+                      aria-label={t("mediaCard.dismiss")}
+                      className="size-6 grid place-items-center rounded-[8px] hover:bg-(--accent-soft) hover:text-(--accent)"
+                      onClick={() => {
+                        clearMessage();
+                        restoreFocus(() => root.current);
+                      }}
+                    >
+                      <X className="size-3.5" strokeWidth={1.5} />
+                    </button>
+                  </PetalTooltip>
+                )}
+              </div>
+            </ContentHeight>
+          </SettingsDrawer>
+        )}
+      </AnimatePresence>
 
       <EditTools open={native && editMode && showPaste}>
         <div data-find-ignore className="flex items-center gap-1 pb-2">
@@ -272,6 +324,10 @@ export function MediaCard({
                 const match = file?.count ? file : file?.words?.get(findQuery.toLowerCase());
                 const isSheet = /\.(xlsx|xls|csv|tsv)$/i.test(doc.name);
                 const DocIcon = isSheet ? FileSpreadsheet : FileText;
+                // Match the native opener even when a restored display name differs.
+                const textEditor = doc.mimeType === "text/plain" && !/\.txt$/i.test(doc.relPath ?? doc.name);
+                const openLabel = t(!native ? "mediaCard.download" : textEditor ? "mediaCard.openText" : "mediaCard.openFile");
+                const action = editMode ? t("mediaCard.insert") : openLabel;
                 return (
                   <AnimatedEntry
                     key={doc.id}
@@ -281,6 +337,7 @@ export function MediaCard({
                   >
                     <button
                       type="button"
+                      aria-description={openLabel}
                       onClick={() => openFile(doc)}
                       className="flex items-center gap-2 min-w-0 flex-1 text-left group-hover/doc:text-(--accent) transition-colors"
                     >
@@ -288,19 +345,21 @@ export function MediaCard({
                         className="w-4 h-4 text-(--ink-muted) group-hover/doc:text-(--accent) shrink-0 transition-colors"
                         strokeWidth={1.6}
                       />
-                      <span data-find-text className="text-[12.5px] font-medium text-(--ink-primary) group-hover/doc:text-(--accent-hover) truncate transition-colors">
-                        {doc.name}
-                      </span>
+                      <PetalTooltip label={openLabel}>
+                        <span data-find-text className="text-[12.5px] font-medium text-(--ink-primary) group-hover/doc:text-(--accent-hover) truncate transition-colors">
+                          {doc.name}
+                        </span>
+                      </PetalTooltip>
                       <span className="ml-auto @max-[280px]/card:hidden text-[11.5px] font-mono-petal text-(--ink-secondary) shrink-0">
                         {formatBytes(doc.sizeBytes)}
                       </span>
                     </button>
 
                     <div className="flex items-center gap-0.5 w-[50px] opacity-0 group-hover/doc:opacity-100 focus-within:opacity-100 has-aria-expanded:opacity-100 transition-opacity duration-150 ease-out shrink-0">
-                      <PetalTooltip label={t(editMode ? "mediaCard.insert" : "mediaCard.openFile")}>
+                      <PetalTooltip label={action}>
                         <button
                           type="button"
-                          aria-label={t(editMode ? "mediaCard.insert" : "mediaCard.openFile")}
+                          aria-label={action}
                           disabled={editMode && busy}
                           onClick={() => editMode ? browse(doc.id) : openFile(doc)}
                           className="w-6 h-6 rounded-full flex items-center justify-center text-(--ink-secondary) hover:bg-(--accent-soft) hover:text-(--ink-primary)"
@@ -405,7 +464,10 @@ export function MediaCard({
                 disabled={busy}
                 aria-label={t("storage.filePath")}
                 aria-expanded={showPaste}
-                onClick={() => setShowPaste(!showPaste)}
+                onClick={() => {
+                  if (!showPaste) clearMessage();
+                  setShowPaste(!showPaste);
+                }}
                 className="ml-auto size-6 rounded-[9px] grid place-items-center hover:bg-(--accent-soft) text-(--ink-secondary) hover:text-(--accent)"
               >
                 <ClipboardPaste className="size-3.5" strokeWidth={1.5} />

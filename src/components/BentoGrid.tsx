@@ -24,7 +24,7 @@ interface Gesture {
   clientX: number;
   clientY: number;
   scroll?: ReturnType<typeof gridScroll>;
-  stopHorizontal?: (restore?: boolean) => void;
+  stopTracking?: (restore?: boolean) => void;
   preview?: Preview;
 }
 
@@ -40,9 +40,9 @@ interface Preview {
 
 // A trackpad can move the canvas without another pointermove. Refresh the
 // preview on that scroll, including east-only resizes, before the next paint.
-function followHorizontal(view: HTMLElement, advance: () => void) {
-  const origin = view.scrollLeft;
-  let previous = origin;
+function trackCanvasScroll(view: HTMLElement, advance: () => void) {
+  const { scrollLeft, scrollTop } = view;
+  let previous = scrollLeft;
   const follow = () => {
     if (view.scrollLeft === previous) return;
     previous = view.scrollLeft;
@@ -51,7 +51,8 @@ function followHorizontal(view: HTMLElement, advance: () => void) {
   view.addEventListener("scroll", follow, { passive: true });
   return (restore = false) => {
     view.removeEventListener("scroll", follow);
-    if (restore) view.scrollLeft = origin;
+    // A width-only resize allows native vertical scrolling, too.
+    if (restore) view.scrollTo(scrollLeft, scrollTop);
   };
 }
 
@@ -219,7 +220,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     active.current = {
       action,
       scroll: view && action !== "e" ? gridScroll(view, rect.top, update) : undefined,
-      stopHorizontal: view ? followHorizontal(view, () => update(0, true)) : undefined,
+      stopTracking: view ? trackCanvasScroll(view, () => update(0, true)) : undefined,
       pointer: event.pointerId, start: layout[index], snapshot: layout, index,
       ox: event.clientX - rect.left, oy: event.clientY - rect.top,
       clientX: event.clientX, clientY: event.clientY,
@@ -319,8 +320,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     active.current = null;
     setHeldHeight(0);
     state.scroll?.dispose();
-    state.stopHorizontal?.(restore);
-    if (restore && state.scroll) state.scroll.view.scrollTop = state.scroll.origin;
+    state.stopTracking?.(restore);
     if (grid.current?.hasPointerCapture(state.pointer)) grid.current.releasePointerCapture(state.pointer);
     show(null);
   }
@@ -371,7 +371,7 @@ export function BentoGrid({ layout, editing, children, onCommit }: Props) {
     window.addEventListener("blur", cancel);
     return () => {
       active.current?.scroll?.dispose();
-      active.current?.stopHorizontal?.();
+      active.current?.stopTracking?.();
       window.removeEventListener("keydown", escape, true);
       window.removeEventListener("blur", cancel);
     };

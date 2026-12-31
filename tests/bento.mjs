@@ -71,8 +71,10 @@ export async function testHorizontalScroll(page) {
     const drag = action === "drag";
     const handle = cell.locator(drag ? ".petal-card-grip" : '[data-resize="' + action + '"]');
     const origin = drag ? 0 : 48;
-    await view.evaluate((el, x) => { el.scrollLeft = x; }, origin);
+    const top = action === "e" ? 23 : 0;
+    await view.evaluate((el, [x, y]) => el.scrollTo(x, y), [origin, top]);
     await boxes(page);
+    assert.equal(await view.evaluate(el => el.scrollTop), top);
     const move = await start(page, handle);
     await move(34, 0, 3);
     await boxes(page);
@@ -92,10 +94,14 @@ export async function testHorizontalScroll(page) {
       await page.waitForFunction(([k, x]) => JSON.parse(localStorage.getItem(k)).cards[0].x === x, [key, column]);
       await page.waitForFunction(x => document.querySelector("[data-grid-index]").offsetLeft === x, preview.at(-1)[0]);
     } else {
+      // A trackpad can scroll vertically even on a width-only resize.
+      await view.evaluate(el => el.scrollBy(0, 40));
+      assert.equal(await view.evaluate(el => el.scrollTop), top + 40);
       await page.keyboard.press("Escape");
       await page.mouse.up();
       assert.deepEqual(await boxes(page), initial);
       assert.equal(await left(), origin);
+      assert.equal(await view.evaluate(el => el.scrollTop), top);
       assert.deepEqual(await saved(), original);
     }
     await page.emulateMedia({ reducedMotion: action === "e" ? "reduce" : "no-preference" });

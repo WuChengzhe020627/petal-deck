@@ -31,9 +31,23 @@ export async function testTypedTasks(page) {
   assert.equal(await note.getByRole("checkbox", { name: "Completed", exact: true }).isChecked(), true);
   assert.deepEqual(await list.allTextContents(), ["Before", "After"]);
   assert.equal(await note.locator("strong").textContent(), "Before");
+  // A new bullet can also receive the complete Markdown marker.
+  await list.last().click();
+  await page.keyboard.press(lineEnd);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- [ ] ");
+  assert.equal(await tasks.count(), 3);
+  await page.keyboard.press("ControlOrMeta+z");
+  assert.equal(await tasks.count(), 2);
+  assert.equal((await list.last().innerText()).trim(), "- [ ]");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.insertText("待办 B");
+  const added = note.getByRole("checkbox", { name: "待办 B", exact: true });
+  assert.equal(await added.isChecked(), false);
+  assert.deepEqual(await list.allTextContents(), ["Before", "After"]);
   await note.locator("p").last().click();
   await page.keyboard.type("- ordinary [ ] text");
-  assert.equal(await tasks.count(), 2);
+  assert.equal(await tasks.count(), 3);
   assert.equal(await list.last().innerText(), "ordinary [ ] text");
   await button("Done").click();
   await first.click();
@@ -44,7 +58,9 @@ export async function testTypedTasks(page) {
   await page.reload();
   await first.waitFor();
   assert.ok(await first.isChecked());
-  assert.equal(await tasks.count(), 2);
+  assert.equal(await tasks.count(), 3);
+  assert.equal(await added.isChecked(), false);
+  assert.equal(await note.locator("strong").textContent(), "Before");
   assert.deepEqual(await list.allTextContents(), ["Before", "After", "ordinary [ ] text"]);
 }
 

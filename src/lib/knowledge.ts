@@ -46,7 +46,14 @@ export type Attachment = {
   assetId?: string;
   revision?: string;
 };
-export type FileIssue = "fileType" | "noText" | "tooLarge" | "desktopOnly" | "fileCount";
+const fileIssues = ["fileType", "noText", "tooLarge", "desktopOnly", "fileCount", "fileReadFailed"] as const;
+export type FileIssue = typeof fileIssues[number];
+
+export function attachmentIssue(error: unknown): FileIssue | undefined {
+  // Local extraction and the vault's text revision use different error names.
+  if (error === "No text" || error === "Missing attachment text") return "noText";
+  return fileIssues.find(issue => issue === error);
+}
 
 function attachmentKind(extension: string, type: string) {
   if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(type)) return "image";
@@ -129,7 +136,7 @@ export async function readAttachment(source: File | MediaItem, cardId?: string):
       file = await (await fetch(source.previewUrl)).blob();
     }
   }
-  if (!file.size) throw "noText";
+  if (!file.size) throw image ? "fileReadFailed" : "noText";
   return { name, file, image, cardId, assetId, revision };
 }
 
@@ -142,7 +149,7 @@ export async function readMaterial(attachment: Attachment, query: string, signal
   return new Promise<{ image: string }>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve({ image: String(reader.result) });
-    reader.onerror = () => reject("noText");
+    reader.onerror = () => reject("fileReadFailed");
     reader.readAsDataURL(attachment.file);
   });
 }

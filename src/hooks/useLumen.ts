@@ -16,6 +16,7 @@ import {
   type Citation,
 } from "@/lib/chat";
 import {
+  attachmentIssue,
   contentVersion,
   EmbeddingBatches,
   pageOverview,
@@ -27,6 +28,7 @@ import {
   retrieve,
   sourceCard,
   verifiedSources,
+  type Attachment,
   type FileIssue,
 } from "@/lib/knowledge";
 import { asksForPageOverview } from "@/lib/lumenTerms";
@@ -338,28 +340,22 @@ export function useLumen(ctx: LumenContext) {
     setAttaching(true);
     setError(undefined);
     try {
-      if (input === "windowsPicker") {
-        const selected = await pickLumenFiles(4 - files.length);
-        if (mounted.current) {
-          for (const file of selected) dispatch({ type: "attach", file });
+      // Match the native picker. Read one at a time, then expose the
+      // selection to the draft only after every attachment is usable.
+      const remaining = 4 - files.length;
+      let selected: Attachment[];
+      if (input === "windowsPicker") selected = await pickLumenFiles(remaining);
+      else {
+        if (input.length > remaining) return setError("fileCount");
+        selected = [];
+        for (const source of input) {
+          selected.push(await readAttachment(source, cardId));
+          if (!mounted.current) return;
         }
-        return;
       }
-      if (files.length + input.length > 4) {
-        setError("fileCount");
-        return;
-      }
-      for (const source of input) {
-        const file = await readAttachment(source, cardId);
-        if (!mounted.current) return;
-        dispatch({ type: "attach", file });
-      }
+      if (mounted.current && selected.length) dispatch({ type: "attach", files: selected });
     } catch (e) {
-      if (e === "tooLarge" || e === "fileType" || e === "desktopOnly" || e === "fileCount" || e === "noText") {
-        setError(e);
-      } else {
-        setError(input === "windowsPicker" ? "pickerFailed" : "noText");
-      }
+      setError(attachmentIssue(e) ?? (input === "windowsPicker" ? "pickerFailed" : "fileReadFailed"));
     } finally {
       readingFile.current = false;
       setAttaching(false);
@@ -550,7 +546,7 @@ export function useLumen(ctx: LumenContext) {
           number: attached.length + 1,
         });
       }
-      failure = "noText";
+      failure = "fileReadFailed";
       const materials = [];
       for (const file of files) materials.push(await readMaterial(file, query, signal));
       signal.throwIfAborted();
@@ -668,6 +664,7 @@ export function useLumen(ctx: LumenContext) {
         if (e instanceof WebSearchError && [401, 402, 403, 429].includes(e.status))
           setError(errorFor(e.status).code);
         else if (e instanceof NoteMatchError) setError("ambiguousEdit");
+        else if (failure === "fileReadFailed") setError(attachmentIssue(e) ?? failure);
         else setError(e instanceof StreamError ? e.code : failure);
       }
     } finally {

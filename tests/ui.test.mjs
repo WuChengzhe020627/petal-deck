@@ -12,7 +12,7 @@ import { testPageFolders } from "./pageFolders.mjs";
 import { testMatrixSpan } from "./matrixSpan.mjs";
 import { testPasteClipboard, testSafeClipboard } from "./pasteClipboard.mjs";
 import { testDeferredMath, testNoteSlash } from "./noteSlash.mjs";
-import { testNoteTable } from "./noteTable.mjs";
+import { testNoteTable, testWideTable } from "./noteTable.mjs";
 import { testInterruptedHandbook, testLongBranch, testSmallTableMenu } from "./interruptedMotion.mjs";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
@@ -30,7 +30,7 @@ import { testNativeVault } from "./vault.mjs";
 import { testOpenDocuments } from "./openDocuments.mjs";
 import { overviewFixture, testIndexNavigation, testPageOverview, testQuickSummary, testReplacedPassage, testSharedIndex } from "./lumenScope.mjs";
 import { testLastPage, withNestedPage } from "./lastPage.mjs";
-import { testDesktopLumen, testIndexProgress, testVaultDuringChat, testWindowsPicker } from "./lumenDesktop.mjs";
+import { testAttachmentBatch, testDesktopLumen, testIndexProgress, testVaultDuringChat, testWindowsPicker } from "./lumenDesktop.mjs";
 import { testComposerMotion } from "./composerMotion.mjs";
 import { testCanvasMotion } from "./canvasMotion.mjs";
 import { testPolish, testSettingsMotion } from "./polish.mjs";
@@ -44,7 +44,7 @@ import { testEditGeometry } from "./editGeometry.mjs";
 import { testMultiEntries } from "./multiEntries.mjs";
 import { testMatrixOptions } from "./matrixOptions.mjs";
 import { testDragScroll, testResizeScroll } from "./resizeScroll.mjs";
-import { testFlowMotion } from "./flowMotion.mjs";
+import { testFlowInsertion, testFlowMotion, testRepeatedPlacement } from "./flowMotion.mjs";
 import { testEntryOrdering } from "./entryOrdering.mjs";
 import { testCompactTiles, testWideColumn } from "./narrowCards.mjs";
 import { testPanelContinuity } from "./panelContinuity.mjs";
@@ -55,7 +55,7 @@ import { testMatrixContinuity } from "./matrixContinuity.mjs";
 import { testListInsert, testMatrixInsert, testNarrowMatrix } from "./insertion.mjs";
 import { testLanguage, testRewrite } from "./m31.mjs";
 import { testCitationVersions, testLumen, testLumenStaging, testLumenConflict, testLumenRecovery, testLumenRetry, testStageReplay } from "./lumen.mjs";
-import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testMediaRemoval, testZipPicker } from "./media.mjs";
+import { mediaFixture, testAssetSearch, testBrowserMedia, testMedia, testMediaFeedback, testMediaRemoval, testZipPicker } from "./media.mjs";
 import { testMultiwordAssets, testMultiwordSearch } from "./multiwordSearch.mjs";
 
 let server;
@@ -389,6 +389,23 @@ for (const engine of [chromium, webkit]) {
       testPageFolders(await open(t, workspace())));
     test("[motion] Flowchart resizing persists and respects the viewport", async (t) =>
       testFlowSize(await open(t, workspace())));
+    test("[motion] double-click placement clears measured flowchart nodes at the current zoom", async t => {
+      const data = workspace();
+      const flow = data.cards.find(c => c.type === "flowchart");
+      Object.assign(flow.data.nodes[1], { width: 160, label: "A final step with several lines of text to wrap" });
+      data.cards = [{ ...flow, w: 12, h: 8, y: 0 }, { ...data.cards[0], y: 9 }];
+      await testFlowInsertion(await open(t, data));
+    });
+    test("[motion] wide note tables reveal off-screen columns through rail, focus and preview changes", async t =>
+      testWideTable(await open(t, workspace())));
+    test("[motion] repeated placement uses visible flowchart gaps before panning", async t => {
+      const data = workspace();
+      const flow = data.cards.find(c => c.type === "flowchart");
+      for (const node of flow.data.nodes) Object.assign(node, { width: 160, height: 65 });
+      flow.data.edges = [];
+      data.cards = [{ ...flow, x: 0, y: 0, w: 12, h: 8 }, { ...data.cards[0], y: 9 }];
+      await testRepeatedPlacement(await open(t, data));
+    });
     test("[motion] Media viewer zoom and panning leave the source intact", async (t) =>
       testMediaZoom(await open(t, workspace())));
     test("[motion] Edit, focus and Done keep reading geometry across all nine card types", async (t) =>
@@ -460,6 +477,8 @@ for (const engine of [chromium, webkit]) {
       testComposerMotion(await open(t, workspace())));
     test("Windows native Lumen picker preserves drafts and handles raw attachments", async (t) =>
       testWindowsPicker(await open(t, workspace(), true)));
+    test("Lumen rejects a failed selection as a batch and keeps the earlier draft", async t =>
+      testAttachmentBatch(await open(t, workspace())));
     test("[motion] Settings collapse follows scroll and both model lists animate live matches", async (t) =>
       testSettingsMotion(await open(t, workspace(), true)));
     test("[motion] Settings keep only current key checks and valid model choices during refresh", async (t) =>
@@ -592,7 +611,7 @@ for (const engine of [chromium, webkit]) {
     test("[motion] horizontal canvas scrolling keeps drag and resize previews under the pointer", async t => {
       const data = workspace();
       data.config = { sidebarWidth: 340, aiPanelWidth: 540 };
-      data.cards = [{ ...data.cards[0], w: 4, h: 5 }];
+      data.cards = [{ ...data.cards[0], w: 4, h: 5 }, { ...data.cards[1], y: 12 }];
       await testHorizontalScroll(await open(t, data));
     });
     test("[motion] corner resize follows the pointer and eases into the grid", async (t) => testResizeMotion(await open(t)));
@@ -679,6 +698,12 @@ for (const engine of [chromium, webkit]) {
 
     test("media file picker, binary uploads, paste, path and unsafe drops", async (t) => {
       await testMedia(await open(t, mediaFixture(workspace(), true), true));
+    });
+    test("[motion] media feedback unfolds through busy, failed and retry states", async t => {
+      const data = mediaFixture(workspace());
+      Object.assign(data.cards[1], { x: 0, w: 3, h: 4 });
+      data.cards[0].y = 4;
+      await testMediaFeedback(await open(t, data, true));
     });
 
     test("browser file picker preserves source text with an ambiguous MIME type", async (t) => {
